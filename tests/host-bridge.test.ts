@@ -161,14 +161,15 @@ describe("宿主授权状态机", () => {
     expect(ctx.verifiedByBackend).toBe(false);
   });
 
-  it("科室范围：跨科室拒绝，未知科室写不放行读放行", () => {
+  it("科室范围：跨科室拒绝，未知科室读写均不放行", () => {
     const init = validate(hostInit());
     if (!init.ok) throw new Error("fixture 应通过校验");
     const ctx = applyHostMessage(uninitializedHostContext(), init.message).context;
     expect(departmentAccess(ctx, "ICU", { write: true }).allowed).toBe(true);
     expect(departmentAccess(ctx, "CCU", { write: true }).allowed).toBe(false);
     expect(departmentAccess(ctx, null, { write: true }).allowed).toBe(false);
-    expect(departmentAccess(ctx, null, { write: false }).allowed).toBe(true);
+    // 未知科室不默认读取全部患者数据（后端读权限闭环）
+    expect(departmentAccess(ctx, null, { write: false }).allowed).toBe(false);
   });
 
   it("iframe 刷新重握手：新 requestId 且状态回未初始化", () => {

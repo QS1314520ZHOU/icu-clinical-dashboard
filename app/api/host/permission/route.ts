@@ -9,7 +9,8 @@ export const dynamic = "force-dynamic";
  * POST /api/host/permission  body: { permission, deptCode? }
  * 后端权限校验：按宿主授权上下文（DEMO 模拟宿主 / 真实后端验证令牌）
  * 判断能力与科室范围。前端隐藏按钮不是授权，写接口仍各自校验。
- * deptCode 显式传入时按该科室校验，改参数不能越权。
+ * deptCode 显式传入时按该科室校验，改参数不能越权；
+ * 未传按资源科室校验，资源科室未知拒绝（不默认放行）。
  */
 export async function POST(request: NextRequest) {
   let body: { permission?: unknown; deptCode?: unknown };

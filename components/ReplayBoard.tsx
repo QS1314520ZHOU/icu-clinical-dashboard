@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import RiskBadge, { RISK_BAR } from "./RiskBadge";
+import { useHostAuthorization } from "./HostBridge";
+import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import type { RiskLevel } from "@/lib/types";
 
 interface ReplayItem {
@@ -18,6 +20,7 @@ interface ReplayData {
 }
 
 export default function ReplayBoard() {
+  const { grantToken } = useHostAuthorization();
   const [hour, setHour] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -35,7 +38,9 @@ export default function ReplayBoard() {
       const query = asOfValue
         ? `asOf=${encodeURIComponent(new Date(asOfValue).toISOString())}`
         : `hour=${h}`;
-      const res = await fetch(`/api/replay?${query}`);
+      const res = await fetch(`/api/replay?${query}`, {
+        headers: grantToken ? { [HOST_GRANT_HEADER]: grantToken } : undefined,
+      });
       const body = await res.json().catch(() => null);
       if (seq !== requestSeq.current) return; // 旧响应不覆盖新截面
       if (res.ok) { setData(body); setError(null); }
@@ -47,7 +52,7 @@ export default function ReplayBoard() {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [grantToken]);
 
   useEffect(() => { void load(hour, asOf || undefined); }, [hour, asOf, load]);
 

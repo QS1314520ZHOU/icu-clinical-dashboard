@@ -1,22 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError, parseAsOf, parseHour, unknownParams } from "@/lib/api-helpers";
+import {
+  badRequest, handleAdapterError, parseAsOf, parseHour, readGuard, scopeGuard,
+  unknownParams,
+} from "@/lib/api-helpers";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/patients/[id]/scores?hour=47 — SOFA 子项、qSOFA、脓毒症、早期预警与历史 */
+/**
+ * GET /api/patients/[id]/scores?hour=47 — SOFA 子项、qSOFA、脓毒症、早期预警与历史。
+ * 受保护只读：宿主 page:read + 科室/患者/stay 范围，实际 stay 复核。
+ */
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
+  const guard = await readGuard(request, "page:read", { patientId: id });
+  if (guard instanceof NextResponse) return guard;
   try {
     const unknown = unknownParams(request.nextUrl.searchParams, ["hour", "asOf", "stay"]);
     if (unknown) return badRequest(`未知参数：${unknown}`);
-    const stayId = request.nextUrl.searchParams.get("stay") ?? undefined;
-    if (stayId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(stayId)) {
+    const requestedStay = request.nextUrl.searchParams.get("stay") ?? undefined;
+    if (requestedStay !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(requestedStay)) {
       return badRequest("stay 不合法");
     }
+    const stayScope = scopeGuard(guard.context, id, requestedStay);
+    if (stayScope) return stayScope;
+    const stayId = requestedStay ?? guard.context.stayId ?? undefined;
     const adapter = getAdapter();
     const maxHour = await adapter.maxHour();
     const asOf = parseAsOf(request.nextUrl.searchParams.get("asOf"));
@@ -30,6 +41,8 @@ export async function GET(
       { error: stayId ? "患者或住院记录不存在" : "患者不存在", code: "not_found" },
       { status: 404 },
     );
+    const actualScope = scopeGuard(guard.context, detail.patient.id, detail.stay.id);
+    if (actualScope) return actualScope;
     const snap = detail.snapshot;
     return NextResponse.json({
       patientId: id, stayId: detail.stay.id, hour: snap.hour, time: snap.time, asOf: detail.asOf, window: snap.window,

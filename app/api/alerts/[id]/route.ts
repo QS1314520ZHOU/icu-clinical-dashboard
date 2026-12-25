@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError, writeGuard } from "@/lib/api-helpers";
+import {
+  badRequest, handleAdapterError, scopeGuard, writeGuard,
+} from "@/lib/api-helpers";
 import type { AlertStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -42,6 +44,16 @@ export async function PATCH(
     return badRequest("解除/关闭预警必须填写处置原因");
   }
   try {
+    // 患者/stay 限定授权：先核对预警归属，范围外拒绝处置
+    if (guard.context.patientId || guard.context.stayId) {
+      const target = (await getAdapter().getAlerts({}))
+        .find((a) => a.id === id);
+      if (!target) {
+        return NextResponse.json({ error: "预警不存在", code: "not_found" }, { status: 404 });
+      }
+      const scope = scopeGuard(guard.context, target.patientId, target.stayId);
+      if (scope) return scope;
+    }
     const alert = await getAdapter().updateAlertStatus(
       id, body.status as AlertStatus,
       (body.handledBy as string | undefined)?.trim()

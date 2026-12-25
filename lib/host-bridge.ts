@@ -527,7 +527,8 @@ export function pageAccess(
 
 /**
  * 科室范围校验：资源科室不在宿主授权范围内拒绝；
- * 未知科室（null）写操作不默认放行，读操作放行但由调用方明示范围未知。
+ * 未知科室（null）读写均不默认放行——适配器无法提供资源科室时
+ * 返回不可授权，禁止未知科室默认读取全部患者数据。
  */
 export function departmentAccess(
   context: HostAuthorizationContext,
@@ -539,9 +540,12 @@ export function departmentAccess(
     return { allowed: false, reason: "宿主授权未初始化或已过期" };
   }
   if (!deptCode) {
-    return opts.write
-      ? { allowed: false, reason: "资源科室未知，写操作不默认放行" }
-      : { allowed: true, reason: "资源科室未知，仅只读" };
+    return {
+      allowed: false,
+      reason: opts.write
+        ? "资源科室未知，写操作不默认放行"
+        : "资源科室未知，无法确认授权范围，拒绝读取",
+    };
   }
   if (effective.deptCodes.includes("*") || effective.deptCodes.includes(deptCode)) {
     return { allowed: true, reason: "科室在宿主授权范围内" };

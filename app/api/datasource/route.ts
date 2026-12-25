@@ -12,7 +12,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/datasource — 当前数据源模式、连接状态与逐域联调状态
- * （不泄露地址与密钥；无探活成功不声称真实联通）。
+ * （公开状态接口：不含患者数据、不泄露地址与密钥；
+ * 无探活成功不声称真实联通）。
  */
 export async function GET() {
   const integration = (probe: "ok" | "fail" | "unknown") =>

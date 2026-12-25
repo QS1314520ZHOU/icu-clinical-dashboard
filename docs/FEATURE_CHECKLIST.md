@@ -4,15 +4,16 @@
 > 框架完成与真实联调分开算；`DATA_MODE=real` 继续禁用。
 > **认证口径（定版）**：不需要 SSO、独立登录、自建用户/角色/科室权限管理。
 > 身份与权限由 ICU 宿主确认，Dashboard iframe 嵌入宿主，
-> `window.postMessage` 为唯一集成模式；后端验证宿主授权后放行写操作，
-> GET 按宿主科室范围限制。DEMO 用明确标识的模拟宿主。
+> `window.postMessage` 为唯一集成模式；后端逐请求验证宿主授权后
+> 放行受保护读写，GET 按宿主科室/患者/stay 范围限制。
+> DEMO 用明确标识的模拟宿主。接口矩阵见 `docs/HOST_AUTH_MATRIX.md`。
 
-## 一、已实现且测试通过（23）
+## 一、已实现且测试通过（24）
 
 原 18 项（评分/脓毒症规则/临床回归/ICU-05 严格分母/真实映射与身份/
 适配器契约/Java 适配 fixture/Mongo 假仓储/工作台派生/质控科室风险 AI
 时间轴派生/种子/路由契约/DEMO-REAL 隔离/总览卡片/预警中心/回放/
-边界页/Mock 登记）全部保留，证据见各测试文件；本轮新增 5 项：
+边界页/Mock 登记）全部保留，证据见各测试文件；本轮新增 5 项，宿主读权限闭环轮再增 1 项：
 
 | 模块 | 证据 |
 |---|---|
@@ -21,6 +22,7 @@
 | 打印（工作台打印区、导航按钮筛选隐藏、时间来源 DEMO 标识、非正式病历页眉） | `lib/print-report.ts`、`app/globals.css` print 样式，同上测试 |
 | 实时推送框架（统一事件、SSE Provider 抽象、DEMO 模拟事件、断线重连/去重/状态、真实未接入明示、不轮询冒充） | `lib/realtime.ts`、`app/api/realtime/stream`、`components/RealtimeStatus.tsx`，`tests/realtime-ai.test.ts` |
 | 宿主授权框架（postMessage 版本化协议、origin/source/结构/大小/重复/过期校验、后端验证边界、科室范围、DEMO 模拟宿主、会话过期清上下文） | `lib/host-bridge.ts`、`lib/host-session.ts`、`components/HostBridge.tsx`，`tests/host-bridge.test.ts` |
+| 宿主授权后端读权限闭环（全部患者数据 GET 服务端授权、患者/stay 范围、未知科室拒绝、deptCode 省略/改参不绕过、令牌只走请求头逐请求校验、列表按范围过滤、聚合对患者限定拒绝） | `lib/api-helpers.ts` readGuard、`docs/HOST_AUTH_MATRIX.md`，`tests/host-get-authorization.test.ts`（18 用例，真实 Route Handler + 模拟校验服务） |
 
 另：数据质量四状态文案（ok 检查通过/degraded 存在问题/no_data 无在科
 无法检查/demo 演示自检，no_data 不显无异常）`tests/data-quality-display.test.ts`；
@@ -66,7 +68,8 @@
 |---|---|
 | 真实历史 stay 查询 | Java 接口未支持指定 encounter，界面明示能力限制，待后端加参数 |
 | 真实推送/AI/模型已配置路径 | 服务未提供；框架与 DEMO 模拟已备，未配置明示 |
-| 宿主授权真实校验 | 宿主校验接口未接通；真实写操作拒绝，不凭前端声明放行 |
+| 宿主授权真实校验 | 宿主校验接口未接通；真实受保护读写拒绝，不凭前端声明放行 |
+| 页面层服务端授权 | 页面服务端渲染装配数据，门控在客户端；API 已闭环，页面服务端授权待宿主会话凭据/客户端取数设计，联调阶段处理 |
 
 ## 历史记录
 

@@ -77,3 +77,21 @@
 - 六类缺失测试补齐；AI Provider 与风险模型状态框架 DEMO 可验证。
 - 测试与构建、生产实测、截图见本轮提交与 FEATURE_CHECKLIST.md。
 - 真实联调仍未完成，继续禁止启用 DATA_MODE=real。
+
+## 宿主授权后端读权限闭环（2026-12-25 追加）
+
+- 全部患者数据 GET（patients/详情/scores/observations/alerts/risk/
+  timeline/replay/quality/department/data-quality/realtime）服务端
+  授权：真实模式无令牌 401、权限/科室/患者/stay 越界 403、
+  校验超时/坏响应 502、令牌进 URL 400；department/data-quality/
+  quality 无 deptCode 参数也校验，省略不绕过；资源科室未知拒绝，
+  不默认全科可读；列表按授权范围过滤，聚合对患者限定授权拒绝；
+  写接口（预警处置/AI）补患者/stay 归属校验。
+- 接口矩阵：`docs/HOST_AUTH_MATRIX.md`（17 路由分类与授权要求，
+  含页面 SSR 授权边界如实记录）。
+- 测试：新增 `tests/host-get-authorization.test.ts` 18 用例
+  （真实 Route Handler + 可控模拟宿主校验/临床数据集），
+  全量 280/280。旧断言 3 处按收紧口径更新（未知科室读拒绝、
+  实时流未授权 401、real 无授权 401 而非 503）。
+- 三层区分：DEMO 模拟宿主验证通过；真实校验逻辑模拟测试通过；
+  真实医院宿主未联调。继续禁止启用 DATA_MODE=real。

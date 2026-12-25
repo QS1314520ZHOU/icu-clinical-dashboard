@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
 import {
-  badRequest, handleAdapterError, parseAsOf, parsePage, unknownParams,
+  badRequest, handleAdapterError, parseAsOf, parsePage, readGuard, unknownParams,
 } from "@/lib/api-helpers";
+import { inPatientScope } from "@/lib/host-session";
 import type { AlertStatus, RiskLevel } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -10,8 +11,13 @@ export const dynamic = "force-dynamic";
 const STATUSES: AlertStatus[] = ["pending", "acknowledged", "ignored", "resolved"];
 const LEVELS: RiskLevel[] = ["high", "warn", "watch", "stable"];
 
-/** GET /api/alerts?status=pending&level=high */
+/**
+ * GET /api/alerts?status=pending&level=high
+ * 受保护只读：宿主 alert:read + 科室范围；患者/stay 限定授权只返回范围内预警。
+ */
 export async function GET(request: NextRequest) {
+  const guard = await readGuard(request, "alert:read");
+  if (guard instanceof NextResponse) return guard;
   const params = request.nextUrl.searchParams;
   const unknown = unknownParams(params, ["status", "level", "asOf", "page", "size", "sort"]);
   if (unknown) return badRequest(`未知参数：${unknown}`);
@@ -36,7 +42,8 @@ export async function GET(request: NextRequest) {
   }
   try {
     const adapter = getAdapter();
-    const fetched = await adapter.getAlerts({ status, level, asOf: asOf ?? undefined });
+    const fetched = (await adapter.getAlerts({ status, level, asOf: asOf ?? undefined }))
+      .filter((a) => inPatientScope(guard.context, a.patientId, a.stayId));
     const rank = { high: 3, warn: 2, watch: 1, stable: 0 } as const;
     const all = [...fetched].sort((a, b) =>
       sort === "time"

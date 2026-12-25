@@ -3,12 +3,13 @@ import {
   AiNotConfiguredError, AiProviderError, AiTimeoutError, getAiProvider,
 } from "@/lib/ai-provider";
 import { agentStatus } from "@/lib/agent";
-import { writeGuard } from "@/lib/api-helpers";
+import { scopeGuard, writeGuard } from "@/lib/api-helpers";
 
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/agent — AI Provider 状态（unconfigured/demo/ready）；
+ * GET /api/agent — AI Provider 状态（unconfigured/demo/ready，公开状态，
+ * 不含患者数据）；
  * POST 须宿主授予 agent:use（mutation token 配置时叠加），
  * 未配置 503、超时 504、失败 502，均不生成假结果。
  */
@@ -43,6 +44,8 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
+  const scope = scopeGuard(guard.context, body.patientId);
+  if (scope) return scope;
   try {
     const result = await getAiProvider().ask({
       patientId: body.patientId, question: body.question.trim(),

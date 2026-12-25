@@ -145,8 +145,8 @@ describe("GET /api/replay", () => {
   });
 });
 
-describe("DEMO/REAL 隔离：real 未配置 503 且不泄漏种子", () => {
-  it("五路由均 503，响应不含演示患者与 demo 模式", async () => {
+describe("DEMO/REAL 隔离：real 无宿主授权 401 且不泄漏种子", () => {
+  it("五路由均 401（受保护只读先授权），响应不含演示患者与 demo 模式", async () => {
     const demo = await (await riskGET(req("/api/risk"))).json();
     const demoName: string = demo.patients[0].name;
     expect(demoName).toBeTruthy();
@@ -163,7 +163,7 @@ describe("DEMO/REAL 隔离：real 未配置 503 且不泄漏种子", () => {
     for (const [name, call] of calls) {
       const res = await call();
       const text = await res.text();
-      expect(res.status, name).toBe(503);
+      expect(res.status, name).toBe(401);
       expect(text, name).not.toContain(demoName);
       expect(text, name).not.toContain('"mode":"demo"');
       expect(text, name).not.toContain("p01");

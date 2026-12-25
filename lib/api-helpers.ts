@@ -4,7 +4,9 @@ import { MongoConfigError, MongoUnavailableError } from "./mongo";
 import { MongoConcurrencyError, MongoMirrorError } from "./mongo-repository";
 import { IdentityConflictError } from "./identity";
 import type { HostAuthorizationContext, HostPermission } from "./host-bridge";
-import { authorizeHostRequest } from "./host-session";
+import {
+  authorizeHostRequest, patientScopeAccess, type AuthorizeHostOptions,
+} from "./host-session";
 
 export function badRequest(message: string) {
   return NextResponse.json({ error: message, code: "bad_request" }, { status: 400 });
@@ -100,7 +102,7 @@ export function mutationGuard(request: Request): NextResponse | null {
  */
 export async function writeGuard(
   request: Request, permission: HostPermission,
-  opts: { deptCode?: string | null } = {},
+  opts: AuthorizeHostOptions = {},
 ): Promise<NextResponse | { context: HostAuthorizationContext }> {
   const mutation = mutationGuard(request);
   if (mutation) return mutation;
@@ -112,4 +114,43 @@ export async function writeGuard(
     );
   }
   return { context: result.context };
+}
+
+/**
+ * 受保护只读接口后端授权守卫：宿主授权上下文（DEMO 模拟宿主预设 /
+ * 真实模式逐请求后端验证宿主令牌）+ 权限 + 科室范围 + 患者/stay 范围。
+ * 校验在服务端完成，前端隐藏入口或声明 role 不构成授权；
+ * 未通过返回错误响应，通过返回 { context } 供列表按范围过滤。
+ */
+export async function readGuard(
+  request: Request, permission: HostPermission,
+  opts: AuthorizeHostOptions = {},
+): Promise<NextResponse | { context: HostAuthorizationContext }> {
+  const result = await authorizeHostRequest(request, permission, opts);
+  if (result.error) {
+    return NextResponse.json(
+      { error: result.error.message, code: result.error.code },
+      { status: result.error.status },
+    );
+  }
+  return { context: result.context };
+}
+
+/**
+ * 资源加载后的患者/stay 范围复核（如实际 stay 与授权限定不一致）。
+ * 返回错误响应表示拒绝，null 表示放行。
+ */
+export function scopeGuard(
+  context: HostAuthorizationContext,
+  patientId: string,
+  stayId?: string | null,
+): NextResponse | null {
+  const scope = patientScopeAccess(context, patientId, stayId);
+  if (scope.allowed && (!context.stayId || !stayId || context.stayId === stayId)) {
+    return null;
+  }
+  return NextResponse.json(
+    { error: scope.reason, code: "host_patient_scope_denied" },
+    { status: 403 },
+  );
 }

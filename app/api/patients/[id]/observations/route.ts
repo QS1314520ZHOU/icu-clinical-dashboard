@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
 import {
-  badRequest, handleAdapterError, parseAsOf, parseHour, parsePage, unknownParams,
+  badRequest, handleAdapterError, parseAsOf, parseHour, parsePage, readGuard,
+  scopeGuard, unknownParams,
 } from "@/lib/api-helpers";
 import { METRICS } from "@/lib/types";
 import type { Granularity } from "@/lib/repository";
@@ -10,12 +11,18 @@ export const dynamic = "force-dynamic";
 
 const GRANULARITIES: Granularity[] = ["hour", "2h", "6h"];
 
-/** GET /api/patients/[id]/observations?code=map&from=0&to=47&granularity=hour|2h|6h */
+/**
+ * GET /api/patients/[id]/observations?code=map&from=0&to=47&granularity=hour|2h|6h
+ * 受保护只读：宿主 page:read + 科室/患者/stay 范围；
+ * stay 限定授权未传 stay 时强制落到授权 stay。
+ */
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
+  const guard = await readGuard(request, "page:read", { patientId: id });
+  if (guard instanceof NextResponse) return guard;
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return badRequest("患者 id 不合法");
   const query = request.nextUrl.searchParams;
   const unknown = unknownParams(query,
@@ -47,10 +54,13 @@ export async function GET(
     if (fromTime && toTime && fromTime > toTime) {
       return badRequest("fromTime 不能晚于 toTime");
     }
-    const stayId = query.get("stay") ?? undefined;
-    if (stayId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(stayId)) {
+    const requestedStay = query.get("stay") ?? undefined;
+    if (requestedStay !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(requestedStay)) {
       return badRequest("stay 不合法");
     }
+    const stayScope = scopeGuard(guard.context, id, requestedStay);
+    if (stayScope) return stayScope;
+    const stayId = requestedStay ?? guard.context.stayId ?? undefined;
     const observations = await adapter.getObservations(id, {
       code, from, to: Math.min(to, maxHour), granularity, stayId,
       fromTime: fromTime ?? undefined, toTime: toTime ?? undefined,

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError } from "@/lib/api-helpers";
+import {
+  badRequest, handleAdapterError, readGuard, scopeGuard, unknownParams,
+} from "@/lib/api-helpers";
+import { inPatientScope } from "@/lib/host-session";
 import {
   RISK_TASKS, buildRiskTasks, riskInputFromSnapshot, type RiskTaskCode,
 } from "@/lib/risk-view";
@@ -13,9 +16,15 @@ const TASK_CODES = RISK_TASKS.map((t) => t.code);
  * GET /api/risk?patient=p01&task=sepsis
  * 七任务趋势规则信号（非 ML）；模型未启用时 model.available=false
  * 且 prediction=null，不输出概率。patient 缺省返回全科列表。
+ * 受保护只读：宿主 page:read + 科室范围；单患者校验患者/stay 范围，
+ * 列表按授权范围过滤。
  */
 export async function GET(request: NextRequest) {
+  const guard = await readGuard(request, "page:read");
+  if (guard instanceof NextResponse) return guard;
   const params = request.nextUrl.searchParams;
+  const unknown = unknownParams(params, ["patient", "task"]);
+  if (unknown) return badRequest(`未知参数：${unknown}`);
   const patientId = params.get("patient") ?? undefined;
   const task = params.get("task") ?? undefined;
   if (task && !TASK_CODES.includes(task as RiskTaskCode)) {
@@ -46,10 +55,17 @@ export async function GET(request: NextRequest) {
       task ? tasks.filter((t) => t.code === task) : tasks;
 
     if (patientId) {
-      const detail = await adapter.getPatientDetail(patientId);
+      const scope = scopeGuard(guard.context, patientId);
+      if (scope) return scope;
+      const detail = await adapter.getPatientDetail(
+        patientId,
+        guard.context.stayId ? { stayId: guard.context.stayId } : undefined,
+      );
       if (!detail) {
         return NextResponse.json({ error: "患者不存在" }, { status: 404 });
       }
+      const actualScope = scopeGuard(guard.context, detail.patient.id, detail.stay.id);
+      if (actualScope) return actualScope;
       return NextResponse.json({
         mode, model,
         patient: {
@@ -69,7 +85,9 @@ export async function GET(request: NextRequest) {
       mode, model,
       assessedAt: overview.asOf ?? overview.time,
       method: "trend-rule",
-      patients: overview.items.map((item) => ({
+      patients: overview.items
+        .filter((item) => inPatientScope(guard.context, item.patient.id, item.stay.id))
+        .map((item) => ({
         id: item.patient.id, bed: item.stay.bed, name: item.patient.name,
         medicalGroup: item.patient.medicalGroup ?? null,
         tasks: filterTasks(buildRiskTasks(riskInputFromSnapshot({

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  badRequest, handleAdapterError, parseAsOf, parsePage, unknownParams,
+  badRequest, handleAdapterError, parseAsOf, parsePage, readGuard, scopeGuard,
+  unknownParams,
 } from "@/lib/api-helpers";
 import { loadPatient } from "@/lib/platform-data";
 import {
@@ -16,8 +17,11 @@ const CATEGORIES = Object.keys(TIMELINE_CATEGORY_LABEL) as TimelineCategory[];
  * GET /api/timeline?patient=p01&category=alert,infection
  *   &fromHour=0&toHour=47（演示）或 &from=ISO&to=ISO（真实）
  * 统一事件时间轴，保留原始时间与来源；参数不合法 400，患者不存在 404。
+ * 受保护只读：宿主 page:read + 科室/患者/stay 范围，实际 stay 复核。
  */
 export async function GET(request: NextRequest) {
+  const guard = await readGuard(request, "page:read");
+  if (guard instanceof NextResponse) return guard;
   const params = request.nextUrl.searchParams;
   const unknown = unknownParams(params,
     ["patient", "category", "fromHour", "toHour", "from", "to", "page", "size"]);
@@ -59,12 +63,16 @@ export async function GET(request: NextRequest) {
   if (from && to && from.getTime() > to.getTime()) {
     return badRequest("from 不得晚于 to");
   }
+  const scope = scopeGuard(guard.context, patientId);
+  if (scope) return scope;
   try {
-    const bundle = await loadPatient(patientId);
+    const bundle = await loadPatient(patientId, guard.context.stayId ?? undefined);
     if (!bundle) {
       return NextResponse.json({ error: "患者不存在" }, { status: 404 });
     }
     const { detail, workspace, mode } = bundle;
+    const actualScope = scopeGuard(guard.context, detail.patient.id, detail.stay.id);
+    if (actualScope) return actualScope;
     const snapshotMs = new Date(detail.snapshot.time).getTime();
     const events = buildTimelineEvents({
       mode,

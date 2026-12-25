@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
 import {
-  badRequest, handleAdapterError, parseAsOf, parseHour, parsePage, unknownParams,
+  badRequest, handleAdapterError, parseAsOf, parseHour, parsePage, readGuard,
+  unknownParams,
 } from "@/lib/api-helpers";
+import { inPatientScope } from "@/lib/host-session";
 import { METRICS, type RiskLevel } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -10,8 +12,13 @@ export const dynamic = "force-dynamic";
 const RISKS: RiskLevel[] = ["high", "warn", "watch", "stable"];
 const SORTS = ["risk", "sofa", "bed"];
 
-/** GET /api/patients?risk=&sort=risk|sofa|bed&hour=47|asOf=ISO&page=0&size=20 */
+/**
+ * GET /api/patients?risk=&sort=risk|sofa|bed&hour=47|asOf=ISO&page=0&size=20
+ * 受保护只读：宿主 page:read + 科室范围；患者/stay 限定授权只返回范围内患者。
+ */
 export async function GET(request: NextRequest) {
+  const guard = await readGuard(request, "page:read");
+  if (guard instanceof NextResponse) return guard;
   const params = request.nextUrl.searchParams;
   const unknown = unknownParams(params, ["risk", "sort", "hour", "asOf", "page", "size"]);
   if (unknown) return badRequest(`未知参数：${unknown}`);
@@ -40,7 +47,14 @@ export async function GET(request: NextRequest) {
     const overview = await adapter.getOverview(
       asOf ? { asOf } : Math.min(hour, maxHour),
     );
-    let items = overview.items;
+    const scoped = Boolean(guard.context.patientId || guard.context.stayId);
+    let items = overview.items.filter((i) =>
+      inPatientScope(guard.context, i.patient.id, i.stay.id));
+    const scopedStats = {
+      count: items.length,
+      highRisk: items.filter((i) => i.snapshot.risk === "high").length,
+      pendingAlerts: items.reduce((sum, i) => sum + i.pendingAlertCount, 0),
+    };
     if (risk) items = items.filter((i) => i.snapshot.risk === risk);
     if (sort === "sofa") items = [...items].sort((a, b) => b.snapshot.sofa.total - a.snapshot.sofa.total || (a.stay.bed ?? "").localeCompare(b.stay.bed ?? "") || a.patient.id.localeCompare(b.patient.id));
     if (sort === "bed") items = [...items].sort((a, b) => (a.stay.bed ?? "").localeCompare(b.stay.bed ?? "") || a.patient.id.localeCompare(b.patient.id));
@@ -52,8 +66,11 @@ export async function GET(request: NextRequest) {
       page, size, total,
       dataQuality: overview.dataQuality, modelStatus: overview.modelStatus,
       wardPriority: overview.wardPriority,
-      totalBeds: overview.totalBeds, occupied: overview.occupied,
-      highRisk: overview.highRisk, pendingAlerts: overview.pendingAlerts,
+      // 患者限定授权不透出全科聚合计数，按过滤后范围重算
+      totalBeds: scoped ? scopedStats.count : overview.totalBeds,
+      occupied: scoped ? scopedStats.count : overview.occupied,
+      highRisk: scoped ? scopedStats.highRisk : overview.highRisk,
+      pendingAlerts: scoped ? scopedStats.pendingAlerts : overview.pendingAlerts,
       datasource: overview.datasource,
       units: Object.fromEntries(Object.values(METRICS).map((m) => [m.code, m.unit])),
       patients: items.map((item) => ({

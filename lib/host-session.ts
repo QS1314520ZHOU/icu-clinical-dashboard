@@ -4,14 +4,17 @@
  * 口径：
  * - DEMO：模拟宿主上下文由服务端按预设解析（cookie/header 选预设），明确标 DEMO；
  *   预设只在演示模式有效，真实模式一律忽略。
- * - 真实模式：写操作必须携带宿主授权令牌（请求头 x-host-grant-token，不进 URL），
- *   并由本服务向宿主校验接口（HOST_AUTH_VERIFY_URL）服务端验证后，
- *   按验证返回的权限/科室范围放行。校验接口未配置/未接通时写操作拒绝并明示，
+ * - 真实模式：受保护读写必须携带宿主授权令牌（请求头 x-host-grant-token，不进 URL），
+ *   并由本服务向宿主校验接口（HOST_AUTH_VERIFY_URL）服务端逐请求验证后（不缓存），
+ *   按验证返回的权限/科室/患者/stay 范围放行。校验接口未配置/未接通时拒绝并明示，
  *   不凭前端 postMessage 声明放行，不发明身份体系。
  * - DASHBOARD_MUTATION_TOKEN 是叠加的写守卫（见 lib/api-helpers.ts），
  *   不是用户体系、不能替代宿主授权验证。
- * - GET 科室范围：本系统接口不接受前端 deptCode 参数改范围（科室由服务端
- *   CLINICAL_DEPT_CODE 配置）；若请求携带 deptCode，必须与授权范围一致。
+ * - GET 科室范围：资源科室由服务端配置/适配器决定（CLINICAL_DEPT_CODE），
+ *   必须与宿主授权范围真比较；前端 deptCode 参数不是授权依据，
+ *   携带时必须与授权范围一致，省略也不能绕过。资源科室未知时拒绝，
+ *   不默认读取全部患者数据。患者/stay 限定授权只许对应资源，
+ *   列表按范围过滤，科室聚合对患者限定授权拒绝。
  */
 import { dataMode, timeoutEnvMs } from "./datasource";
 import {
@@ -90,7 +93,7 @@ export async function verifyHostGrant(
   const url = hostVerifyUrl();
   if (!url) {
     return fail(403, "host_auth_not_configured",
-      "宿主授权校验未接通（HOST_AUTH_VERIFY_URL 未配置），真实模式写操作拒绝");
+      "宿主授权校验未接通（HOST_AUTH_VERIFY_URL 未配置），真实模式拒绝访问受保护数据");
   }
   const controller = new AbortController();
   const timer = setTimeout(
@@ -109,7 +112,7 @@ export async function verifyHostGrant(
       signal: controller.signal,
     });
   } catch {
-    return fail(502, "host_auth_verify_failed", "宿主授权校验服务不可用，写操作拒绝");
+    return fail(502, "host_auth_verify_failed", "宿主授权校验服务不可用，拒绝访问");
   } finally {
     clearTimeout(timer);
   }
@@ -118,7 +121,7 @@ export async function verifyHostGrant(
   }
   if (!response.ok) {
     return fail(502, "host_auth_verify_failed",
-      `宿主授权校验服务返回 ${response.status}，写操作拒绝`);
+      `宿主授权校验服务返回 ${response.status}，拒绝访问`);
   }
   let body: unknown;
   try {
@@ -127,6 +130,10 @@ export async function verifyHostGrant(
     return fail(502, "host_auth_verify_failed", "宿主授权校验响应不是合法 JSON");
   }
   if (!isRecord(body) || !Array.isArray(body.permissions)
+    || (body.patientId !== undefined && body.patientId !== null
+      && (typeof body.patientId !== "string" || body.patientId.length > 128))
+    || (body.stayId !== undefined && body.stayId !== null
+      && (typeof body.stayId !== "string" || body.stayId.length > 128))
     || !body.permissions.every(
       (p) => (HOST_PERMISSIONS as string[]).includes(p as string))
     || !Array.isArray(body.deptCodes)
@@ -163,7 +170,10 @@ export async function resolveRequestHostContext(
   const grantToken = request.headers.get(HOST_GRANT_HEADER)?.trim();
   if (!grantToken) {
     return fail(401, "host_auth_required",
-      "宿主授权未初始化：真实模式须经 ICU 宿主进入并提供可验证授权，写操作拒绝");
+      "宿主授权未初始化：真实模式须经 ICU 宿主进入并提供可验证授权");
+  }
+  if (grantToken.length > 4096) {
+    return fail(401, "host_auth_invalid", "宿主授权令牌不合法");
   }
   return verifyHostGrant(grantToken, fetchFn);
 }
@@ -177,11 +187,46 @@ export function resourceDeptCode(): string | null {
 }
 
 export interface AuthorizeHostOptions {
-  /** 资源科室；缺省用 resourceDeptCode()，显式 null 表示未知科室 */
+  /** 资源科室；缺省用 resourceDeptCode()，显式 null 表示未知科室（拒绝） */
   deptCode?: string | null;
-  /** 写操作（未知科室不默认放行）；缺省按权限名推断 */
+  /** 写操作；缺省按权限名推断。未知科室读写均拒绝 */
   write?: boolean;
   fetchFn?: typeof fetch;
+  /** 资源患者 id（单患者接口传入）；与宿主限定患者真比较 */
+  patientId?: string;
+  /** 资源 stay id（请求指定时传入）；与宿主限定 stay 真比较 */
+  stayId?: string;
+  /** 科室聚合接口：患者限定授权不得读取全科聚合 */
+  aggregate?: boolean;
+}
+
+/**
+ * 患者/stay 范围校验：宿主授权限定患者时只许该患者，限定 stay 时
+ * 只许该 stay。前端传来的 patientId/stayId 是资源标识、不是授权依据，
+ * 必须与服务端验证得到的授权范围比较。
+ */
+export function patientScopeAccess(
+  context: HostAuthorizationContext,
+  patientId: string,
+  stayId?: string | null,
+): { allowed: boolean; reason: string } {
+  if (context.patientId && context.patientId !== patientId) {
+    return { allowed: false, reason: "宿主授权仅限指定患者，不能访问其他患者" };
+  }
+  if (context.stayId && stayId && context.stayId !== stayId) {
+    return { allowed: false, reason: "宿主授权仅限指定住院记录，不能访问其他住院记录" };
+  }
+  return { allowed: true, reason: "患者在宿主授权范围内" };
+}
+
+/** 列表过滤：资源是否落在宿主患者/stay 授权范围内 */
+export function inPatientScope(
+  context: HostAuthorizationContext,
+  patientId: string,
+  stayId?: string | null,
+): boolean {
+  return patientScopeAccess(context, patientId, stayId).allowed
+    && (!context.stayId || stayId === context.stayId);
 }
 
 /**
@@ -195,24 +240,45 @@ export async function authorizeHostRequest(
   if (resolved.error) return resolved;
   const context = effectiveHostContext(resolved.context);
   if (context.state === "expired") {
-    return fail(401, "host_auth_expired", "宿主会话已过期，写操作拒绝");
+    return fail(401, "host_auth_expired", "宿主会话已过期，拒绝访问");
   }
   if (!hasHostPermission(context, permission)) {
     return fail(403, "host_permission_denied",
       `宿主未授予「${permission}」权限`);
   }
   const write = opts.write ?? (permission.endsWith(":write") || permission === "agent:use");
-  const queryDept = new URL(request.url).searchParams.get("deptCode");
+  const params = new URL(request.url).searchParams;
+  // 令牌只认请求头：出现在 URL 中一律拒绝（防日志/历史泄露与误用）
+  if (params.has(HOST_GRANT_HEADER) || params.has("grantToken")) {
+    return fail(400, "host_token_in_url", "宿主授权令牌禁止放在 URL 中，须经请求头传递");
+  }
+  const queryDept = params.get("deptCode");
   if (queryDept) {
     const decision = departmentAccess(context, queryDept, { write });
     if (!decision.allowed) {
       return fail(403, "host_department_denied", decision.reason);
     }
   }
+  // 无 deptCode 参数也必须按资源科室与授权范围判断，省略不能绕过；
+  // 资源科室未知（真实模式未配置 CLINICAL_DEPT_CODE）拒绝，不默认全科可读
   const deptCode = opts.deptCode === undefined ? resourceDeptCode() : opts.deptCode;
   const decision = departmentAccess(context, deptCode, { write });
   if (!decision.allowed) {
     return fail(403, "host_department_denied", decision.reason);
+  }
+  if (opts.aggregate && context.patientId) {
+    return fail(403, "host_patient_scope_denied",
+      "宿主授权仅限指定患者，不能读取科室聚合数据");
+  }
+  if (opts.patientId !== undefined) {
+    const scope = patientScopeAccess(context, opts.patientId, opts.stayId);
+    if (!scope.allowed) {
+      return fail(403, "host_patient_scope_denied", scope.reason);
+    }
+  } else if (opts.stayId !== undefined && context.stayId
+    && context.stayId !== opts.stayId) {
+    return fail(403, "host_patient_scope_denied",
+      "宿主授权仅限指定住院记录，不能访问其他住院记录");
   }
   return { context };
 }

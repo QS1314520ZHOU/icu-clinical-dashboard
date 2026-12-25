@@ -86,11 +86,12 @@ describe("SSE 路由", () => {
     expect(event.source).toBe("demo");
   });
 
-  it("真实模式推送未接入 503 明示；配置错误 503；未知参数 400", async () => {
+  it("真实模式未授权不建流 401；配置错误 503；未知参数 400", async () => {
     vi.stubEnv("DATA_MODE", "real");
+    // 受保护只读：无宿主令牌先拒绝，不建流（授权后才谈推送未接入 503）
     const real = await streamGET(new NextRequest("http://x/api/realtime/stream"));
-    expect(real.status).toBe(503);
-    expect((await real.json()).code).toBe("realtime_not_configured");
+    expect(real.status).toBe(401);
+    expect((await real.json()).code).toBe("host_auth_required");
 
     vi.stubEnv("DATA_MODE", "bogus");
     const invalid = await streamGET(new NextRequest("http://x/api/realtime/stream"));

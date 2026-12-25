@@ -77,7 +77,9 @@ export default function AlertsBoard({
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const res = await fetch("/api/alerts?size=100");
+      const res = await fetch("/api/alerts?size=100", {
+        headers: grantToken ? { [HOST_GRANT_HEADER]: grantToken } : undefined,
+      });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
         throw new Error(data?.error ?? `预警刷新失败（${res.status}）`);
@@ -95,7 +97,7 @@ export default function AlertsBoard({
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [grantToken]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
