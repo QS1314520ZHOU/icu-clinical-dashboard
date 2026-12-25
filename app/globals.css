@@ -85,3 +85,48 @@ details.explain summary {
   color: #1e6fd9;
   font-size: 13px;
 }
+
+input[type="text"], input[type="search"] {
+  border: 1px solid #b9cde8;
+  background: #fff;
+  font-size: 13px;
+  padding: 4px 8px;
+  line-height: 1.6;
+}
+input[type="text"]:focus, input[type="search"]:focus, select:focus {
+  outline: 2px solid #2f8bff;
+  outline-offset: 0;
+}
+.tab-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 12px;
+  font-size: 13.5px;
+  border-left: 3px solid transparent;
+  color: #1f2a3a;
+  background: transparent;
+  cursor: pointer;
+}
+.tab-btn:hover { background: #f4f8ff; color: #1e6fd9; }
+.tab-btn.active {
+  background: #e8f1fd;
+  border-left-color: #1e6fd9;
+  color: #1558b0;
+  font-weight: 600;
+}
+.chip-btn {
+  border: 1px solid #b9cde8;
+  background: #fff;
+  font-size: 12.5px;
+  padding: 3px 10px;
+  cursor: pointer;
+  color: #1f2a3a;
+}
+.chip-btn:hover { border-color: #1e6fd9; color: #1e6fd9; }
+.chip-btn.active {
+  background: #1e6fd9;
+  border-color: #1e6fd9;
+  color: #fff;
+  font-weight: 600;
+}

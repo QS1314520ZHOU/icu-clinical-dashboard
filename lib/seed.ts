@@ -260,6 +260,13 @@ export interface SeedData {
   interventions: Intervention[];
 }
 
+/** 医疗组与责任医生（演示分配，确定性；真实模式走适配器映射，无则未知） */
+const MEDICAL_GROUPS = ["重症一组", "重症二组", "重症三组"];
+const BED_DOCTORS = [
+  "陈志远", "王晓梅", "刘建军", "张丽华", "李国强", "赵雪",
+  "周文斌", "吴海燕", "郑天明", "孙玉兰", "胡志刚", "林雅琴",
+];
+
 export function generateSeed(): SeedData {
   const patients: Patient[] = [];
   const stays: IcuStay[] = [];
@@ -270,7 +277,19 @@ export function generateSeed(): SeedData {
     const patientId = `p${String(idx + 1).padStart(2, "0")}`;
     const stayId = `s${String(idx + 1).padStart(2, "0")}`;
     const bed = `ICU-${String(idx + 1).padStart(2, "0")}`;
-    patients.push({ id: patientId, name: profile.name, age: profile.age, sex: profile.sex, diagnosis: profile.diagnosis });
+    patients.push({
+      id: patientId, name: profile.name, age: profile.age, sex: profile.sex,
+      diagnosis: profile.diagnosis,
+      medicalGroup: MEDICAL_GROUPS[idx % MEDICAL_GROUPS.length],
+      bedDoctor: BED_DOCTORS[idx],
+      admissionNo: `ZY2026${String(10801 + idx * 37)}`,
+      cardTags: [
+        ...(profile.priorDays <= 1
+          ? [{ label: "新入", level: "info" as const, tooltip: "入科 1 天内" }] : []),
+        ...(profile.diagnosis.includes("术后")
+          ? [{ label: "术后", level: "info" as const, tooltip: "术后监护" }] : []),
+      ],
+    });
     stays.push({
       id: stayId, patientId, bed, archetype: profile.archetype,
       admitTime: new Date(new Date(ANCHOR_TIME).getTime() - profile.priorDays * 86400_000).toISOString(),

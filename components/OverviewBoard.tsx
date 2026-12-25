@@ -24,7 +24,11 @@ export interface OverviewCard {
   losDays: number | null;
   admitTime: string | null;
   mrn: string | null;
+  admissionNo: string | null;
+  medicalGroup: string | null;
   bedDoctor: string | null;
+  pendingAlertCount: number;
+  alertId: string | null;
   tags: CardTag[];
   risk: RiskLevel;
   riskUncertain: boolean;
@@ -77,16 +81,31 @@ export default function OverviewBoard({
   cards, emptyBeds = 0,
 }: { cards: OverviewCard[]; emptyBeds?: number }) {
   const [riskFilter, setRiskFilter] = useState<string>("all");
+  const [groupFilter, setGroupFilter] = useState<string>("all");
+  const [query, setQuery] = useState<string>("");
   const [sort, setSort] = useState<string>("risk");
+  const groups = useMemo(
+    () => [...new Set(cards.map((c) => c.medicalGroup ?? "医疗组未知"))],
+    [cards],
+  );
+  const filtering = riskFilter !== "all" || groupFilter !== "all" || query.trim() !== "";
 
   const visible = useMemo(() => {
-    const filtered = cards.filter((c) => riskFilter === "all" || c.risk === riskFilter);
+    const q = query.trim().toLowerCase();
+    const filtered = cards.filter((c) =>
+      (riskFilter === "all" || c.risk === riskFilter)
+      && (groupFilter === "all" || (c.medicalGroup ?? "医疗组未知") === groupFilter)
+      && (!q || c.name.toLowerCase().includes(q)
+        || (c.admissionNo ?? "").toLowerCase().includes(q)
+        || (c.mrn ?? "").toLowerCase().includes(q)
+        || c.bed.toLowerCase().includes(q)));
     const sorted = [...filtered];
     if (sort === "risk") sorted.sort((a, b) => RANK[b.risk] - RANK[a.risk] || b.sofa - a.sofa);
     if (sort === "sofa") sorted.sort((a, b) => b.sofa - a.sofa);
     if (sort === "bed") sorted.sort((a, b) => a.bed.localeCompare(b.bed));
+    if (sort === "los") sorted.sort((a, b) => (b.losDays ?? -1) - (a.losDays ?? -1));
     return sorted;
-  }, [cards, riskFilter, sort]);
+  }, [cards, riskFilter, groupFilter, query, sort]);
 
   return (
     <div>
@@ -101,11 +120,28 @@ export default function OverviewBoard({
           </select>
         </label>
         <label className="text-[13px] text-host-muted">
+          医疗组
+          <select className="ml-2" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
+            <option value="all">全部</option>
+            {groups.map((group) => (
+              <option key={group} value={group}>{group}</option>
+            ))}
+          </select>
+        </label>
+        <label className="text-[13px] text-host-muted">
+          检索
+          <input
+            type="search" className="ml-2 w-44" placeholder="姓名 / 住院号 / 床号"
+            value={query} onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <label className="text-[13px] text-host-muted">
           排序
           <select className="ml-2" value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="risk">按风险</option>
             <option value="sofa">按 SOFA</option>
             <option value="bed">按床号</option>
+            <option value="los">按入科天数</option>
           </select>
         </label>
         <span className="text-[13px] text-host-muted">显示 {visible.length} / {cards.length} 床</span>
@@ -122,9 +158,12 @@ export default function OverviewBoard({
               <span className="text-[16px] font-bold tabular-nums">{card.bed}</span>
               <span className="min-w-0 flex-1 truncate text-center text-[15px] font-bold">{card.name}</span>
               <span className="whitespace-nowrap text-[12px] text-host-muted tabular-nums">
-                入科{card.losDays}天
+                {card.losDays === null ? "入科天数未知" : `入科${card.losDays}天`}
               </span>
-              <RiskBadge level={card.risk} />
+              <span title="床位状态" className="whitespace-nowrap border border-[#b9dcf6] bg-[#e5f2fc] px-1.5 text-[12px] font-semibold leading-5 text-[#1558b0]">
+                占用
+              </span>
+              <span title="患者状态"><RiskBadge level={card.risk} /></span>
             </div>
 
             <div className="flex flex-1 gap-3 px-3 pt-3">
@@ -162,9 +201,24 @@ export default function OverviewBoard({
                     </span>
                   )}
                 </div>
-                {card.bedDoctor && (
-                  <div><span className="font-semibold text-host-muted">责任医生：</span>{card.bedDoctor}</div>
-                )}
+                <div className="tabular-nums">
+                  <span className="font-semibold text-host-muted">住院号：</span>
+                  {card.admissionNo ?? card.mrn ?? "未知"}
+                  <span className="ml-2 font-semibold text-host-muted">医疗组：</span>
+                  {card.medicalGroup ?? "未知"}
+                </div>
+                <div>
+                  <span className="font-semibold text-host-muted">责任医生：</span>
+                  {card.bedDoctor ?? "未知"}
+                  {card.pendingAlertCount > 0 && (
+                    <Link
+                      href={`/alerts?patientId=${encodeURIComponent(card.patientId)}`}
+                      className="ml-2 font-semibold text-risk-high hover:underline"
+                    >
+                      待处理预警 {card.pendingAlertCount}
+                    </Link>
+                  )}
+                </div>
                 <div className="tabular-nums">
                   <span className="font-semibold text-host-muted">SOFA</span>{" "}
                   <strong className={`text-[16px] ${card.sofa >= 10 ? "text-risk-high" : card.sofa >= 6 ? "text-risk-warn" : ""}`}>
@@ -201,6 +255,10 @@ export default function OverviewBoard({
             </div>
 
             {card.alertReason && (
+              <Link
+                href={`/alerts?patientId=${encodeURIComponent(card.patientId)}${card.alertId ? `&alertId=${encodeURIComponent(card.alertId)}` : ""}`}
+                className="block hover:underline"
+              >
               <div
                 className={`mx-3 mt-1.5 truncate border-l-2 pl-2 text-[12.5px] leading-5 ${
                   card.alertLevel === "high"
@@ -211,6 +269,7 @@ export default function OverviewBoard({
               >
                 {card.alertReason}
               </div>
+              </Link>
             )}
 
             <div className="mt-auto flex flex-wrap items-center gap-1.5 px-3 py-2.5">
@@ -232,10 +291,13 @@ export default function OverviewBoard({
           </article>
         ))}
 
-        {riskFilter === "all" && Array.from({ length: emptyBeds }, (_, i) => (
+        {!filtering && Array.from({ length: emptyBeds }, (_, i) => (
           <article key={`empty-${i}`} className="panel flex min-h-[180px] flex-col bg-[#f4f6f9]">
-            <div className="border-b border-[#e3ecf8] px-3 py-2 text-[16px] font-bold text-host-muted">
-              空床
+            <div className="flex items-center justify-between border-b border-[#e3ecf8] px-3 py-2 text-[16px] font-bold text-host-muted">
+              <span>空床</span>
+              <span className="border border-[#d7d5d2] bg-[#f0efed] px-1.5 text-[12px] font-semibold leading-5">
+                床位状态：空闲
+              </span>
             </div>
             <div className="flex flex-1 items-center justify-center text-[22px] font-bold text-[#b6c2d4]">
               空床
@@ -244,7 +306,7 @@ export default function OverviewBoard({
         ))}
       </div>
       {visible.length === 0 && (
-        <div className="panel px-4 py-10 text-center text-host-muted">该风险等级下暂无患者</div>
+        <div className="panel px-4 py-10 text-center text-host-muted">当前筛选/检索条件下暂无患者</div>
       )}
     </div>
   );

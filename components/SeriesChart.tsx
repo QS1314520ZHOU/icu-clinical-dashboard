@@ -1,0 +1,206 @@
+"use client";
+
+/**
+ * 通用时序趋势图（检验/监护/器官/脓毒症共用）：参考范围带、异常点、
+ * 缺失断线、事件竖线标记。x 轴用数据自身小时域，兼容演示相对小时
+ * 与真实模式内部小时；时间文案由调用方通过 formatHour 注入。
+ */
+import type { Point } from "@/lib/workspace-data";
+import { isAbnormal } from "@/lib/workspace-data";
+
+export interface SeriesChartProps {
+  label: string;
+  unit: string;
+  decimals: number;
+  refRange: [number, number] | null;
+  points: Point[];
+  height?: number;
+  /** 异常事件时刻（小时），画橙色竖线 */
+  eventHours?: number[];
+  formatHour?: (hour: number) => string;
+  source?: string;
+}
+
+export default function SeriesChart({
+  label, unit, decimals, refRange, points, height = 120,
+  eventHours = [], formatHour, source,
+}: SeriesChartProps) {
+  const width = 560;
+  const padL = 46, padR = 10, padT = 10, padB = 22;
+  const innerW = width - padL - padR;
+  const innerH = height - padT - padB;
+  const fmtHour = formatHour ?? ((h: number) => `${h}h`);
+
+  if (points.length === 0) {
+    return (
+      <div
+        className="flex items-center justify-center border border-dashed border-host-border bg-host-row px-3 text-center text-[13px] text-host-muted"
+        style={{ height }}
+      >
+        {label} 无数据（缺失/未接入，未补值）
+      </div>
+    );
+  }
+
+  const values = points.map((p) => p.value);
+  let min = Math.min(...values);
+  let max = Math.max(...values);
+  if (refRange) {
+    min = Math.min(min, refRange[0]);
+    max = Math.max(max, refRange[1]);
+  }
+  const span = max - min || 1;
+  min -= span * 0.12;
+  max += span * 0.12;
+  const hourMin = points[0].hour;
+  const hourMax = Math.max(points[points.length - 1].hour, hourMin + 1);
+  const x = (hour: number) => padL + ((hour - hourMin) / (hourMax - hourMin)) * innerW;
+  const y = (value: number) => padT + (1 - (value - min) / (max - min)) * innerH;
+  const fmt = (v: number) => v.toFixed(decimals);
+
+  const gaps = points.slice(1).map((p, i) => p.hour - points[i].hour);
+  const typicalGap = gaps.length ? Math.min(...gaps) : 1;
+  const segments: Point[][] = [[points[0]]];
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].hour - points[i - 1].hour > typicalGap * 2.5) segments.push([]);
+    segments[segments.length - 1].push(points[i]);
+  }
+  const latest = points[points.length - 1];
+  const latestAbnormal = isAbnormal(latest.value, refRange);
+
+  return (
+    <figure className="m-0">
+      <figcaption className="mb-1 flex flex-wrap items-baseline gap-x-2">
+        <span className="text-[13px] font-semibold">
+          {label}
+          {unit && <span className="ml-1 font-normal text-host-muted">{unit}</span>}
+        </span>
+        <span className={`text-[15px] font-semibold tabular-nums ${latestAbnormal ? "text-risk-warn" : ""}`}>
+          {fmt(latest.value)}
+          {latestAbnormal && refRange && (
+            <span className="ml-1 text-[12px]">{latest.value > refRange[1] ? "↑ 异常" : "↓ 异常"}</span>
+          )}
+        </span>
+        <span className="ml-auto text-[12px] text-host-muted">
+          {refRange ? `参考 ${refRange[0]}–${refRange[1]}` : "无参考范围"}
+          {source ? ` · ${source}` : ""}
+        </span>
+      </figcaption>
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label={`${label}趋势图`}>
+        {refRange && (
+          <rect
+            x={padL} y={y(refRange[1])} width={innerW}
+            height={Math.max(0, y(refRange[0]) - y(refRange[1]))}
+            fill="#e8f1fd"
+          />
+        )}
+        {[min, (min + max) / 2, max].map((tick, i) => (
+          <g key={i}>
+            <line x1={padL} x2={width - padR} y1={y(tick)} y2={y(tick)} stroke="#d3e0f0" strokeWidth="1" />
+            <text x={padL - 5} y={y(tick) + 4} textAnchor="end" fontSize="10" fill="#64748c">
+              {fmt(tick)}
+            </text>
+          </g>
+        ))}
+        {[hourMin, Math.round((hourMin + hourMax) / 2), hourMax].map((tick, i) => (
+          <text
+            key={i} x={x(tick)} y={height - 6}
+            textAnchor={i === 0 ? "start" : i === 2 ? "end" : "middle"}
+            fontSize="10" fill="#64748c"
+          >
+            {fmtHour(tick)}
+          </text>
+        ))}
+        {eventHours.filter((h) => h >= hourMin && h <= hourMax).map((h, i) => (
+          <line
+            key={`ev-${i}`} x1={x(h)} x2={x(h)} y1={padT} y2={height - padB}
+            stroke="#d97706" strokeWidth="1" strokeDasharray="3 3"
+          />
+        ))}
+        {segments.map((segment, i) => (
+          <polyline
+            key={i} fill="none" stroke="#1e6fd9" strokeWidth="1.8"
+            points={segment.map((p) => `${x(p.hour)},${y(p.value)}`).join(" ")}
+          />
+        ))}
+        {points.filter((p) => isAbnormal(p.value, refRange)).map((p, i) => (
+          <circle key={i} cx={x(p.hour)} cy={y(p.value)} r="2.6" fill="#d97706" />
+        ))}
+        <circle cx={x(latest.hour)} cy={y(latest.value)} r="3.2" fill="#1e6fd9" stroke="#fff" strokeWidth="1.2" />
+      </svg>
+    </figure>
+  );
+}
+
+/**
+ * 联合趋势：两指标按各自参考上限归一化（%）同图对比方向，
+ * 图例保留原始最新值，避免误读绝对数值。
+ */
+export function MultiSeriesChart({ series, formatHour, height = 150 }: {
+  series: {
+    label: string; unit: string; decimals: number;
+    refRange: [number, number] | null; points: Point[];
+  }[];
+  formatHour?: (hour: number) => string;
+  height?: number;
+}) {
+  const usable = series.filter((s) => s.points.length > 0);
+  if (usable.length === 0) {
+    return (
+      <div className="flex items-center justify-center border border-dashed border-host-border bg-host-row text-[13px] text-host-muted" style={{ height }}>
+        无可对比数据（缺失/未接入）
+      </div>
+    );
+  }
+  const colors = ["#1e6fd9", "#d97706", "#2e8b57"];
+  const normalized = usable.map((s) => {
+    const scale = s.refRange && s.refRange[1] > 0
+      ? s.refRange[1]
+      : Math.max(...s.points.map((p) => p.value)) || 1;
+    return {
+      ...s,
+      normPoints: s.points.map((p) => ({ hour: p.hour, value: (p.value / scale) * 100 })),
+    };
+  });
+  const allHours = normalized.flatMap((s) => s.normPoints.map((p) => p.hour));
+  const hourMin = Math.min(...allHours);
+  const hourMax = Math.max(...allHours, hourMin + 1);
+  const allValues = normalized.flatMap((s) => s.normPoints.map((p) => p.value));
+  const max = Math.max(120, ...allValues) * 1.1;
+  const width = 560, padL = 40, padR = 10, padT = 10, padB = 22;
+  const innerW = width - padL - padR, innerH = height - padT - padB;
+  const x = (h: number) => padL + ((h - hourMin) / (hourMax - hourMin)) * innerW;
+  const y = (v: number) => padT + (1 - v / max) * innerH;
+  const fmtHour = formatHour ?? ((h: number) => `${h}h`);
+  return (
+    <figure className="m-0">
+      <figcaption className="mb-1 flex flex-wrap gap-x-4 text-[12.5px]">
+        {normalized.map((s, i) => {
+          const last = s.points[s.points.length - 1];
+          return (
+            <span key={s.label}>
+              <span className="mr-1 inline-block h-[3px] w-4 align-middle" style={{ background: colors[i % colors.length] }} />
+              {s.label} 最新 {last.value.toFixed(s.decimals)} {s.unit}
+            </span>
+          );
+        })}
+        <span className="text-host-muted">纵轴为参考上限百分比（归一化，仅比方向）</span>
+      </figcaption>
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="联合趋势图">
+        <line x1={padL} x2={width - padR} y1={y(100)} y2={y(100)} stroke="#d97706" strokeDasharray="4 3" />
+        <text x={padL - 5} y={y(100) + 4} textAnchor="end" fontSize="10" fill="#64748c">100%</text>
+        {[hourMin, hourMax].map((tick, i) => (
+          <text key={i} x={x(tick)} y={height - 6} textAnchor={i === 0 ? "start" : "end"} fontSize="10" fill="#64748c">
+            {fmtHour(tick)}
+          </text>
+        ))}
+        {normalized.map((s, i) => (
+          <polyline
+            key={s.label} fill="none" stroke={colors[i % colors.length]} strokeWidth="1.8"
+            points={s.normPoints.map((p) => `${x(p.hour)},${y(p.value)}`).join(" ")}
+          />
+        ))}
+      </svg>
+    </figure>
+  );
+}

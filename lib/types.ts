@@ -60,8 +60,12 @@ export interface Patient {
   diagnosis: string;
   /** 诊疗号（真实模式适配器映射；演示模式无此字段不显示） */
   mrn?: string | null;
-  /** 责任医生（真实模式映射；无则不显示） */
+  /** 责任医生（真实模式映射；无则显示未知，不编造） */
   bedDoctor?: string | null;
+  /** 医疗组；null/缺省 = 未知（真实模式未映射时不得默认分组） */
+  medicalGroup?: string | null;
+  /** 住院号（演示种子生成；真实模式无映射时为 null 显示未知） */
+  admissionNo?: string | null;
   /** 卡片底部风险标签（patient_card 骨架：新/术/VTE/管/疮/养/转等） */
   cardTags?: CardTag[];
 }

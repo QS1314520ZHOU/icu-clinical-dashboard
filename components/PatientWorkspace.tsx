@@ -1,0 +1,828 @@
+"use client";
+
+/**
+ * 患者详情工作台：顶部患者信息 + 左侧页签导航 + 右侧内容。
+ * 15 页签共享同一患者/stay 上下文与 asOf 截面；风险/AI 页签展示
+ * 模型/AI 未启用状态与规则摘要，不冒充模型/AI 结果。
+ */
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import RiskBadge from "./RiskBadge";
+import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
+import {
+  ExamList, FluidPanel, InterventionTimeline, LabTable, MedTable,
+  OrganCards, SepsisStatusBadge, UnavailableNote, formatDateTime,
+  hourFormatter, type TimeCtx,
+} from "./clinical-panels";
+import type { PatientBundle } from "@/lib/platform-data";
+import {
+  LAB_CATEGORIES, classifySepsisStatus, isAbnormal,
+  lactateClearance, type LabCategory,
+} from "@/lib/workspace-data";
+import { findInfectionEpisodes } from "@/lib/infection";
+import {
+  ALERT_STATUS_LABEL, METRICS, type MetricCode,
+} from "@/lib/types";
+
+const TABS = [
+  { id: "overview", label: "病情概览" },
+  { id: "vitals", label: "生命体征" },
+  { id: "monitor", label: "监护参数" },
+  { id: "labs", label: "检验结果" },
+  { id: "exams", label: "检查结果" },
+  { id: "fluids", label: "出入量" },
+  { id: "meds", label: "用药" },
+  { id: "vaso", label: "血管活性药" },
+  { id: "vent", label: "呼吸支持" },
+  { id: "organ", label: "器官评估" },
+  { id: "sepsis", label: "脓毒症评估" },
+  { id: "risk", label: "风险预测" },
+  { id: "alerts", label: "预警事件" },
+  { id: "timeline", label: "临床时间轴" },
+  { id: "ai", label: "AI 辅助" },
+] as const;
+
+type TabId = (typeof TABS)[number]["id"];
+
+const VITAL_CODES: MetricCode[] = ["hr", "sbp", "dbp", "map", "rr", "spo2", "temp", "gcs", "urine", "fio2"];
+
+export default function PatientWorkspace({
+  bundle, initialTab,
+}: { bundle: PatientBundle; initialTab?: string }) {
+  const { detail, workspace, mode, agent } = bundle;
+  const { patient, stay, snapshot } = detail;
+  const [tab, setTab] = useState<TabId>(
+    TABS.some((t) => t.id === initialTab) ? (initialTab as TabId) : "overview",
+  );
+  const [labCategory, setLabCategory] = useState<LabCategory>("血常规");
+  const [labCode, setLabCode] = useState<string>("platelets");
+  const [jointCode, setJointCode] = useState<string>("lactate");
+  const [examFilter, setExamFilter] = useState<string>("全部");
+
+  const ctx: TimeCtx = { mode, snapshotHour: snapshot.hour, snapshotTime: snapshot.time };
+  const fmtHour = hourFormatter(ctx);
+  const demo = mode === "demo";
+
+  const episodes = useMemo(
+    () => findInfectionEpisodes(detail.interventions), [detail.interventions],
+  );
+  const currentEpisode = [...episodes].reverse()
+    .find((e) => e.episodeHour <= snapshot.hour && snapshot.hour - e.episodeHour <= 48);
+  const sepsisStatus = classifySepsisStatus({
+    triggered: snapshot.sepsis.triggered,
+    paired: snapshot.infectionPaired,
+    hasEpisode: Boolean(currentEpisode),
+    sofaComplete: snapshot.sofa.complete,
+    missing: [...snapshot.sepsis.missing, ...snapshot.sofa.missingOrgans],
+    earlyWarningLevel: snapshot.earlyWarning.level,
+    backendSepsis: detail.backendAssessment ? detail.backendAssessment.sepsis : undefined,
+  });
+
+  const selectTab = (next: TabId) => {
+    setTab(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", next);
+    window.history.replaceState(null, "", url.toString());
+  };
+
+  const metricChart = (code: MetricCode, height = 120) => (
+    <SeriesChart
+      key={code}
+      label={METRICS[code].label} unit={METRICS[code].unit}
+      decimals={METRICS[code].decimals} refRange={METRICS[code].ref}
+      points={detail.series[code] ?? []} height={height}
+      formatHour={fmtHour}
+      source={demo ? "种子观测（DEMO）" : "适配层观测"}
+    />
+  );
+
+  const reviewItems: string[] = [];
+  if (!snapshot.sofa.complete) {
+    reviewItems.push(`SOFA 数据不完整：${[...snapshot.sofa.missingOrgans, ...snapshot.sofa.partialOrgans.map((o) => `${o}不完整`)].join("、")}，需补测/复核`);
+  }
+  if ((snapshot.latest.lactate ?? 0) >= 2) reviewItems.push("乳酸 ≥2 mmol/L，需复查乳酸并评估灌注");
+  if (snapshot.latest.map !== null && snapshot.latest.map !== undefined && snapshot.latest.map < 65) {
+    reviewItems.push("MAP <65 mmHg，需复核血流动力学与升压药");
+  }
+  if ((snapshot.latest.urine ?? 99) < 30) reviewItems.push("尿量 <30 mL/h，需复核肾灌注与容量状态");
+  if (workspace.exams.some((e) => e.status === "待回报")) reviewItems.push("培养结果待回报，需追踪并复核抗感染方案");
+  const pendingAlerts = detail.alerts.filter((a) => a.status === "pending");
+  if (pendingAlerts.length) reviewItems.push(`${pendingAlerts.length} 条预警未处理，需在预警中心处置`);
+  if (snapshot.staleMetrics.length) {
+    reviewItems.push(`观测过期按缺失处理：${snapshot.staleMetrics.map((c) => METRICS[c].label).join("、")}`);
+  }
+
+  const labItems = workspace.labs.filter((l) => l.category === labCategory);
+  const selectedLab = workspace.labs.find((l) => l.code === labCode) ?? labItems[0];
+  const jointLab = workspace.labs.find((l) => l.code === jointCode);
+
+  return (
+    <div className="space-y-3">
+      <div className="panel px-4 py-3">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <Link href="/" className="text-[13px] font-semibold text-host-blue hover:underline">← 总览</Link>
+          <span className="text-[18px] font-bold tabular-nums">{stay.bed || "床位未知"}</span>
+          <span className="text-[17px] font-semibold">{patient.name || "未命名"}</span>
+          <span className="text-host-muted tabular-nums">
+            {patient.age === null ? "年龄未知" : `${patient.age}岁`} · {patient.sex || "未知"}
+          </span>
+          <span>{patient.diagnosis || "诊断未知"}</span>
+          <RiskBadge level={snapshot.risk} />
+          <SepsisStatusBadge status={sepsisStatus.status} />
+          {demo && (
+            <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 text-[12px] font-semibold leading-5 text-risk-warn">
+              DEMO 演示数据
+            </span>
+          )}
+          <span className="ml-auto text-[13px] text-host-muted tabular-nums">
+            SOFA <strong className="text-[16px] text-host-text">
+              {snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}`}
+            </strong>
+            {" · "}qSOFA <strong className="text-[16px] text-host-text">{snapshot.qsofa.total}</strong>
+            {" · "}截面 {formatDateTime(snapshot.asOf ?? snapshot.time)}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 pt-2 text-[13px] text-host-muted tabular-nums">
+          <span>住院号：{patient.admissionNo ?? patient.mrn ?? "未知"}</span>
+          <span>医疗组：{patient.medicalGroup ?? "未知"}</span>
+          <span>责任医生：{patient.bedDoctor ?? "未知"}</span>
+          <span>入科：{stay.admitTime ? formatDateTime(stay.admitTime) : "入科时间未知（数据异常）"}</span>
+          <span>评分窗：{snapshot.window}</span>
+        </div>
+        <div className="mt-2 border-t border-[#e3ecf8] pt-2 text-[12.5px] text-host-muted">
+          <span className="font-semibold">入科记录（stay）：</span>
+          {detail.stays.map((s) => (
+            <span key={s.id} className="ml-3 tabular-nums">
+              {s.id === stay.id ? "本次" : "历史"} {s.bed || "床位未知"} ·
+              入科 {s.admitTime ? formatDateTime(s.admitTime) : "未知"}
+              {s.dischargeTime ? ` · 出科 ${formatDateTime(s.dischargeTime)}` : " · 在科"}
+              {s.externalStayId ? ` · 就诊标识 ${s.externalStayId}` : ""}
+            </span>
+          ))}
+          {workspace.priorStays.map((s) => (
+            <span key={s.id} className="ml-3 tabular-nums" title={s.note}>
+              历史 {s.bed} · 入科 {formatDateTime(s.admitTime)} · 出科 {formatDateTime(s.dischargeTime)}
+              （{s.diagnosis}，DEMO）
+            </span>
+          ))}
+          {detail.stays.length === 1 && workspace.priorStays.length === 0 && (
+            <span className="ml-3">无其他入科记录（多次入科时按 stay 分开，不串数据）</span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-start gap-3">
+        <nav className="panel sticky top-3 w-36 shrink-0 py-2 max-md:hidden">
+          {TABS.map((item) => (
+            <button
+              key={item.id} type="button"
+              className={`tab-btn ${tab === item.id ? "active" : ""}`}
+              onClick={() => selectTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="min-w-0 flex-1 space-y-3">
+          <div className="panel flex gap-1 overflow-x-auto px-2 py-2 md:hidden">
+            {TABS.map((item) => (
+              <button
+                key={item.id} type="button"
+                className={`chip-btn whitespace-nowrap ${tab === item.id ? "active" : ""}`}
+                onClick={() => selectTab(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          {renderTab()}
+        </div>
+      </div>
+    </div>
+  );
+
+  function renderTab() {
+    switch (tab) {
+      case "overview": return overviewTab();
+      case "vitals": return (
+        <section className="panel">
+          <h2 className="panel-title">生命体征趋势{demo ? "（DEMO）" : ""}</h2>
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
+            {VITAL_CODES.map((code) => metricChart(code))}
+          </div>
+          {snapshot.staleMetrics.length > 0 && (
+            <p className="border-t border-[#f0dcbb] bg-[#fdf3e3] px-4 py-2 text-[13px] text-[#92580a]">
+              观测已过期按缺失处理：{snapshot.staleMetrics.map((c) => METRICS[c].label).join("、")}
+            </p>
+          )}
+        </section>
+      );
+      case "monitor": return monitorTab();
+      case "labs": return labsTab();
+      case "exams": return (
+        <section className="panel">
+          <h2 className="panel-title">检查结果{demo ? "（DEMO 派生）" : ""}</h2>
+          <div className="flex flex-wrap gap-1.5 px-4 pt-3">
+            {["全部", "培养", "影像", "心电", "超声"].map((f) => (
+              <button key={f} type="button" className={`chip-btn ${examFilter === f ? "active" : ""}`}
+                onClick={() => setExamFilter(f)}>{f}</button>
+            ))}
+            <Link href={`/labs?patient=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+              检验检查页 →
+            </Link>
+          </div>
+          <ExamList
+            exams={workspace.exams.filter((e) => examFilter === "全部" || e.category === examFilter)}
+            ctx={ctx}
+          />
+          {!demo && <div className="px-4 pb-3"><UnavailableNote items={workspace.unavailable} /></div>}
+        </section>
+      );
+      case "fluids": return (
+        <section className="panel">
+          <h2 className="panel-title">出入量{demo ? "（DEMO 派生，尿量为种子观测）" : "（仅尿量接入）"}</h2>
+          <FluidPanel workspace={workspace} ctx={ctx} />
+        </section>
+      );
+      case "meds": return (
+        <section className="panel">
+          <h2 className="panel-title">用药{demo ? "（DEMO）" : "（抗感染/血管活性药）"}</h2>
+          <MedTable medications={workspace.medications} ctx={ctx} latestHour={snapshot.hour} />
+          {!demo && <div className="px-4 pb-3"><UnavailableNote items={["非抗感染/血管活性药医嘱接口未接入"]} /></div>}
+        </section>
+      );
+      case "vaso": return vasoTab();
+      case "vent": return ventTab();
+      case "organ": return organTab();
+      case "sepsis": return sepsisTab();
+      case "risk": return riskTab();
+      case "alerts": return alertsTab();
+      case "timeline": return timelineTab();
+      case "ai": return aiTab();
+      default: return null;
+    }
+  }
+
+  function overviewTab() {
+    return (
+      <div className="space-y-3">
+        {detail.backendAssessment && (
+          <section className="panel">
+            <h2 className="panel-title">
+              Java 后端评估（权威）
+              <span className="ml-auto text-[12px] font-normal text-host-muted">
+                规则 {detail.backendAssessment.ruleVersion ?? "未知"} · 评估时间{" "}
+                {formatDateTime(detail.backendAssessment.assessedAt)}
+              </span>
+            </h2>
+            <div className="px-4 py-3 text-[13px] leading-6">
+              脓毒症筛查：<strong>
+                {detail.backendAssessment.sepsis === true ? "需复核"
+                  : detail.backendAssessment.sepsis === false ? "未触发" : "数据不足/不可用"}
+              </strong>
+              {detail.backendAssessment.level ? `（${detail.backendAssessment.level}）` : ""}
+              {" · "}qSOFA {detail.backendAssessment.qsofa ?? "缺失"}
+              {" · "}SOFA 后端未提供自动评分
+              {detail.backendAssessment.bundle
+                ? ` · ICU-05 Bundle：${detail.backendAssessment.bundle.status ?? "未知"}` : ""}
+              {detail.backendAssessment.evidence.length > 0 && (
+                <ul className="list-disc pl-5 text-host-muted">
+                  {detail.backendAssessment.evidence.map((e, i) => <li key={i}>{e}</li>)}
+                </ul>
+              )}
+              <p className="text-host-muted">本地 SOFA/趋势规则仅作参考，真实模式正式判定只认后端评估。</p>
+            </div>
+          </section>
+        )}
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+          <section className="panel xl:col-span-2">
+            <h2 className="panel-title">关键指标（截面最新值）</h2>
+            <div className="grid grid-cols-2 gap-2 px-4 py-3 sm:grid-cols-3 lg:grid-cols-5">
+              {VITAL_CODES.concat(["lactate"]).map((code) => {
+                const value = snapshot.latest[code];
+                const abnormal = isAbnormal(value ?? null, METRICS[code].ref);
+                return (
+                  <div key={code} className={`border px-2.5 py-2 ${abnormal ? "border-[#f0dcbb] bg-[#fdfaf3]" : "border-[#d3e0f0]"}`}>
+                    <div className="text-[12px] text-host-muted">{METRICS[code].label}</div>
+                    <div className={`text-[18px] font-bold tabular-nums ${abnormal ? "text-risk-warn" : ""}`}>
+                      {value === null || value === undefined
+                        ? "缺失" : value.toFixed(METRICS[code].decimals)}
+                      <span className="ml-1 text-[11px] font-normal text-host-muted">{METRICS[code].unit}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 pb-3 md:grid-cols-2">
+              {metricChart("hr")}{metricChart("map")}{metricChart("spo2")}{metricChart("lactate")}
+            </div>
+          </section>
+          <div className="space-y-3">
+            <section className="panel">
+              <h2 className="panel-title">评分与风险</h2>
+              <div className="space-y-1.5 px-4 py-3 text-[13px] leading-6">
+                <div>SOFA <strong className="tabular-nums">{snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}`}</strong> / 24
+                  {!snapshot.sofa.complete && <span className="ml-1 text-risk-warn">不完整，总分为下限</span>}</div>
+                <div>qSOFA <strong className="tabular-nums">{snapshot.qsofa.total}</strong> / 3
+                  {snapshot.qsofa.items.map((i) => (
+                    <span key={i.label} className="ml-2 text-host-muted">
+                      {i.label} {i.hit === null ? "缺失" : i.hit ? "命中" : "未命中"}
+                    </span>
+                  ))}</div>
+                <div>脓毒症筛查 <SepsisStatusBadge status={sepsisStatus.status} />
+                  <span className="ml-2 text-host-muted">{sepsisStatus.reason}</span></div>
+                <div>综合风险 <RiskBadge level={snapshot.risk} />
+                  {snapshot.riskDetail.uncertain && <span className="ml-1 text-risk-warn">数据不完整，等级为下限</span>}</div>
+                <ul className="list-disc pl-5 text-host-muted">
+                  {snapshot.riskDetail.reasons.map((r) => <li key={r}>{r}</li>)}
+                </ul>
+                <div>24h 尿量 {snapshot.urine24h === null ? "缺失"
+                  : `${Math.round(snapshot.urine24h)} mL（覆盖 ${snapshot.urineCoverageHours}/${snapshot.urineExpectedHours}h，不外推）`}</div>
+              </div>
+            </section>
+            <section className="panel">
+              <h2 className="panel-title">待复核项</h2>
+              {reviewItems.length === 0
+                ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无规则提示的待复核项</p>
+                : <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">
+                    {reviewItems.map((item) => <li key={item}>{item}</li>)}
+                  </ul>}
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function monitorTab() {
+    const m = workspace.monitor;
+    return (
+      <div className="space-y-3">
+        <section className="panel">
+          <h2 className="panel-title">
+            多参数监护{demo ? "（DEMO）" : ""}
+            <Link href={`/monitor?patient=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+              监护页 →
+            </Link>
+          </h2>
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2 xl:grid-cols-3">
+            {(["hr", "sbp", "map", "rr", "spo2", "temp"] as MetricCode[]).map((code) => metricChart(code))}
+            {m.ibp && (
+              <SeriesChart label="IBP 平均压" unit="mmHg" decimals={0} refRange={[65, 105]}
+                points={m.ibp.map} formatHour={fmtHour} source={m.source} />
+            )}
+            {m.cvp && (
+              <SeriesChart label="CVP" unit="mmHg" decimals={1} refRange={[2, 6]}
+                points={m.cvp} formatHour={fmtHour} source={m.source} />
+            )}
+            {m.etco2 && (
+              <SeriesChart label="EtCO₂" unit="mmHg" decimals={0} refRange={[35, 45]}
+                points={m.etco2} formatHour={fmtHour} source={m.source} />
+            )}
+          </div>
+          {m.unavailable.length > 0 && (
+            <div className="px-4 pb-3">
+              <UnavailableNote items={m.unavailable.map((u) => `${u.param}：${u.reason}`)} />
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  function labsTab() {
+    return (
+      <section className="panel">
+        <h2 className="panel-title">
+          检验结果{demo ? "（扩展指标 DEMO 派生）" : "（适配层已有指标）"}
+          <Link href={`/labs?patient=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            检验检查页 →
+          </Link>
+        </h2>
+        <div className="flex flex-wrap gap-1.5 px-4 pt-3">
+          {LAB_CATEGORIES.filter((c) => c !== "培养" && c !== "影像").map((c) => (
+            <button key={c} type="button" className={`chip-btn ${labCategory === c ? "active" : ""}`}
+              onClick={() => {
+                setLabCategory(c);
+                const first = workspace.labs.find((l) => l.category === c);
+                if (first) setLabCode(first.code);
+              }}>{c}</button>
+          ))}
+        </div>
+        <div className="px-4 py-3">
+          <LabTable items={labItems} ctx={ctx} selectedCode={selectedLab?.code}
+            onSelect={setLabCode} />
+        </div>
+        {selectedLab && (
+          <div className="grid grid-cols-1 gap-4 border-t border-[#e3ecf8] px-4 py-3 xl:grid-cols-2">
+            <SeriesChart label={selectedLab.label} unit={selectedLab.unit}
+              decimals={selectedLab.decimals} refRange={selectedLab.ref}
+              points={selectedLab.points} formatHour={fmtHour} source={selectedLab.source} />
+            <div>
+              <label className="text-[13px] text-host-muted">
+                联合趋势对比
+                <select className="ml-2" value={jointCode} onChange={(e) => setJointCode(e.target.value)}>
+                  {workspace.labs.map((l) => (
+                    <option key={l.code} value={l.code}>{l.label}</option>
+                  ))}
+                </select>
+              </label>
+              {jointLab && (
+                <MultiSeriesChart
+                  series={[selectedLab, jointLab].map((l) => ({
+                    label: l.label, unit: l.unit, decimals: l.decimals,
+                    refRange: l.ref, points: l.points,
+                  }))}
+                  formatHour={fmtHour}
+                />
+              )}
+              <div className="flex gap-4 pt-1 text-[13px]">
+                <Link href={`/organ?patient=${patient.id}`} className="font-semibold text-host-blue hover:underline">器官评估 →</Link>
+                <Link href={`/sepsis?patient=${patient.id}`} className="font-semibold text-host-blue hover:underline">脓毒症专科 →</Link>
+              </div>
+            </div>
+          </div>
+        )}
+        {!demo && <div className="px-4 pb-3"><UnavailableNote items={workspace.unavailable} /></div>}
+      </section>
+    );
+  }
+
+  function vasoTab() {
+    const vasoMeds = workspace.medications.filter((m) => m.category === "血管活性药");
+    return (
+      <div className="space-y-3">
+        <section className="panel">
+          <h2 className="panel-title">血管活性药</h2>
+          <MedTable medications={vasoMeds} ctx={ctx} latestHour={snapshot.hour} />
+          {vasoMeds.length === 0 && (
+            <p className="px-4 pb-3 text-[13px] text-host-muted">
+              {demo ? "当前未使用血管活性药（种子干预记录）" : "适配层无血管活性药记录；用药未知与未用严格区分，以后端为准"}
+            </p>
+          )}
+        </section>
+        <section className="panel">
+          <h2 className="panel-title">血流动力学趋势</h2>
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
+            {metricChart("map")}{metricChart("lactate")}{metricChart("hr")}{metricChart("urine")}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  function ventTab() {
+    return (
+      <div className="space-y-3">
+        <section className="panel">
+          <h2 className="panel-title">呼吸支持：{workspace.vent.mode}</h2>
+          <div className="grid grid-cols-2 gap-2 px-4 py-3 sm:grid-cols-3 lg:grid-cols-5">
+            {workspace.vent.params.map((param) => (
+              <div key={param.label} className="border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2">
+                <div className="text-[12px] text-host-muted">{param.label}</div>
+                <div className="text-[17px] font-bold tabular-nums">{param.value}</div>
+              </div>
+            ))}
+          </div>
+          <p className="px-4 pb-3 text-[12.5px] text-host-muted">
+            {workspace.vent.note} · 来源：{workspace.vent.source}
+          </p>
+        </section>
+        <section className="panel">
+          <h2 className="panel-title">氧合与通气趋势</h2>
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
+            {metricChart("spo2")}{metricChart("pfRatio")}{metricChart("fio2")}{metricChart("rr")}
+            {workspace.monitor.etco2 && (
+              <SeriesChart label="EtCO₂" unit="mmHg" decimals={0} refRange={[35, 45]}
+                points={workspace.monitor.etco2} formatHour={fmtHour}
+                source={workspace.monitor.source} />
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  function organTab() {
+    const organLabels: Record<string, string> = {
+      respiratory: "呼吸", coagulation: "凝血", liver: "肝",
+      cardiovascular: "心血管", cns: "中枢", renal: "肾",
+    };
+    return (
+      <div className="space-y-3">
+        <section className="panel">
+          <h2 className="panel-title">
+            多器官评估（SOFA {snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}`} / 24）
+            <span className="ml-auto text-[12px] font-normal text-host-muted">
+              评估截面 {formatDateTime(snapshot.asOf ?? snapshot.time)} · {snapshot.window}
+            </span>
+          </h2>
+          <div className="px-4 py-3">
+            <OrganCards subScores={snapshot.sofa.subScores} />
+          </div>
+          {!snapshot.sofa.complete && (
+            <p className="border-t border-[#f0dcbb] bg-[#fdf3e3] px-4 py-2 text-[13px] text-[#92580a]">
+              {[...snapshot.sofa.missingOrgans, ...snapshot.sofa.partialOrgans.map((o) => `${o}不完整`)].join("、")}
+              数据缺失/不完整，未计分或只计下限，不默认正常，总分为下限。
+            </p>
+          )}
+        </section>
+        <section className="panel">
+          <h2 className="panel-title">SOFA 动态与器官历史评分</h2>
+          <div className="px-4 py-3">
+            <SeriesChart label="SOFA 总分" unit="分" decimals={0} refRange={[0, 2]}
+              points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
+              formatHour={fmtHour} source={demo ? "规则计算（DEMO）" : "本地规则参考"} />
+          </div>
+          <div className="overflow-x-auto px-4 pb-3">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>时刻</th><th>总分</th>
+                  {Object.values(organLabels).map((label) => <th key={label}>{label}</th>)}
+                  <th>完整性</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detail.scoreHistory.filter((_, i) => i % 4 === 0 || i === detail.scoreHistory.length - 1).map((h) => (
+                  <tr key={h.hour}>
+                    <td className="tabular-nums">{fmtHour(h.hour)}</td>
+                    <td className="font-bold tabular-nums">{h.sofaComplete ? h.sofa : `≥${h.sofa}`}</td>
+                    {Object.keys(organLabels).map((organ) => (
+                      <td key={organ} className="tabular-nums">
+                        {h.organs[organ] === null || h.organs[organ] === undefined ? "缺失" : h.organs[organ]}
+                      </td>
+                    ))}
+                    <td>{h.sofaComplete ? "完整" : <span className="text-risk-warn">不完整</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  function sepsisTab() {
+    const clearance = lactateClearance(detail.series.lactate ?? []);
+    return (
+      <div className="space-y-3">
+        <section className="panel">
+          <h2 className="panel-title">
+            脓毒症评估（规则筛查，非诊断）
+            <Link href={`/sepsis?patient=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+              脓毒症专科 →
+            </Link>
+          </h2>
+          <div className="space-y-1.5 px-4 py-3 text-[13px] leading-6">
+            <div>状态 <SepsisStatusBadge status={sepsisStatus.status} />
+              <span className="ml-2 text-host-muted">{sepsisStatus.reason}</span></div>
+            <ul className="list-disc pl-5">
+              {snapshot.sepsis.reasons.map((r) => <li key={r}>{r}</li>)}
+            </ul>
+            <div className="tabular-nums text-host-muted">
+              基线 SOFA {snapshot.baselineSofa ?? "缺失"}
+              {snapshot.baselineSofa !== null && !snapshot.baselineComplete ? "（不完整）" : ""}
+              {" · "}当前 SOFA {snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}`}
+              {" · "}峰值 {snapshot.peakSofa ?? "缺失"}
+              {" · "}乳酸清除率（窗内首末）{clearance === null ? "缺失" : `${clearance}%`}
+              {" · "}缺失项 {snapshot.sepsis.missing.length ? snapshot.sepsis.missing.join("、") : "无"}
+            </div>
+            <p className="text-host-muted">
+              {detail.backendAssessment
+                ? "真实模式正式判定只认 Java 后端评估，本地规则仅作参考。"
+                : "演示模式为本地规则筛查；不标注 Sepsis-3 诊断，结论需床旁复核。"}
+            </p>
+          </div>
+        </section>
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <section className="panel">
+            <h2 className="panel-title">感染事件时间轴</h2>
+            <InterventionTimeline
+              interventions={detail.interventions} ctx={ctx}
+              types={["culture", "antibiotic", "fluid", "norepinephrine", "epinephrine", "dopamine", "dobutamine"]}
+            />
+            {episodes.length > 0 && (
+              <div className="border-t border-[#e3ecf8] px-4 py-2 text-[12.5px] text-host-muted">
+                {episodes.map((e, i) => (
+                  <div key={i}>
+                    事件 {fmtHour(e.episodeHour)}：{e.paired
+                      ? `培养 ${e.cultureHour !== null ? fmtHour(e.cultureHour) : "未知"} + 抗生素 ${e.antibioticHour !== null ? fmtHour(e.antibioticHour) : "未知"} 已配对`
+                      : "未配对弱信号，不作为触发依据"}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          <section className="panel">
+            <h2 className="panel-title">乳酸与血流动力学</h2>
+            <div className="space-y-4 px-4 py-3">
+              {metricChart("lactate")}{metricChart("map")}
+            </div>
+          </section>
+        </div>
+        <section className="panel">
+          <h2 className="panel-title">器官功能障碍（子分 ≥2）与待复核项</h2>
+          <div className="px-4 py-3 text-[13px] leading-6">
+            {snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).length === 0
+              ? <div className="text-host-muted">暂无子分 ≥2 的器官（缺失项不算正常，见器官评估）</div>
+              : snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).map((s) => (
+                  <div key={s.organ}><strong>{s.label}</strong> {s.score} 分 · {s.basis}</div>
+                ))}
+            {reviewItems.length > 0 && (
+              <ul className="list-disc pt-2 pl-5">
+                {reviewItems.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  function riskTab() {
+    const model = detail.modelStatus;
+    return (
+      <div className="space-y-3">
+        <section className="panel">
+          <h2 className="panel-title">
+            风险预测
+            <Link href="/risk" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+              风险预测页 →
+            </Link>
+          </h2>
+          <div className="px-4 py-3 text-[13px] leading-6">
+            <div>
+              机器学习模型：
+              <strong>{model?.available ? `已启用（${model.label}）` : "未启用"}</strong>
+              {model?.detail ? <span className="ml-2 text-host-muted">{model.detail}</span> : null}
+              {!model && <span className="ml-2 text-host-muted">演示模式无模型服务，不输出预测概率</span>}
+            </div>
+            <p className="text-host-muted">
+              以下为确定性趋势规则信号（非模型预测），不得包装成机器学习结果。
+            </p>
+          </div>
+        </section>
+        <section className="panel">
+          <h2 className="panel-title">
+            趋势规则信号
+            <span className="ml-auto text-[12px] font-normal text-host-muted">{snapshot.earlyWarning.disclaimer}</span>
+          </h2>
+          {snapshot.earlyWarning.signals.length === 0
+            ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无趋势预警信号</p>
+            : (
+              <ul className="divide-y divide-[#e3ecf8]">
+                {snapshot.earlyWarning.signals.map((signal) => (
+                  <li key={signal.code} className="flex flex-wrap items-baseline gap-3 px-4 py-2 text-[13px]">
+                    <RiskBadge level={signal.level} />
+                    <span className="font-semibold">{signal.label}</span>
+                    <span className="tabular-nums text-host-muted">{signal.evidence}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          <div className="border-t border-[#e3ecf8] px-4 py-3">
+            <SeriesChart label="SOFA 总分动态" unit="分" decimals={0} refRange={[0, 2]}
+              points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
+              formatHour={fmtHour} source="规则计算" />
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  function alertsTab() {
+    return (
+      <section className="panel">
+        <h2 className="panel-title">
+          预警事件
+          <Link href={`/alerts?patientId=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            预警中心处置 →
+          </Link>
+        </h2>
+        {detail.alerts.length === 0
+          ? <p className="px-4 py-4 text-[13px] text-host-muted">未触发预警</p>
+          : (
+            <div className="divide-y divide-[#e3ecf8]">
+              {detail.alerts.map((alert) => (
+                <div key={alert.id} className="px-4 py-3 text-[13px]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <RiskBadge level={alert.level} />
+                    <span className="font-semibold">{alert.title}</span>
+                    <span className="ml-auto tabular-nums text-host-muted">
+                      {alert.time ? `${formatDateTime(alert.time)} 触发` : "触发时间未知"}
+                      {" · "}{ALERT_STATUS_LABEL[alert.status]}
+                      {alert.handledBy ? ` · ${alert.handledBy}` : ""}
+                    </span>
+                  </div>
+                  <p className="pt-1 leading-6">{alert.evidence.reason}</p>
+                  <details className="explain pt-1">
+                    <summary>证据明细</summary>
+                    <dl className="grid grid-cols-2 gap-x-6 gap-y-1 pt-2 tabular-nums md:grid-cols-3">
+                      <div>基线 SOFA：{alert.evidence.baselineSofa ?? "缺失"}</div>
+                      <div>当前 SOFA：{alert.evidence.currentSofa ?? "缺失"}</div>
+                      <div>SOFA 变化：{alert.evidence.sofaDelta === null ? "缺失" : `Δ${alert.evidence.sofaDelta >= 0 ? "+" : ""}${alert.evidence.sofaDelta}`}</div>
+                      <div>乳酸：{alert.evidence.lactate?.toFixed(1) ?? "缺失"} mmol/L</div>
+                      <div>MAP：{alert.evidence.map === null ? "缺失" : Math.round(alert.evidence.map)} mmHg</div>
+                      <div>qSOFA：{alert.evidence.qsofa ?? "缺失"}</div>
+                      <div>缺失项：{alert.evidence.missing.length ? alert.evidence.missing.join("、") : "无"}</div>
+                    </dl>
+                    {(alert.history ?? []).length > 0 && (
+                      <ul className="pt-2 text-host-muted">
+                        {alert.history!.map((h, i) => (
+                          <li key={i}>{formatDateTime(h.time)} · {h.kind === "triggered" ? "触发" : h.kind === "escalated" ? "升级" : "状态变更"} · {h.reason}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+                </div>
+              ))}
+            </div>
+          )}
+      </section>
+    );
+  }
+
+  function timelineTab() {
+    const events = [
+      ...detail.interventions.map((i) => ({
+        hour: i.startHour, kind: "干预", title: i.label,
+        detail: `${i.dose !== null ? `${i.dose} ${i.doseUnit ?? ""}；` : ""}${i.note}`,
+      })),
+      ...detail.alerts.map((a) => ({
+        hour: a.hour, kind: "预警", title: a.title, detail: a.evidence.reason,
+      })),
+      ...workspace.exams.filter((e) => e.hour !== null).map((e) => ({
+        hour: e.hour!, kind: e.category, title: e.title,
+        detail: `${e.result}（${e.status}）`,
+      })),
+    ].sort((a, b) => a.hour - b.hour);
+    return (
+      <section className="panel">
+        <h2 className="panel-title">
+          临床时间轴
+          <Link href="/timeline" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            时间轴回放 →
+          </Link>
+        </h2>
+        {events.length === 0
+          ? <p className="px-4 py-4 text-[13px] text-host-muted">窗内无事件记录</p>
+          : (
+            <ol className="relative ml-4 border-l-2 border-[#c9dbfa] py-1">
+              {events.map((event, i) => (
+                <li key={i} className="relative px-4 py-1.5 text-[13px]">
+                  <span className={`absolute -left-[7px] top-2.5 h-3 w-3 rounded-full border-2 border-white ${
+                    event.kind === "预警" ? "bg-risk-high" : "bg-host-blue"
+                  }`} />
+                  <span className="tabular-nums text-host-muted">{fmtHour(event.hour)}</span>
+                  <span className="ml-2 border border-[#b9dcf6] bg-[#e5f2fc] px-1 text-[11px] font-semibold text-[#1558b0]">
+                    {event.kind}
+                  </span>
+                  <span className="ml-2 font-semibold">{event.title}</span>
+                  <span className="ml-2 text-host-muted">{event.detail}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+      </section>
+    );
+  }
+
+  function aiTab() {
+    return (
+      <div className="space-y-3">
+        <section className="panel">
+          <h2 className="panel-title">
+            AI 辅助
+            <Link href="/ai" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+              AI 工作台 →
+            </Link>
+          </h2>
+          <div className="px-4 py-3 text-[13px] leading-6">
+            <div>临床 AI Agent：<strong>{agent.configured ? "已配置" : "未配置"}</strong>
+              <span className="ml-2 text-host-muted">{agent.label}</span></div>
+            {!agent.configured && (
+              <p className="text-host-muted">
+                未配置 AGENT_API_BASE_URL 时不生成假 AI 结果；以下为确定性规则摘要，
+                与 AI 输出严格分开。医疗判断由医护负责，AI 仅辅助整理与检索。
+              </p>
+            )}
+          </div>
+        </section>
+        <section className="panel">
+          <h2 className="panel-title">规则摘要（非 AI 生成）</h2>
+          <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">
+            <li>综合风险 {snapshot.risk}：{snapshot.riskDetail.reasons.join("；") || "无明显风险信号"}</li>
+            <li>脓毒症筛查：{sepsisStatus.reason}；{snapshot.sepsis.reasons.join("；")}</li>
+            <li>趋势信号：{snapshot.earlyWarning.signals.length
+              ? snapshot.earlyWarning.signals.map((s) => `${s.label}（${s.evidence}）`).join("；")
+              : "暂无"}</li>
+            <li>待复核：{reviewItems.length ? reviewItems.join("；") : "暂无"}</li>
+            <li>数据完整性：{snapshot.sofa.complete ? "SOFA 完整" : `SOFA 不完整（${[...snapshot.sofa.missingOrgans, ...snapshot.sofa.partialOrgans].join("、")}），缺失不算正常`}</li>
+          </ul>
+        </section>
+      </div>
+    );
+  }
+}

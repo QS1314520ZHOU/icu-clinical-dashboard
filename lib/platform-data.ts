@@ -1,0 +1,61 @@
+/**
+ * 平台页面服务端数据装配：统一走适配层（演示/真实隔离），
+ * 列表页只拉总览截面 + 选中患者详情，避免真实模式逐患者调用
+ * 带落盘副作用的后端评估接口。扩展数据由 workspace-data 按模式派生/映射。
+ */
+import { getAdapter } from "./adapters";
+import { agentStatus } from "./agent";
+import { dataMode } from "./datasource";
+import { buildWorkspace, type PatientWorkspace } from "./workspace-data";
+
+export async function loadOverview() {
+  const overview = await getAdapter().getOverview();
+  return { overview, mode: overview.datasource.mode === "real" ? "real" as const : "demo" as const };
+}
+
+export async function loadSelected(patientIdParam?: string) {
+  const adapter = getAdapter();
+  const overview = await adapter.getOverview();
+  const mode = overview.datasource.mode === "real" ? "real" as const : "demo" as const;
+  const selectedItem = overview.items.find((i) => i.patient.id === patientIdParam)
+    ?? overview.items[0] ?? null;
+  const detail = selectedItem
+    ? await adapter.getPatientDetail(selectedItem.patient.id)
+    : null;
+  const workspace: PatientWorkspace | null = detail
+    ? buildWorkspace({
+      mode,
+      patient: detail.patient,
+      stay: detail.stay,
+      series: detail.series,
+      interventions: detail.interventions,
+      latestHour: detail.snapshot.hour,
+    })
+    : null;
+  return {
+    overview, mode, selectedItem, detail, workspace,
+    agent: agentStatus(),
+    maxHour: overview.maxHour,
+  };
+}
+
+export async function loadPatient(patientId: string) {
+  const adapter = getAdapter();
+  const maxHour = await adapter.maxHour();
+  const detail = await adapter.getPatientDetail(patientId);
+  if (!detail) return null;
+  // 模式以 DATA_MODE 为准（适配器已按模式隔离，invalid 时上方已抛错）
+  const mode = dataMode() === "real" ? "real" as const : "demo" as const;
+  const workspace = buildWorkspace({
+    mode,
+    patient: detail.patient,
+    stay: detail.stay,
+    series: detail.series,
+    interventions: detail.interventions,
+    latestHour: detail.snapshot.hour,
+  });
+  return { detail, workspace, mode, maxHour, agent: agentStatus() };
+}
+
+export type SelectedBundle = Awaited<ReturnType<typeof loadSelected>>;
+export type PatientBundle = NonNullable<Awaited<ReturnType<typeof loadPatient>>>;

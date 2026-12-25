@@ -1,19 +1,13 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import "./globals.css";
+import PlatformNav from "@/components/PlatformNav";
 import { datasourceStatus } from "@/lib/datasource";
 import { databaseConfigStatus } from "@/lib/mongo";
 
 export const metadata: Metadata = {
   title: "ICU 临床监护仪表盘",
-  description: "多床位风险总览、SOFA/qSOFA 评分、脓毒症预警与时间回放演示",
+  description: "ICU 智能监护与临床决策支持平台：总览/监护/检验/器官/脓毒症/预警",
 };
-
-const NAV = [
-  { href: "/", label: "床位总览" },
-  { href: "/alerts", label: "预警中心" },
-  { href: "/replay", label: "时间回放" },
-];
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const ds = datasourceStatus();
@@ -28,8 +22,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="font-sans">
         <header className="border-b-2 border-host-blue bg-white">
           <div className="mx-auto flex max-w-[1440px] items-stretch justify-between px-4">
-            <div className="flex items-center gap-6">
-              <div className="py-3 text-[17px] font-bold text-host-blue">
+            <div className="flex min-w-0 flex-1 items-center gap-4">
+              <div className="shrink-0 py-3 text-[17px] font-bold text-host-blue">
                 ICU 临床监护
                 <span
                   title={ds.detail}
@@ -44,17 +38,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   {db.label}
                 </span>
               </div>
-              <nav className="flex items-stretch">
-                {NAV.map((item) => (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className="flex items-center border-b-[3px] border-transparent px-4 text-[14px] text-host-text hover:border-host-bright hover:text-host-blue"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
-              </nav>
+              <PlatformNav />
             </div>
             <div className="hidden items-center text-[13px] text-host-muted md:flex">
               重症医学科

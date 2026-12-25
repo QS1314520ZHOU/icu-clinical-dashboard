@@ -65,6 +65,8 @@ export interface OverviewItem {
   losDays: number | null;
   snapshot: Snapshot;
   latestAlert: Alert | null;
+  /** 该 stay 未处理预警数（截面内） */
+  pendingAlertCount: number;
   tags: import("./types").CardTag[];
 }
 
@@ -124,7 +126,11 @@ export function overviewFromEngine(
     if (!snapshot.sofa.complete) {
       tags.push({ label: "数据不完整", level: "unknown", tooltip: `SOFA 缺失/不完整：${[...snapshot.sofa.missingOrgans, ...snapshot.sofa.partialOrgans].join("、")}` });
     }
-    return { patient, stay, losDays, snapshot, latestAlert: stayAlerts[0] ?? null, tags };
+    return {
+      patient, stay, losDays, snapshot, latestAlert: stayAlerts[0] ?? null,
+      pendingAlertCount: stayAlerts.filter((a) => a.status === "pending").length,
+      tags,
+    };
   });
   items.sort(
     (a, b) =>
@@ -181,7 +187,13 @@ export function detailFromEngine(
   const historyFrom = Math.min(hour, Math.max(hour - 96, stay.admitTime || engine.dataset.anchorTime ? 0 : hour - 96));
   for (let h = historyFrom; h <= hour; h += 2) {
     const snap = engine.snapshotAt(stay, h);
-    scoreHistory.push({ hour: h, sofa: snap.sofa.total, qsofa: snap.qsofa.total, risk: snap.risk });
+    scoreHistory.push({
+      hour: h, sofa: snap.sofa.total, qsofa: snap.qsofa.total, risk: snap.risk,
+      sofaComplete: snap.sofa.complete,
+      organs: Object.fromEntries(
+        snap.sofa.subScores.map((s) => [s.organ, s.score]),
+      ) as Record<string, number | null>,
+    });
   }
   return {
     patient, stay, stays, snapshot, series, scoreHistory,
