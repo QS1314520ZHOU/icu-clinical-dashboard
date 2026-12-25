@@ -51,6 +51,8 @@ Java 根：`backend/src/main/java/org/icu/sepsis/`。
 
 ## 2. patient_card（Spring Boot + Angular + 静态大屏）
 
+Java 根：`backend/src/main/java/com/patientcard/patient_card_backend/`，下表路径相对此根。
+
 | 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
 | --- | --- | --- | --- | --- |
 | `frontend/src/app/patient-card/patient-card.component.html/.css/.ts` | 卡片骨架：card-top 床号/姓名/入科天数、头像+性别徽章+年龄、详情列表、底部标签行（新/术/VTE/管/疮/养/转）、空床形态 | 总览卡片信息层级 | **已适配** | 本轮 OverviewBoard 按此骨架重做，生命体征只突出异常 |
@@ -70,7 +72,7 @@ Java 根：`backend/src/main/java/org/icu/sepsis/`。
 
 | 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
 | --- | --- | --- | --- | --- |
-| `backend/app/clinical_core/scoring/calculators/sofa.py`、`qsofa.py`、`sofa2.py`、`missing_policy.py` | SOFA/qSOFA 计算与缺失策略 | 评分口径对照 | 仅参考 | 与本系统及 Java 后端三处评分并存，须定单一权威；不移植 Python 逻辑进 Next.js |
+| `backend/app/clinical_core/scoring/calculators/{sofa,qsofa,sofa2,aki,gcs,mews,news2,common}.py`、`scoring/missing_policy.py` | SOFA/qSOFA 计算与缺失策略 | 评分口径对照 | 仅参考 | 与本系统及 Java 后端三处评分并存，须定单一权威；不移植 Python 逻辑进 Next.js |
 | `backend/app/alert_engine/`（大量 scanner/predictor） | 预警扫描器与预测器 | 预警规则思路 | 仅参考 | 规模大、与 Java 筛查预警重叠；部署/鉴权/数据口径未核实，不作为后端首选 |
 | `backend/app/data_adapters/`、`monitoring/`、`models/` | 数据适配、监护、模型 | 适配思路 | 仅参考 | 未逐项核实接口形状，不得据此决策 |
 | `backend/app/routers/admin.py` 等 | `/api/admin/*` 运行时配置、规则校准、模型统计 | 运营配置 | 不复用 | 与仪表盘展示无关 |
@@ -81,15 +83,26 @@ Java 根：`backend/src/main/java/org/icu/sepsis/`。
 ## 4. critical-care-alert-platform（Python FastAPI，第三轮补齐）
 
 审计方式：本地克隆不完整，改用 `gh api` 读 GitHub 仓库
-（master）仓库树（779 个文件）与 README、`src/ccalert/api/app.py`、
-`src/ccalert/api/evaluation_router.py`、`docs/development/API_MATRIX.md`
-等关键文件；未运行其代码。定位为从 icu-alert-system 拆分的全院
-危重症早期预警与处置平台领域核心（Python 3.11+、Pydantic v2、
-FastAPI、Alembic/PostgreSQL 迁移、pytest）。
+（master）全树（779 个条目）并抽读 README、pyproject、
+`api/{app,evaluation_router,patient_router,monitoring_router,
+ai_decision_router,infection_router,scoring_rule_router,deps}.py`、
+`application/{evaluation_service,event_generation_service,
+monitoring_query_service,ai_decision_service,lifecycle_service}.py`、
+`domain/scoring/*`、`domain/units/*`、`ports/*` 等关键文件；
+未运行其代码。定位为从 icu-alert-system 拆分的全院危重症早期
+预警与处置平台领域核心（Python 3.11+、FastAPI、Pydantic v2、
+SQLAlchemy async + Alembic/PostgreSQL、Vue 前端与静态页双份）。
+关键事实：无真实鉴权（仅 Demo 请求头，非 Demo 模式返回 401）；
+数据接入只有 ports 协议、无 SmartCare/Mongo 适配器实现；
+全仓无 sepsis 脓毒症判定/Bundle；AI 只有模型台账与人工确认
+工作流、无推理实现；存储 PostgreSQL/内存与 Mongo 定版冲突。
 
 | 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
 | --- | --- | --- | --- | --- |
-| `src/ccalert/api/evaluation_router.py` | `POST /api/v1/encounters/{encounter_id}/evaluate`（EvaluateRequest→EvaluationResultDTO） | 带 evaluation_time 的评分评估、ScoreVariant、MissingDataPolicy | 仅参考/未来评估 | 评估时间与缺失策略口径与本轮 asOf/缺失不伪造一致；但与 Java 评估权威重叠，接入会形成双判定 |
+| `src/ccalert/api/evaluation_router.py`、`application/evaluation_service.py` | `POST /api/v1/encounters/{id}/evaluate`、`EvaluationService`（未来数据排除、输入快照哈希、证据/缺失清单） | 带 evaluation_time 的评分评估、ScoreVariant、MissingDataPolicy | 仅参考/移植口径 | 评估时间与缺失策略口径与本轮 asOf/缺失不伪造一致；但与 Java 评估权威重叠，接入会形成双判定 |
+| `domain/scoring/calculators/{sofa,sofa2,qsofa,news2,mews}.py`、`scoring/{score_result,missing_policy,sofa_router}.py`、`api/scoring_rule_router.py` | 评分计算器、规则包版本化与临床批准门禁、金标准病例 | 评分治理 | 仅参考 | 未批准规则包拒绝生产执行的门禁值得借鉴；不引入第四套评分权威 |
+| `domain/ai_decision.py`、`application/ai_decision_service.py`、`api/ai_decision_router.py` | 模型注册/推理登记/人工确认/降级记录 | AI 治理台账 | 仅参考 | 无推理实现，不能作 AgentClient 来源 |
+| `ports/{patient,observation,identity_resolver,medication,device,location}_source.py` | 只读数据端口协议 | 适配器接口形状 | 仅参考 | 无具体适配器实现，真实数据仍靠手工录入/导入/演示场景 |
 | `src/ccalert/domain/scoring/`、`docs/scoring/`、`docs/adr/019–022` | 经典 SOFA 与 SOFA-2 并行、版本显式 | SOFA 版本化口径 | 仅参考 | 本系统 SOFA 为经典版；引入 SOFA-2 须单独立项核对规则，不混算 |
 | `src/ccalert/domain/alert_state_machine.py`、`event_generation/` | 告警状态机、去重/严重度映射策略 | 预警生命周期与降噪 | 仅参考 | Java 后端已有预警状态机与复核闭环，前端不重复实现 |
 | `src/ccalert/api/router.py`、`patient_router.py`、`monitoring_router.py` | `/api/v1/risk-patients`、`/risk-events/*` 签收/评估/解除、患者与住院管理 | 风险事件处置接口形状 | 仅参考 | API_MATRIX 自标 Auth 为 Demo，生产鉴权未核实；不作为真实后端 |
@@ -114,6 +127,8 @@ MongoDB 只存本系统审计镜像与演示持久化，不重复存临床权威
 | `service/IndicatorDetailService.java` | `loadPatients/apacheHighPatients` | SmartCare patient+score 队列口径、mrn 去重 | 移植口径 | 患者标识关系 patient._id ↔ score.pid 的证据 |
 | `service/IndicatorSummaryRepository.java` | SmartCare icu_monthly_summary/department 读取 | 预聚合指标口径 | 移植口径 | 质控页直连时须同口径 |
 
+未核实：后端未编译验证、其余指标病人清单是否接通、部署与鉴权。
+
 ### surgery-mobile（Angular + Spring Boot）
 
 | 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
@@ -124,12 +139,15 @@ MongoDB 只存本系统审计镜像与演示持久化，不重复存临床权威
 | `config/ReadOnlyMongoTemplate.java` | 源库只读、自有库写入隔离 | 数据边界 | 移植模式 | 真实接入时临床源库只读、处置写自有库 |
 | 平台适配（Wecom/Dingtalk/Wechat） | 免登+绑定票据+推送骨架 | 外推通道 | 暂缓 | 未真实联调，需院方参数 |
 
+未核实：平台免登/推送未真实联调、RBAC 岗位分级缺失、部署形态。
+
 ## 落到本轮的决策
 
 - 适配器三种真实模式：`sepsis-java`（首选）、`patient-card`（卡片字段）、
   `clinical`（本系统数据集契约，待后端补齐时用）。
-- 评分权威：演示/回放由本系统引擎算；真实模式接入 Java 后端后，
-  脓毒症评估与预警生成逐步以 Java 后端为准，前端规则只做展示与回放，
-  迁移路径见架构文档。
+- 评分权威（第三轮定版）：演示/回放由本系统引擎算；真实模式正式
+  脓毒症判定只认 Java 后端 sepsis-assessment，本地规则标注非正式，
+  禁止双判定。不设 critical-care-alert-platform 适配器模式：
+  无鉴权、无数据适配器、无脓毒症判定、PG 与 Mongo 定版冲突。
 - 不重复开发：AI 问答、指标明细、交班、质控问题单均调用/移植已有实现，
   本轮只做接口层与禁用状态。
