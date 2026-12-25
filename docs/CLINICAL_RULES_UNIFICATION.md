@@ -64,6 +64,18 @@ unknown 单列不进比率，与严格口径方向一致；但其分母是本地
 dashboard 患者级展示 Java 结果带 ruleVersion，科室正式统计只认
 quality 规则源区隔结果，两套不混算。
 
+Java 审计关键发现（本体待改）：
+- 生产路径从不设置 K1 窗口起止/来源（Icu05SourceReader.collect），
+  K1 恒不可判定，septic_shock 不可达，正式分母目前恒为 0；
+  人工覆盖也被禁止绕过未确认 K1。0 分母不得解释为质量达标。
+- 补液 actualInfusedMl 生产路径从未填充，3h/6h 量达标不可达，
+  只能默认完成/未知/无记录未完成。
+- 单病例 applicable=true 含 suspected_review，下游不得当分母标志；
+  manualReviews.denominator 与正式 denominator 同名不同口径。
+- 窗口率 met/(met+notMet) 排除未知/进行中，是可判定达标率，
+  对外必须同时报 unknown/inProgress。
+- B3 代码比较最新抗菌与最新培养，limitations 文档写首剂/首次，不一致。
+
 ## 本体待改清单（不擅自改其他仓正式规则）
 
 quality（icu-quality-dashboard）：
