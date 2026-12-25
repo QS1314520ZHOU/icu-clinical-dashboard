@@ -29,6 +29,8 @@ export default function PlatformNav() {
         <Link
           key={item.href}
           href={item.href}
+          // 不预取：未授权时不提前请求页面 RSC（骨架虽无患者数据仍避免）
+          prefetch={false}
           className={`flex whitespace-nowrap border-b-[3px] px-3 text-[14px] ${
             isActive(item.href)
               ? "border-host-bright font-semibold text-host-blue"

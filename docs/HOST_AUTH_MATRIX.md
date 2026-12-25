@@ -44,7 +44,7 @@
 | `/api/data-quality` | GET | 受保护只读 | `page:read` | 科室聚合；患者限定授权拒绝 |
 | `/api/realtime/stream` | GET | 受保护只读（真实未接通） | `page:read` | 科室；未授权不建流。真实推送接入时同样先授权；EventSource 无法带请求头，须改 fetch 流或宿主会话凭据，令牌禁止进 URL |
 | `/api/agent` | GET | 公开状态 | — | AI Provider 状态，不含患者数据 |
-| `/api/agent` | POST | 受保护写 | `agent:use` | 科室 + 患者范围；mutation token 配置时叠加 |
+| `/api/agent` | POST | 受保护写 | `agent:use` | 科室 + 患者/stay 范围；授权含 stayId 时服务端确认 patientId↔stayId 对应，Provider 只用已验证 stayId；mutation token 配置时叠加 |
 | `/api/datasource` | GET | 公开状态 | — | 模式/连接/联调状态，不含患者数据与地址密钥 |
 | `/api/host/session` | GET | 公开状态 | — | 调用方自身授权上下文状态，不回显令牌；真实模式带令牌时服务端验证 |
 | `/api/host/session` | POST/DELETE | DEMO 专用 | — | 仅 DEMO 切换模拟宿主预设；真实模式 403 |
@@ -53,12 +53,14 @@
 未来新增返回患者信息、诊断、检验、评分、预警、监护数据的接口，
 必须先纳入本矩阵并接 `readGuard`/`writeGuard`，不得裸奔上线。
 
-## 已知边界（未在本轮解决，如实记录）
+## 页面数据出口（SSR 整改后）
 
-- 页面为服务端渲染，真实模式下页面 HTML 由服务端装配数据，
-  宿主授权门控在客户端（HostBridge）。API 层已闭环；页面层
-  服务端授权需要宿主会话凭据或改为客户端取数，属真实宿主
-  联调阶段设计项，联调前禁止启用 `DATA_MODE=real` 对外提供服务。
+- 全部页面 SSR 只输出静态骨架，不加载患者数据；宿主 postMessage
+  授权成功后前端经上表受保护 API 加载（`components/AuthorizedPages.tsx`）。
+  未授权不请求患者 API；授权过期/撤销/上下文变化立即清空页面数据、
+  取消旧请求、旧响应不回写。详见 `docs/SSR_DATA_SECURITY.md`。
+
+## 已知边界（未在本轮解决，如实记录）
 - 资源科室目前是部署级单科室（`CLINICAL_DEPT_CODE`）；适配器
   尚无逐患者科室字段。多科室部署时须由适配器提供资源科室后
   再逐资源比较，在此之前未知科室一律拒绝。
@@ -67,8 +69,9 @@
 
 1. DEMO 模拟宿主验证通过（预设矩阵：全权限/只读/其他科室/过期）。
 2. 真实宿主服务端校验逻辑通过模拟测试
-   （`tests/host-get-authorization.test.ts`，可控模拟校验服务 +
-   模拟临床数据集，调用真实 Route Handler）。
+   （`tests/host-get-authorization.test.ts` +
+   `tests/ssr-data-security.test.ts`，可控模拟校验服务 +
+   模拟临床数据集，调用真实 Route Handler 与真实页面组件渲染）。
 3. 真实医院宿主尚未联调：`HOST_AUTH_VERIFY_URL` 契约、令牌传递、
    宿主 origin、科室/患者范围口径均待现场确认。
    联调完成前禁止启用 `DATA_MODE=real`。

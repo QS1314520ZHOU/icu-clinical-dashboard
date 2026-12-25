@@ -1,0 +1,479 @@
+"use client";
+
+/**
+ * 各页面客户端数据装配：服务端只输出骨架，宿主授权成功后经现有受保护
+ * API（/api/patients、/api/patients/[id]、/api/alerts、/api/quality、
+ * /api/department、/api/data-quality）加载，装配口径与原服务端
+ * platform-data/platform-services 一致；未授权不请求、过期/撤销清数据
+ * （见 components/AuthorizedData.tsx）。DEMO 同样走授权后加载路径。
+ */
+import OverviewBoard, { type OverviewCard } from "./OverviewBoard";
+import AlertsBoard from "./AlertsBoard";
+import QualityBoard from "./QualityBoard";
+import DepartmentBoard from "./DepartmentBoard";
+import PatientWorkspace from "./PatientWorkspace";
+import TimelineBoard from "./TimelineBoard";
+import MonitorBoard from "./MonitorBoard";
+import LabsBoard from "./LabsBoard";
+import OrganBoard from "./OrganBoard";
+import SepsisBoard from "./SepsisBoard";
+import RiskBoard from "./RiskBoard";
+import AiBoard from "./AiBoard";
+import { AuthorizedGate, useAuthorizedData } from "./AuthorizedData";
+import { HostDataError, hostFetchJson } from "@/lib/host-data";
+import {
+  buildWorkspace, computeOverviewStats, type PatientWorkspace as Workspace,
+} from "@/lib/workspace-data";
+import {
+  dataQualityStateText, type DataQualityReport,
+} from "@/lib/data-quality";
+import type { PatientBundle, SelectedBundle } from "@/lib/platform-data";
+import type { OverviewResult } from "@/lib/adapters";
+import type { Alert } from "@/lib/types";
+import type { QualitySummary } from "@/lib/quality-adapter";
+import type { DepartmentStats } from "@/lib/department-stats";
+import type { QualityTrendPoint } from "@/lib/quality-adapter";
+
+type Mode = "demo" | "real";
+
+interface PatientsResponse {
+  hour: number; maxHour: number; time: string; asOf: string | null;
+  totalBeds: number; pendingAlerts: number;
+  modelStatus: OverviewResult["modelStatus"];
+  datasource: OverviewResult["datasource"];
+  items: OverviewResult["items"];
+}
+
+type DetailResponse = PatientBundle["detail"] & {
+  datasource: OverviewResult["datasource"];
+  maxHour: number;
+};
+
+interface AgentStatus {
+  configured: boolean; label: string;
+  state: "unconfigured" | "demo" | "ready"; demo: boolean; detail: string;
+}
+
+const modeOf = (datasource: { mode: string }): Mode =>
+  datasource.mode === "real" ? "real" : "demo";
+
+async function fetchAgent(
+  signal: AbortSignal, grantToken: string | null,
+): Promise<AgentStatus> {
+  return hostFetchJson<AgentStatus>("/api/agent", { signal, grantToken });
+}
+
+function workspaceOf(detail: DetailResponse, mode: Mode): Workspace {
+  return buildWorkspace({
+    mode,
+    patient: detail.patient,
+    stay: detail.stay,
+    series: detail.series,
+    interventions: detail.interventions,
+    latestHour: detail.snapshot.hour,
+    stays: detail.stays,
+  });
+}
+
+// ------------------------------------------------------------------ 总览
+
+interface OverviewData {
+  overview: PatientsResponse;
+  qualityReport: DataQualityReport | null;
+}
+
+export function OverviewPageClient() {
+  const state = useAuthorizedData<OverviewData>(
+    "page:read", "overview",
+    async (signal, grantToken) => {
+      const overview = await hostFetchJson<PatientsResponse>(
+        "/api/patients?size=100", { signal, grantToken });
+      // 数据质量为聚合接口，患者限定授权会被拒绝：失败明示未知，不掩盖总览
+      const qualityReport = await hostFetchJson<{ report: DataQualityReport }>(
+        "/api/data-quality", { signal, grantToken })
+        .then((r) => r.report)
+        .catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === "AbortError") throw error;
+          return null;
+        });
+      return { overview, qualityReport };
+    },
+  );
+  return (
+    <AuthorizedGate state={state}>
+      {({ overview, qualityReport }) => {
+        const cards: OverviewCard[] = overview.items.map((item) => ({
+          patientId: item.patient.id,
+          bed: item.stay.bed,
+          name: item.patient.name,
+          age: item.patient.age,
+          sex: item.patient.sex,
+          diagnosis: item.patient.diagnosis,
+          losDays: item.losDays,
+          admitTime: item.stay.admitTime,
+          mrn: item.patient.mrn ?? null,
+          admissionNo: item.patient.admissionNo ?? null,
+          medicalGroup: item.patient.medicalGroup ?? null,
+          bedDoctor: item.patient.bedDoctor ?? null,
+          pendingAlertCount: item.pendingAlertCount,
+          alertId: item.latestAlert?.id ?? null,
+          tags: item.tags,
+          risk: item.snapshot.risk,
+          riskUncertain: item.snapshot.riskDetail.uncertain,
+          sofa: item.snapshot.sofa.total,
+          sofaComplete: item.snapshot.sofa.complete,
+          qsofa: item.snapshot.qsofa.total,
+          vitals: item.snapshot.latest,
+          alertReason: item.latestAlert ? item.latestAlert.title : null,
+          alertLevel: item.latestAlert?.level ?? null,
+        }));
+        const stats = computeOverviewStats(
+          overview.items.map((item) => ({
+            risk: item.snapshot.risk,
+            medicalGroup: item.patient.medicalGroup ?? null,
+            sepsisTriggered: item.snapshot.sepsis.triggered,
+            organScores: item.snapshot.sofa.subScores.map((s) => s.score),
+            sofaComplete: item.snapshot.sofa.complete,
+            pendingAlertCount: item.pendingAlertCount,
+          })),
+          overview.totalBeds,
+        );
+        const statItems = [
+          { label: "总床位", value: String(stats.totalBeds), danger: false },
+          { label: "在院", value: String(stats.occupied), danger: false },
+          { label: "空床", value: String(stats.emptyBeds), danger: false },
+          { label: "床位使用率", value: stats.usageRate === null ? "未知" : `${stats.usageRate}%`, danger: false },
+          { label: "高风险", value: String(stats.highRisk), danger: stats.highRisk > 0 },
+          { label: "脓毒症预警", value: String(stats.sepsisAlerts), danger: stats.sepsisAlerts > 0 },
+          { label: "器官异常", value: String(stats.organAbnormal), danger: stats.organAbnormal > 0 },
+          { label: "待处理预警", value: String(overview.pendingAlerts), danger: overview.pendingAlerts > 0 },
+        ];
+        return (
+          <div>
+            <div className="panel mb-3">
+              <div className="flex flex-wrap items-center">
+                {statItems.map((stat, i) => (
+                  <div
+                    key={stat.label}
+                    className={`flex items-baseline gap-2 px-4 py-3 ${i > 0 ? "border-l border-[#e3ecf8]" : ""}`}
+                  >
+                    <span className="text-[13px] text-host-muted">{stat.label}</span>
+                    <span className={`text-[24px] font-bold leading-none tabular-nums ${stat.danger ? "text-risk-high" : "text-host-text"}`}>
+                      {stat.value}
+                    </span>
+                  </div>
+                ))}
+                <div className="ml-auto px-4 py-3 text-right text-[13px] text-host-muted">
+                  <div>
+                    {overview.datasource.label}
+                    {overview.datasource.mode === "demo" ? "（DEMO）" : ""}
+                    {overview.asOf
+                      ? ` · 数据截面 ${new Date(overview.asOf).toLocaleString("zh-CN", { hour12: false })}`
+                      : ` · 数据截至入科后第 ${overview.hour} 小时`}
+                  </div>
+                  {(stats.sofaIncomplete > 0 || (overview.modelStatus && !overview.modelStatus.available)) && (
+                    <div>
+                      {stats.sofaIncomplete > 0 ? `SOFA 不完整 ${stats.sofaIncomplete} 人（缺失不算正常）` : ""}
+                      {stats.sofaIncomplete > 0 && overview.modelStatus && !overview.modelStatus.available ? " · " : ""}
+                      {overview.modelStatus && !overview.modelStatus.available ? "模型未启用" : ""}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-[#e3ecf8] bg-[#f7fafd] px-4 py-2 text-[13px]">
+                <span className="font-semibold text-host-muted">医疗组分布</span>
+                {stats.groupDistribution.map((group) => (
+                  <span key={group.group} className="tabular-nums">
+                    {group.group} <strong>{group.count}</strong> 人
+                    {group.highRisk > 0 && (
+                      <span className="ml-1 font-semibold text-risk-high">高风险 {group.highRisk}</span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="panel mb-3 px-4 py-2 text-[13px] leading-6">
+              <span className="font-semibold">
+                数据质量{overview.datasource.mode === "demo" ? "（DEMO）" : ""}：
+              </span>
+              {qualityReport
+                ? <span>{dataQualityStateText(qualityReport)}</span>
+                : <span>未知（暂不可用，不按正常处理）</span>}
+            </div>
+            <OverviewBoard cards={cards} emptyBeds={stats.emptyBeds} />
+          </div>
+        );
+      }}
+    </AuthorizedGate>
+  );
+}
+
+// ------------------------------------------------------- 选中患者类页面
+
+async function loadSelectedBundle(
+  patientIdParam: string | undefined,
+  signal: AbortSignal, grantToken: string | null,
+): Promise<SelectedBundle> {
+  const overview = await hostFetchJson<PatientsResponse>(
+    "/api/patients?size=100", { signal, grantToken });
+  const mode = modeOf(overview.datasource);
+  // 深链指定患者不存在时明确标记，禁止静默换成第一位患者（防看错患者）
+  const patientNotFound = patientIdParam !== undefined
+    && !overview.items.some((i) => i.patient.id === patientIdParam)
+    ? patientIdParam : null;
+  const selectedItem = patientNotFound
+    ? null
+    : overview.items.find((i) => i.patient.id === patientIdParam)
+      ?? overview.items[0] ?? null;
+  const [detail, agent] = await Promise.all([
+    selectedItem
+      ? hostFetchJson<DetailResponse>(
+        `/api/patients/${encodeURIComponent(selectedItem.patient.id)}`,
+        { signal, grantToken })
+      : Promise.resolve(null),
+    fetchAgent(signal, grantToken),
+  ]);
+  const workspace = detail ? workspaceOf(detail, mode) : null;
+  return {
+    overview: overview as unknown as SelectedBundle["overview"],
+    mode, selectedItem, detail, workspace, patientNotFound,
+    agent, maxHour: overview.maxHour,
+  };
+}
+
+export type SelectedPageKind =
+  | "monitor" | "labs" | "organ" | "sepsis" | "risk" | "ai";
+
+const SELECTED_BOARDS = {
+  monitor: MonitorBoard, labs: LabsBoard, organ: OrganBoard,
+  sepsis: SepsisBoard, risk: RiskBoard, ai: AiBoard,
+} as const;
+
+export function SelectedPageClient({
+  patient, kind,
+}: {
+  patient?: string;
+  kind: SelectedPageKind;
+}) {
+  const Board = SELECTED_BOARDS[kind];
+  const state = useAuthorizedData<SelectedBundle>(
+    "page:read", `selected:${patient ?? ""}`,
+    (signal, grantToken) => loadSelectedBundle(patient, signal, grantToken),
+  );
+  return (
+    <AuthorizedGate state={state}>
+      {(bundle) => <Board bundle={bundle} />}
+    </AuthorizedGate>
+  );
+}
+
+export function TimelinePageClient({
+  patient, fromHour, toHour, from, to,
+}: {
+  patient?: string;
+  fromHour: number | null;
+  toHour: number | null;
+  from?: string;
+  to?: string;
+}) {
+  const state = useAuthorizedData<SelectedBundle>(
+    "page:read", `selected:${patient ?? ""}`,
+    (signal, grantToken) => loadSelectedBundle(patient, signal, grantToken),
+  );
+  return (
+    <AuthorizedGate state={state}>
+      {(bundle) => {
+        // 真实模式日期时间范围换算为 stay 内部小时（与 series 同口径）；
+        // 演示模式直接用相对小时。非法时间忽略并由页面范围控件重新选择。
+        let initialFromHour = fromHour;
+        let initialToHour = toHour;
+        if (bundle.mode === "real" && bundle.detail) {
+          const snapshotMs = new Date(bundle.detail.snapshot.time).getTime();
+          const detail = bundle.detail;
+          const toInternal = (iso?: string): number | null => {
+            if (!iso) return null;
+            const ms = new Date(iso).getTime();
+            if (!Number.isFinite(ms) || !Number.isFinite(snapshotMs)) return null;
+            return detail.snapshot.hour - (snapshotMs - ms) / 3600_000;
+          };
+          initialFromHour = toInternal(from) ?? initialFromHour;
+          initialToHour = toInternal(to) ?? initialToHour;
+        }
+        return (
+          <TimelineBoard
+            bundle={bundle}
+            initialFromHour={initialFromHour}
+            initialToHour={initialToHour}
+          />
+        );
+      }}
+    </AuthorizedGate>
+  );
+}
+
+// ------------------------------------------------------------- 患者工作台
+
+type PatientData =
+  | { notFound: true }
+  | { notFound: false; bundle: PatientBundle };
+
+export function PatientPageClient({
+  id, tab, stay,
+}: { id: string; tab?: string; stay?: string }) {
+  const state = useAuthorizedData<PatientData>(
+    "page:read", `patient:${id}:${stay ?? ""}`,
+    async (signal, grantToken) => {
+      try {
+        const [detail, agent] = await Promise.all([
+          hostFetchJson<DetailResponse>(
+            `/api/patients/${encodeURIComponent(id)}`
+            + (stay ? `?stay=${encodeURIComponent(stay)}` : ""),
+            { signal, grantToken }),
+          fetchAgent(signal, grantToken),
+        ]);
+        const mode = modeOf(detail.datasource);
+        return {
+          notFound: false as const,
+          bundle: {
+            detail, workspace: workspaceOf(detail, mode), mode,
+            maxHour: detail.maxHour, agent,
+          },
+        };
+      } catch (error) {
+        // 患者/stay 不存在（或范围外隐藏）明确不存在，不换其他患者
+        if (error instanceof HostDataError && error.status === 404) {
+          return { notFound: true as const };
+        }
+        throw error;
+      }
+    },
+  );
+  return (
+    <AuthorizedGate state={state}>
+      {(data) => data.notFound ? (
+        <div className="panel px-4 py-10 text-center">
+          <p className="font-semibold">页面或患者不存在</p>
+        </div>
+      ) : (
+        <PatientWorkspace bundle={data.bundle} initialTab={tab} />
+      )}
+    </AuthorizedGate>
+  );
+}
+
+// ------------------------------------------------------------------ 预警
+
+interface AlertsData {
+  alerts: Alert[];
+  mode: Mode;
+  asOfTime: string | null;
+}
+
+export function AlertsPageClient({
+  initialPatientId, initialAlertId,
+}: { initialPatientId: string | null; initialAlertId: string | null }) {
+  const state = useAuthorizedData<AlertsData>(
+    "alert:read", "alerts",
+    async (signal, grantToken) => {
+      const result = await hostFetchJson<{
+        alerts: Alert[]; datasource: OverviewResult["datasource"];
+      }>("/api/alerts?size=100", { signal, grantToken });
+      // 截面时间取总览（需 page:read）；无该权限时退回当前时间，不阻断预警
+      const asOfTime = await hostFetchJson<PatientsResponse>(
+        "/api/patients?size=1", { signal, grantToken })
+        .then((o) => o.asOf ?? o.time)
+        .catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === "AbortError") throw error;
+          return null;
+        });
+      return { alerts: result.alerts, mode: modeOf(result.datasource), asOfTime };
+    },
+  );
+  return (
+    <div>
+      <h1 className="mb-3 text-[18px] font-bold">预警中心</h1>
+      <AuthorizedGate state={state}>
+        {(data) => (
+          <AlertsBoard
+            initial={data.alerts}
+            initialPatientId={initialPatientId}
+            initialAlertId={initialAlertId}
+            mode={data.mode}
+            asOfTime={data.asOfTime}
+          />
+        )}
+      </AuthorizedGate>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ 质控
+
+interface QualityData {
+  mode: Mode;
+  summary: QualitySummary | null;
+  unavailableReason: string | null;
+}
+
+export function QualityPageClient() {
+  const state = useAuthorizedData<QualityData>(
+    "quality:read", "quality",
+    async (signal, grantToken) => {
+      try {
+        const result = await hostFetchJson<{
+          mode: Mode; summary: QualitySummary;
+        }>("/api/quality", { signal, grantToken });
+        return { mode: result.mode, summary: result.summary, unavailableReason: null };
+      } catch (error) {
+        // 规则源未接通（503）是明确状态而非加载失败；授权错误仍上抛
+        if (error instanceof HostDataError && error.status === 503
+          && error.body && typeof error.body.mode === "string") {
+          return {
+            mode: error.body.mode === "real" ? "real" as const : "demo" as const,
+            summary: null,
+            unavailableReason: error.message,
+          };
+        }
+        throw error;
+      }
+    },
+  );
+  return (
+    <AuthorizedGate state={state}>
+      {(data) => (
+        <QualityBoard
+          mode={data.mode}
+          summary={data.summary}
+          unavailableReason={data.unavailableReason}
+        />
+      )}
+    </AuthorizedGate>
+  );
+}
+
+// ------------------------------------------------------------------ 科室
+
+interface DepartmentData {
+  stats: DepartmentStats;
+  qualityTrend: QualityTrendPoint[];
+  qualityTrendLabel: string;
+}
+
+export function DepartmentPageClient() {
+  const state = useAuthorizedData<DepartmentData>(
+    "page:read", "department",
+    (signal, grantToken) => hostFetchJson<DepartmentData>(
+      "/api/department", { signal, grantToken }),
+  );
+  return (
+    <AuthorizedGate state={state}>
+      {(data) => (
+        <DepartmentBoard
+          stats={data.stats}
+          qualityTrend={data.qualityTrend}
+          qualityTrendLabel={data.qualityTrendLabel}
+        />
+      )}
+    </AuthorizedGate>
+  );
+}

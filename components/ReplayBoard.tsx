@@ -5,6 +5,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import RiskBadge, { RISK_BAR } from "./RiskBadge";
 import { useHostAuthorization } from "./HostBridge";
 import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
+import {
+  authFingerprint, canLoadHostData, hostDataDeniedReason,
+} from "@/lib/host-data";
 import type { RiskLevel } from "@/lib/types";
 
 interface ReplayItem {
@@ -20,7 +23,9 @@ interface ReplayData {
 }
 
 export default function ReplayBoard() {
-  const { grantToken } = useHostAuthorization();
+  const { context, grantToken } = useHostAuthorization();
+  const authorized = canLoadHostData(context, "page:read");
+  const fingerprint = authFingerprint(context, grantToken);
   const [hour, setHour] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -32,6 +37,7 @@ export default function ReplayBoard() {
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async (h: number, asOfValue?: string) => {
+    if (!authorized) return; // 未授权不请求患者数据
     const seq = ++requestSeq.current;
     setLoading(true);
     try {
@@ -39,6 +45,7 @@ export default function ReplayBoard() {
         ? `asOf=${encodeURIComponent(new Date(asOfValue).toISOString())}`
         : `hour=${h}`;
       const res = await fetch(`/api/replay?${query}`, {
+        cache: "no-store",
         headers: grantToken ? { [HOST_GRANT_HEADER]: grantToken } : undefined,
       });
       const body = await res.json().catch(() => null);
@@ -52,9 +59,17 @@ export default function ReplayBoard() {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [grantToken]);
+  }, [grantToken, authorized]);
 
-  useEffect(() => { void load(hour, asOf || undefined); }, [hour, asOf, load]);
+  // 授权过期/撤销/上下文变化：立即清空回放数据，旧请求作废不回写
+  useEffect(() => {
+    requestSeq.current += 1;
+    setData(null);
+    setError(null);
+    setPlaying(false);
+  }, [fingerprint]);
+
+  useEffect(() => { void load(hour, asOf || undefined); }, [hour, asOf, load, fingerprint]);
 
   useEffect(() => {
     if (!playing) return;
@@ -71,6 +86,14 @@ export default function ReplayBoard() {
   }, [playing, speed]);
 
   const maxHour = data?.maxHour ?? 47;
+
+  if (!authorized) {
+    return (
+      <div className="panel px-4 py-10 text-center text-host-muted">
+        {hostDataDeniedReason(context, "page:read")}
+      </div>
+    );
+  }
 
   if (error && !data) {
     return (

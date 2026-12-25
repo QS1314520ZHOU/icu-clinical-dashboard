@@ -99,12 +99,14 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
     try {
       const res = await fetch("/api/agent", {
         method: "POST",
+        cache: "no-store",
         headers: {
           "Content-Type": "application/json",
           ...(grantToken ? { [HOST_GRANT_HEADER]: grantToken } : {}),
         },
         body: JSON.stringify({
           patientId: patient.id,
+          stayId: detail?.stay.id ?? null,
           question: question.trim(),
           context: buildAgentContext(input),
         }),

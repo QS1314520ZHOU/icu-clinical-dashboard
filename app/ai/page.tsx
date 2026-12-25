@@ -1,7 +1,8 @@
-import AiBoard from "@/components/AiBoard";
-import DataUnavailable from "@/components/DataUnavailable";
-import { DatasourceUnavailableError } from "@/lib/datasource";
-import { loadSelected } from "@/lib/platform-data";
+/**
+ * 页面骨架（SSR 不加载患者数据）：宿主授权成功后由客户端经受保护 API 加载，
+ * 未授权/过期/撤销不显示患者数据。见 docs/SSR_DATA_SECURITY.md。
+ */
+import { SelectedPageClient } from "@/components/AuthorizedPages";
 
 export const dynamic = "force-dynamic";
 
@@ -9,14 +10,5 @@ export default async function Page({
   searchParams,
 }: { searchParams: Promise<{ patient?: string }> }) {
   const { patient } = await searchParams;
-  let bundle;
-  try {
-    bundle = await loadSelected(patient);
-  } catch (error) {
-    if (error instanceof DatasourceUnavailableError) {
-      return <DataUnavailable status={error.status} />;
-    }
-    throw error;
-  }
-  return <AiBoard bundle={bundle} />;
+  return <SelectedPageClient kind="ai" patient={patient} />;
 }

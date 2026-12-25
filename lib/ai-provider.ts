@@ -22,6 +22,9 @@ export interface AiStatus {
 
 export interface AiRequest {
   patientId: string;
+  /** 已验证的住院记录 id（服务端确认 patientId↔stayId 对应后传入）；
+   * Provider 必须限定该 stay 查询，不得按 patientId 自选其他住院 */
+  stayId?: string | null;
   question: string;
   /** 结构化上下文摘要，由调用方组装，不含密钥 */
   context: Record<string, unknown>;
@@ -101,6 +104,8 @@ export class DemoAiProvider implements AiProvider {
     const lines = [
       `【DEMO 模拟回答，非真实模型】针对问题「${request.question}」，`
         + `以下仅整理传入的患者 ${request.patientId} 上下文，待人工审核，不自动生成医嘱。`,
+      ...(request.stayId
+        ? [`住院记录范围：${request.stayId}（已验证 stay，不跨住院）`] : []),
     ];
     if (!entries.length) {
       lines.push("传入上下文为空，资料不足，无法整理；请先确认患者数据已加载。");

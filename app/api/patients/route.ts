@@ -72,6 +72,9 @@ export async function GET(request: NextRequest) {
       highRisk: scoped ? scopedStats.highRisk : overview.highRisk,
       pendingAlerts: scoped ? scopedStats.pendingAlerts : overview.pendingAlerts,
       datasource: overview.datasource,
+      // 页面授权后加载用：与 patients 同一授权范围（已过滤/排序/分页）的
+      // 完整截面项，供总览卡片与各 Board 患者选择器装配，不扩大数据范围
+      items,
       units: Object.fromEntries(Object.values(METRICS).map((m) => [m.code, m.unit])),
       patients: items.map((item) => ({
         id: item.patient.id, name: item.patient.name, age: item.patient.age,

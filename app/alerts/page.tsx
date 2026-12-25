@@ -1,7 +1,8 @@
-import AlertsBoard from "@/components/AlertsBoard";
-import DataUnavailable from "@/components/DataUnavailable";
-import { getAdapter } from "@/lib/adapters";
-import { dataMode, DatasourceUnavailableError } from "@/lib/datasource";
+/**
+ * 页面骨架（SSR 不加载患者数据）：宿主授权成功后由客户端经受保护 API 加载，
+ * 未授权/过期/撤销不显示患者数据。见 docs/SSR_DATA_SECURITY.md。
+ */
+import { AlertsPageClient } from "@/components/AuthorizedPages";
 
 export const dynamic = "force-dynamic";
 
@@ -11,29 +12,10 @@ export default async function AlertsPage({
   searchParams: Promise<{ patientId?: string; alertId?: string; patient?: string }>;
 }) {
   const params = await searchParams;
-  let alerts;
-  let asOfTime: string | null = null;
-  try {
-    const adapter = getAdapter();
-    alerts = await adapter.getAlerts({});
-    const overview = await adapter.getOverview();
-    asOfTime = overview.asOf ?? overview.time;
-  } catch (error) {
-    if (error instanceof DatasourceUnavailableError) {
-      return <DataUnavailable status={error.status} />;
-    }
-    throw error;
-  }
   return (
-    <div>
-      <h1 className="mb-3 text-[18px] font-bold">预警中心</h1>
-      <AlertsBoard
-        initial={alerts}
-        initialPatientId={params.patientId ?? params.patient ?? null}
-        initialAlertId={params.alertId ?? null}
-        mode={dataMode() === "real" ? "real" : "demo"}
-        asOfTime={asOfTime}
-      />
-    </div>
+    <AlertsPageClient
+      initialPatientId={params.patientId ?? params.patient ?? null}
+      initialAlertId={params.alertId ?? null}
+    />
   );
 }

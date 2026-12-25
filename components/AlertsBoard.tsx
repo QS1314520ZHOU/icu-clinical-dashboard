@@ -78,6 +78,7 @@ export default function AlertsBoard({
     setRefreshing(true);
     try {
       const res = await fetch("/api/alerts?size=100", {
+        cache: "no-store",
         headers: grantToken ? { [HOST_GRANT_HEADER]: grantToken } : undefined,
       });
       const data = await res.json().catch(() => null);
@@ -121,6 +122,7 @@ export default function AlertsBoard({
     try {
       const res = await fetch(`/api/alerts/${encodeURIComponent(id)}`, {
         method: "PATCH",
+        cache: "no-store",
         headers: {
           "Content-Type": "application/json",
           ...(grantToken ? { [HOST_GRANT_HEADER]: grantToken } : {}),

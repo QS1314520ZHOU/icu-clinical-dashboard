@@ -1,25 +1,11 @@
-import DataUnavailable from "@/components/DataUnavailable";
-import QualityBoard from "@/components/QualityBoard";
-import { DatasourceUnavailableError } from "@/lib/datasource";
-import { loadQuality } from "@/lib/platform-services";
+/**
+ * 页面骨架（SSR 不加载患者数据）：宿主授权成功后由客户端经受保护 API 加载，
+ * 未授权/过期/撤销不显示患者数据。见 docs/SSR_DATA_SECURITY.md。
+ */
+import { QualityPageClient } from "@/components/AuthorizedPages";
 
 export const dynamic = "force-dynamic";
 
-export default async function Page() {
-  let result;
-  try {
-    result = await loadQuality();
-  } catch (error) {
-    if (error instanceof DatasourceUnavailableError) {
-      return <DataUnavailable status={error.status} />;
-    }
-    throw error;
-  }
-  return (
-    <QualityBoard
-      mode={result.mode}
-      summary={result.summary}
-      unavailableReason={result.unavailableReason}
-    />
-  );
+export default function Page() {
+  return <QualityPageClient />;
 }

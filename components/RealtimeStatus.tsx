@@ -10,6 +10,8 @@ import {
   EventDeduper, REALTIME_EVENT_LABEL, nextBackoffMs, validateRealtimeEvent,
   type RealtimeEvent,
 } from "@/lib/realtime";
+import { useHostAuthorization } from "./HostBridge";
+import { authFingerprint, canLoadHostData } from "@/lib/host-data";
 
 type ConnectionState =
   | "connecting" | "connected" | "reconnecting" | "unavailable";
@@ -22,9 +24,14 @@ export default function RealtimeStatus({
   const [state, setState] = useState<ConnectionState>(
     mode === "demo" ? "connecting" : "unavailable");
   const [lastEvent, setLastEvent] = useState<RealtimeEvent | null>(null);
+  const { context, grantToken } = useHostAuthorization();
+  const authorized = canLoadHostData(context, "page:read");
+  const fingerprint = authFingerprint(context, grantToken);
 
   useEffect(() => {
-    if (mode !== "demo") {
+    // 未授权不建流；授权变化清旧事件并断开重连（cleanup 关闭旧连接）
+    setLastEvent(null);
+    if (mode !== "demo" || !authorized) {
       setState("unavailable");
       return;
     }
@@ -78,9 +85,10 @@ export default function RealtimeStatus({
       if (reconnectTimer) clearTimeout(reconnectTimer);
       source?.close();
     };
-  }, [mode]);
+  }, [mode, authorized, fingerprint]);
 
   const label = mode === "real" ? "推送未接入"
+    : !authorized ? "推送待宿主授权"
     : mode === "invalid" ? "推送不可用"
       : state === "connected" ? "DEMO模拟推送已连接"
         : state === "reconnecting" ? "DEMO模拟推送重连中"

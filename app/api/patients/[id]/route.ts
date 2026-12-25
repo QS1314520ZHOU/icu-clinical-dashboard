@@ -51,6 +51,10 @@ export async function GET(
         ? detail.stays.filter((s) => s.id === guard.context.stayId)
         : detail.stays,
       snapshot: detail.snapshot, asOf: detail.asOf,
+      // 页面授权后加载用：时序与评分历史（与详情同一患者/stay 授权范围）
+      series: detail.series, scoreHistory: detail.scoreHistory,
+      isHistorical: detail.isHistorical,
+      historyCapability: detail.historyCapability, maxHour,
       backendAssessment: detail.backendAssessment,
       modelStatus: detail.modelStatus, dataQuality: detail.dataQuality,
       interventions: detail.interventions, alerts: detail.alerts,

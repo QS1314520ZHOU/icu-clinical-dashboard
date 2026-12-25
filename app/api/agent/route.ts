@@ -3,7 +3,8 @@ import {
   AiNotConfiguredError, AiProviderError, AiTimeoutError, getAiProvider,
 } from "@/lib/ai-provider";
 import { agentStatus } from "@/lib/agent";
-import { scopeGuard, writeGuard } from "@/lib/api-helpers";
+import { getAdapter } from "@/lib/adapters";
+import { handleAdapterError, scopeGuard, writeGuard } from "@/lib/api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,9 @@ export const dynamic = "force-dynamic";
  * 不含患者数据）；
  * POST 须宿主授予 agent:use（mutation token 配置时叠加），
  * 未配置 503、超时 504、失败 502，均不生成假结果。
+ * stay 范围：授权含 stayId 时服务端确认 patientId↔stayId 真实对应，
+ * Provider 只用已验证 stayId 查询，不按 patientId 自选其他住院；
+ * 无法确认对应关系拒绝（stay-only 授权同样适用）。
  */
 export async function GET() {
   return NextResponse.json(agentStatus());
@@ -20,7 +24,9 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const guard = await writeGuard(request, "agent:use");
   if (guard instanceof NextResponse) return guard;
-  let body: { patientId?: unknown; question?: unknown; context?: unknown };
+  let body: {
+    patientId?: unknown; stayId?: unknown; question?: unknown; context?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
@@ -44,11 +50,40 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
-  const scope = scopeGuard(guard.context, body.patientId);
+  if (body.stayId !== undefined && body.stayId !== null
+    && (typeof body.stayId !== "string"
+      || !/^[A-Za-z0-9_-]{1,128}$/.test(body.stayId))) {
+    return NextResponse.json(
+      { error: "stayId 不合法", code: "bad_request" }, { status: 400 });
+  }
+  const requestedStayId = typeof body.stayId === "string" ? body.stayId : null;
+  const scope = scopeGuard(guard.context, body.patientId, requestedStayId);
   if (scope) return scope;
+  // 已验证 stay：授权限定优先，未限定才用请求 stay；两者冲突已由 scopeGuard 拒绝
+  const verifiedStayId = guard.context.stayId ?? requestedStayId;
+  if (verifiedStayId) {
+    let detail;
+    try {
+      detail = await getAdapter().getPatientDetail(
+        body.patientId, { stayId: verifiedStayId });
+    } catch (error) {
+      return handleAdapterError(error);
+    }
+    if (!detail || detail.patient.id !== body.patientId
+      || detail.stay.id !== verifiedStayId) {
+      return NextResponse.json(
+        {
+          error: "无法确认患者与住院记录的对应关系，拒绝 AI 请求",
+          code: "host_stay_scope_denied",
+        },
+        { status: 403 },
+      );
+    }
+  }
   try {
     const result = await getAiProvider().ask({
-      patientId: body.patientId, question: body.question.trim(),
+      patientId: body.patientId, stayId: verifiedStayId,
+      question: body.question.trim(),
       context: (body.context ?? {}) as Record<string, unknown>,
     });
     return NextResponse.json(result);
