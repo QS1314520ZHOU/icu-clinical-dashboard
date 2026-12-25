@@ -158,10 +158,12 @@ export class ClinicalEngine {
 
   private doseAt(stayId: string, type: Intervention["type"], hour: number): number | null {
     if (!this.data.vasoKnown) return null;
-    const doses = this.interventionsOf(stayId)
-      .filter((i) => i.type === type && this.activeAt(i, hour))
-      .map((i) => i.dose ?? 0);
-    return doses.length ? Math.max(...doses) : 0;
+    const active = this.interventionsOf(stayId)
+      .filter((i) => i.type === type && this.activeAt(i, hour));
+    if (!active.length) return 0; // 确认未用
+    // 在用但剂量缺失 → 未知（null），禁止按 0 掩盖
+    if (active.some((i) => i.dose === null || i.dose === undefined)) return null;
+    return Math.max(...active.map((i) => i.dose as number));
   }
 
   onVasopressorAt(stayId: string, hour: number): boolean {

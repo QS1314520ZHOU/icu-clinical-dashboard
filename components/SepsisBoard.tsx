@@ -6,6 +6,7 @@
  * 真实模式正式判定只认 Java 后端，本地规则仅作参考并明示。
  */
 import Link from "next/link";
+import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import { useState } from "react";
 import SeriesChart from "./SeriesChart";
 import {
@@ -196,7 +197,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
               {" · "}规则 {detail.backendAssessment.ruleVersion ?? "未知"}
               {" · "}{formatDateTime(detail.backendAssessment.assessedAt)}
               {detail.backendAssessment.bundle
-                ? ` · ICU-05 Bundle：${detail.backendAssessment.bundle.status ?? "未知"}` : ""}
+                ? ` · ICU-05 Bundle：${icu05StatusLabel(detail.backendAssessment.bundle.status)}` : ""}
             </div>
           ) : (
             <p className="text-host-muted">

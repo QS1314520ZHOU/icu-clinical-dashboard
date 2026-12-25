@@ -1,15 +1,15 @@
 /**
  * ICU-05 质控适配层：正式统计只消费 icu-quality-dashboard 规则源接口。
  *
- * 严格口径（docs/SIX_REPOSITORY_ARCHITECTURE_AUDIT.md §6 +
- * docs/KNOWN_ISSUES_BACKLOG.md K-01/K-02/K-09）：
- * - 前端/主项目永不重算正式分母；本文件只做服务端转发与字段映射，
- *   分母/分子/完成率一律取规则源返回值，缺字段显示未知，不推算。
- * - pending_review 任务口径不进正式分母，但现行 quality 代码
- *   CANDIDATE_ENGINE_MODE=active 使其实际计入分母（K-01 未决冲突），
- *   且 Java 移植版已分叉（K-02）。未决策前：页面显式提示冲突，
- *   不展示冒充正式的完成率（rateSuppressed=true，rate 置 null），
- *   规则源返回的计数只作「口径未决的返回値」展示并标注。
+ * 严格口径（已定临床决策，docs/CLINICAL_RULES_UNIFICATION.md）：
+ * pending_review 不进正式分母、单独统计、不混入完成率。
+ * - 候选/Bundle 判定认规则源，本文件不做临床判定；只按
+ *   lib/icu05-denominator.ts 单一模块做口径区隔算术。
+ * - 现行 quality 代码 CANDIDATE_ENGINE_MODE=active 使 pending_review
+ *   实际计入其分母、分子为分母子集（K-01 本体待改）；dashboard 依据
+ *   规则源返回的 candidate_mode 与分项计数区隔严格分母/完成数，
+ *   分项不足无法区隔时抑制完成率并说明缺字段，禁止冒充。
+ * - Java 移植版分叉（K-02）见差异表，患者级展示带规则版本不混算。
  * - quality API 未见鉴权（K-09）：只允许服务端转发（本文件仅在
  *   Server Component / Route Handler 中调用），浏览器不直连；
  *   base URL 与可选令牌走环境变量 QUALITY_API_BASE_URL / QUALITY_API_TOKEN，
@@ -19,6 +19,10 @@
  *   （pending_review 不进分母）演示目标口径，并注明与现行代码差异。
  * - 真实模式未配置 QUALITY_API_BASE_URL：明确未接通，不回退演示数据。
  */
+
+import {
+  reconcileIcu05Aggregate, summarizeIcu05Cases,
+} from "./icu05-denominator";
 
 export interface QualityPatientRow {
   patientId: string | null;
@@ -67,12 +71,25 @@ export interface QualitySummary {
   denominator: number | null;
   completed: number | null;
   incomplete: number | null;
-  /** 待复核 pending_review（单独统计，不进任务口径正式分母） */
+  /** 待复核 pending_review（单独统计，不进正式分母） */
   pendingReview: number | null;
+  /** 不可评估数（undetermined 等，单独统计） */
+  notEvaluable: number | null;
+  /** 数据缺失数（单独统计，不判阴性） */
+  missingData: number | null;
+  /** 已确认纳入但完成状态未知数 */
+  unknownCompletion: number | null;
+  /** 规则源原始分母（active 模式含 pending_review，与严格分母区隔展示） */
+  sourceDenominator: number | null;
+  sourceCompleted: number | null;
+  /** 规则源候选模式 active/shadow，未返回为 null */
+  candidateMode: string | null;
+  /** 严格口径区隔依据 */
+  denominatorBasis: string;
   /** 不纳入（not_candidate / 排除） */
   excluded: number | null;
   /**
-   * 完成率（%）。正式模式因 K-01 未决恒为 null（不展示冒充正式的完成率）；
+   * 完成率（%）= 正式完成 / 严格分母。无法区隔或分母为 0 时 null；
    * 演示模式为 DEMO 完成率并明确标注非正式。
    */
   rate: number | null;
@@ -88,12 +105,11 @@ export interface QualitySummary {
 }
 
 export const K01_CONFLICT_NOTICE =
-  "未决冲突 K-01：任务口径要求 pending_review（待复核）不进正式分母，"
-  + "但 icu-quality-dashboard 现行代码 CANDIDATE_ENGINE_MODE=active 使 "
-  + "pending_review 实际计入正式分母（summary.py _compute_icu05 / db.py），"
-  + "且 Java 移植版（Icu05Rules v3-local）阈值与候选分级已分叉（K-02）。"
-  + "口径未决策、两套实现未对账前，本页不展示冒充正式的完成率；"
-  + "规则源返回的计数仅作口径未决的返回值展示，前端不重算分母。";
+  "严格口径（已定）：pending_review（待人工审核）不进正式分母、单独统计、"
+  + "不混入完成率。icu-quality-dashboard 现行代码 CANDIDATE_ENGINE_MODE=active "
+  + "仍将 pending_review 计入其分母（summary.py _compute_icu05 / db.py，K-01 本体待改），"
+  + "本页依据规则源返回的分项计数区隔严格分母；分项不足时抑制完成率并说明缺字段。"
+  + "Java 移植版分叉（K-02）见 docs/CLINICAL_RULES_UNIFICATION.md 差异表。";
 
 export function qualityConfigured(): boolean {
   return Boolean(process.env.QUALITY_API_BASE_URL?.trim());
@@ -171,8 +187,15 @@ function pickArray(root: unknown, keys: string[]): Json[] {
 
 /**
  * 映射规则源 ICU-05 汇总（纯函数，契约测试以 mock HTTP 响应验证）。
- * 只搬运返回值：分母/分子/待复核/不纳入缺字段即 null 并记 missingFields，
- * 完成率因 K-01 抑制，不用分子/分母自行计算。
+ * 判定认规则源；严格分母区隔走 lib/icu05-denominator.ts：
+ * - candidate_mode=active：规则源分母含 pending_review、分子为分母子集，
+ *   严格分母优先取 high_probability+probable 分项，否则分母−pending；
+ *   正式完成数需 pending 中已完成分项（明细全量时由明细 finish 计数），
+ *   缺分项则抑制完成率。
+ * - candidate_mode=shadow：规则源正式分母为确认口径，不含 pending。
+ * - 模式未返回且无 confirmed 分项：无法区隔，抑制并说明缺字段。
+ * 兼容真实接口形状（indicators/list 行数组、detail patients、trend
+ * months/values）与旧契约 fixture 形状。
  */
 export function mapQualitySummary(args: {
   indicators: unknown;
@@ -181,59 +204,107 @@ export function mapQualitySummary(args: {
 }): QualitySummary {
   const missingFields: string[] = [];
   const detailRoot = asRecord(args.detail) ?? {};
+  const indicatorsRoot = asRecord(args.indicators);
   const indicatorRows = Array.isArray(args.indicators)
     ? args.indicators.map(asRecord).filter((x): x is Json => x !== null)
-    : pickArray(args.indicators, ["indicators", "items", "data", "list"]);
-  const icu05Row = indicatorRows.find((row) =>
-    String(row.code ?? row.indicatorCode ?? row.id ?? "").toUpperCase().includes("ICU-05")
-    || String(row.code ?? "").toUpperCase() === "ICU05") ?? null;
+    : pickArray(args.indicators, ["rows", "indicators", "items", "data", "list"]);
+  const codeOf = (row: Json) =>
+    String(row.code ?? row.indicatorCode ?? row.id ?? "").toUpperCase();
+  // 正式指标为 ICU-05-1h/3h/6h 分时窗，汇总以 1h 为主口径展示并标注；
+  // 旧 fixture 的 ICU-05 单行同样接受。
+  const icu05Row = indicatorRows.find((row) => codeOf(row) === "ICU-05-1H")
+    ?? indicatorRows.find((row) => codeOf(row).startsWith("ICU-05"))
+    ?? null;
+  const diag = (keys: string[]) =>
+    pickNum(detailRoot, keys) ?? (icu05Row ? pickNum(icu05Row, keys) : null)
+    ?? (indicatorsRoot ? pickNum(indicatorsRoot, keys) : null);
 
-  const denominator = pickNum(detailRoot, [
-    "denominator", "formalDenominator", "denom", "totalCases", "caseCount",
-  ]) ?? (icu05Row ? pickNum(icu05Row, ["denominator", "denom"]) : null);
-  const completed = pickNum(detailRoot, [
-    "numerator", "completed", "completedCount", "metCount", "passCount",
-  ]) ?? (icu05Row ? pickNum(icu05Row, ["numerator", "completed"]) : null);
-  const pendingReview = pickNum(detailRoot, [
-    "pendingReview", "pending_review", "pendingReviewCount", "shadowPendingReview",
-  ]);
-  const excluded = pickNum(detailRoot, [
-    "excluded", "excludedCount", "notCandidate", "not_candidate", "exclusions",
-  ]);
-  const incomplete = pickNum(detailRoot, [
-    "incomplete", "incompleteCount", "uncompleted", "notCompleted",
-  ]);
+  const sourceDenominator = diag(["denominator", "formalDenominator", "denom", "den", "totalCases", "caseCount"]);
+  const sourceCompleted = diag(["numerator", "completed", "completedCount", "metCount", "passCount", "num"]);
+  const pendingReview = diag(["pendingReview", "pending_review", "pendingReviewCount", "pending_review_count", "shadowPendingReview"]);
+  const excluded = diag(["excluded", "excludedCount", "notCandidate", "not_candidate", "not_candidate_count", "exclusions"]);
+  const incompleteRaw = diag(["incomplete", "incompleteCount", "uncompleted", "notCompleted"]);
+  const notEvaluable = diag(["notEvaluable", "not_evaluable", "undetermined", "undeterminedCount"]);
+  const missingData = diag(["missingData", "missing_data", "missingCount", "dataMissing"]);
+  const highProbability = diag(["high_probability_count", "highProbabilityCount"]);
+  const probable = diag(["probable_count", "probableCount"]);
+  // high_probability/probable/pending 计数为人工排除前口径（审计核实），
+  // 正式分母为排除后口径；仅当排除分母为 0 时分项相减才精确，
+  // 否则不得用排除前分项冒充严格分母。
+  const excludedDen = diag(["excluded_den", "excludedDenominator", "excludedDen"]);
+  const confirmed = diag(["confirmed", "confirmedCount"])
+    ?? (excludedDen === 0 && highProbability !== null && probable !== null
+      ? highProbability + probable : null);
+  const candidateMode = pickStr(detailRoot, ["candidate_mode", "candidateMode", "candidateEngineMode"])
+    ?? (icu05Row ? pickStr(icu05Row, ["candidate_mode", "candidateMode"]) : null)
+    ?? (indicatorsRoot ? pickStr(indicatorsRoot, ["candidate_mode", "candidateMode"]) : null);
   const ruleVersion = pickStr(detailRoot, [
     "ruleVersion", "rule_version", "candidateRuleVersion", "version",
   ]) ?? (icu05Row ? pickStr(icu05Row, ["ruleVersion", "version"]) : null);
   const periodLabel = pickStr(detailRoot, ["period", "periodLabel", "month", "range"])
+    ?? (icu05Row ? pickStr(icu05Row, ["period"]) : null)
     ?? "统计周期未返回";
-
-  if (denominator === null) missingFields.push("正式分母（规则源未返回，前端不重算）");
-  if (completed === null) missingFields.push("完成数（规则源未返回）");
-  if (pendingReview === null) {
-    missingFields.push("pending_review 待复核数（规则源未单独返回，无法与正式分母区隔）");
-  }
-  if (excluded === null) missingFields.push("不纳入数（规则源未返回）");
-  if (!ruleVersion) missingFields.push("规则版本（规则源未返回，版本不可追溯）");
 
   const patientRows = pickArray(detailRoot, [
     "patients", "cases", "details", "items", "rows",
   ]);
-  const patients: QualityPatientRow[] = patientRows.map((row) => ({
-    patientId: str(row.patientId) ?? str(row.id),
-    bed: str(row.bed) ?? str(row.bedNo),
-    name: str(row.name) ?? str(row.patientName),
-    medicalGroup: str(row.medicalGroup) ?? str(row.group),
-    candidateStatus: str(row.candidateStatus) ?? str(row.candidate_status)
-      ?? str(row.status) ?? "未知",
-    bundleSummary: str(row.bundleSummary) ?? str(row.summary)
-      ?? str(row.bundleStatus) ?? "规则源未返回 Bundle 明细",
-    completedItems: pickNum(row, ["completedItems", "metCount", "completed"]),
-    totalItems: pickNum(row, ["totalItems", "itemCount", "total"]),
-    issue: str(row.issue) ?? str(row.problem) ?? str(row.reason),
-  }));
+  const patients: QualityPatientRow[] = patientRows.map((row) => {
+    const v3 = asRecord(row.v3) ?? {};
+    const finish = row.finish ?? v3.finish;
+    return {
+      patientId: str(row.patientId) ?? str(row.patient_id) ?? str(row.id) ?? str(row.mrn),
+      bed: str(row.bed) ?? str(row.bedNo) ?? str(row.bed_no),
+      name: str(row.name) ?? str(row.patientName),
+      medicalGroup: str(row.medicalGroup) ?? str(row.group),
+      candidateStatus: str(row.candidateStatus) ?? str(row.candidate_status)
+        ?? str(asRecord(row.candidate_info)?.candidate_status)
+        ?? str(v3.candidate_status) ?? str(row.status) ?? "未知",
+      bundleSummary: str(row.bundleSummary) ?? str(row.summary)
+        ?? str(row.bundleStatus)
+        ?? (finish === true ? "Bundle 已完成（规则源 finish）"
+          : finish === false ? "Bundle 未完成（规则源 finish）"
+            : "规则源未返回 Bundle 明细"),
+      completedItems: pickNum(row, ["completedItems", "metCount", "completed"]),
+      totalItems: pickNum(row, ["totalItems", "itemCount", "total"]),
+      issue: str(row.issue) ?? str(row.problem) ?? str(row.reason),
+    };
+  });
   if (!patients.length) missingFields.push("患者明细（规则源未返回）");
+
+  // 明细队列为候选∪旧休克确认、含人工排除者，与正式分母不一致（审计核实），
+  // 不得用明细 finish 计数推算 pending 已完成分项。
+  const pendingCompleted = null;
+
+  const mode = candidateMode?.toLowerCase();
+  const reconciled = reconcileIcu05Aggregate({
+    sourceDenominator,
+    completed: sourceCompleted,
+    incomplete: mode === "shadow" ? incompleteRaw : null,
+    pendingReview,
+    notEvaluable,
+    missingData,
+    excluded,
+    confirmed,
+    denominatorIncludesPending: mode === "active" && excludedDen === 0 ? true
+      : mode === "shadow" ? false : null,
+    completedIncludesPending: mode === "active" ? true
+      : mode === "shadow" ? false : null,
+    pendingCompleted,
+  });
+  missingFields.push(...reconciled.missingFields);
+  if (mode === "active" && excludedDen !== 0 && confirmed === null) {
+    missingFields.push(
+      "人工排除后分项计数（pending/high/probable 为排除前计数，"
+      + "正式分母为排除后口径，无排除后分项无法精确区隔严格分母）",
+    );
+  }
+  if (notEvaluable === null) {
+    missingFields.push("不可评估数（规则源未单独返回 undetermined 分项）");
+  }
+  if (missingData === null) {
+    missingFields.push("数据缺失数（规则源未单独返回）");
+  }
+  if (!ruleVersion) missingFields.push("规则版本（规则源未返回，版本不可追溯）");
 
   const bundleRows = pickArray(detailRoot, ["bundleItems", "bundle", "items_detail", "measures"]);
   const bundleItems: QualityBundleItem[] = bundleRows
@@ -246,26 +317,49 @@ export function mapQualitySummary(args: {
     }));
   if (!bundleItems.length) missingFields.push("Bundle 分项指标（规则源未返回）");
 
+  const trendRoot = asRecord(args.trend);
   const trendRows = Array.isArray(args.trend)
     ? args.trend.map(asRecord).filter((x): x is Json => x !== null)
     : pickArray(args.trend, ["trend", "points", "items", "data"]);
-  const trend: QualityTrendPoint[] = trendRows.map((row) => ({
+  let trend: QualityTrendPoint[] = trendRows.map((row) => ({
     label: str(row.label) ?? str(row.period) ?? str(row.month) ?? str(row.date) ?? "未知周期",
-    // K-01 未决：正式完成率趋势同样抑制，不展示冒充正式的比率
+    // 规则源趋势比率含 pending 口径，严格口径下抑制比率，只展示计数
     rate: null,
     denominator: pickNum(row, ["denominator", "denom"]),
     completed: pickNum(row, ["completed", "numerator"]),
   }));
+  if (!trend.length && trendRoot
+    && Array.isArray(trendRoot.months) && Array.isArray(trendRoot.values)) {
+    // 真实 trend 接口只返回 months/values 比率，无分项计数，无法区隔
+    trend = trendRoot.months.map((month) => ({
+      label: String(month), rate: null, denominator: null, completed: null,
+    }));
+    missingFields.push("趋势分项计数（trend 接口只返回比率，无分子/分母，严格口径下不展示比率）");
+  }
   if (!trend.length) missingFields.push("时间趋势（规则源未返回）");
 
   const groupRows = pickArray(detailRoot, ["groups", "medicalGroups", "byGroup"]);
-  const groups: QualityGroupRow[] = groupRows.map((row) => ({
-    group: str(row.group) ?? str(row.medicalGroup) ?? str(row.name) ?? "医疗组未知",
-    denominator: pickNum(row, ["denominator", "denom"]),
-    completed: pickNum(row, ["completed", "numerator"]),
-    pendingReview: pickNum(row, ["pendingReview", "pending_review"]),
-    note: str(row.note),
-  }));
+  const groups: QualityGroupRow[] = groupRows.map((row) => {
+    const gPending = pickNum(row, ["pendingReview", "pending_review"]);
+    const gDen = pickNum(row, ["denominator", "denom"]);
+    const gConfirmed = pickNum(row, ["confirmed", "confirmedCount"]);
+    const gRec = reconcileIcu05Aggregate({
+      sourceDenominator: gDen,
+      completed: pickNum(row, ["completed", "numerator"]),
+      pendingReview: gPending,
+      confirmed: gConfirmed,
+      denominatorIncludesPending: mode === "active" ? true
+        : mode === "shadow" ? false : null,
+      completedIncludesPending: null,
+    });
+    return {
+      group: str(row.group) ?? str(row.medicalGroup) ?? str(row.name) ?? "医疗组未知",
+      denominator: gRec.denominator,
+      completed: gRec.completed,
+      pendingReview: gPending,
+      note: str(row.note) ?? gRec.basis,
+    };
+  });
   if (!groups.length) missingFields.push("医疗组对比（规则源未返回）");
 
   const issues = patients
@@ -276,35 +370,50 @@ export function mapQualitySummary(args: {
     source: "quality-dashboard",
     ruleVersion,
     periodLabel,
-    denominator,
-    completed,
-    incomplete,
-    pendingReview,
-    excluded,
-    rate: null,
-    rateSuppressed: true,
-    rateNote: "完成率暂不展示：K-01 pending_review 分母口径未决，展示即冒充正式统计",
+    denominator: reconciled.denominator,
+    completed: reconciled.completed,
+    incomplete: reconciled.incomplete,
+    pendingReview: reconciled.pendingReview,
+    notEvaluable: reconciled.notEvaluable,
+    missingData: reconciled.missingData,
+    unknownCompletion: reconciled.unknownCompletion,
+    sourceDenominator,
+    sourceCompleted,
+    candidateMode,
+    denominatorBasis: reconciled.basis,
+    excluded: reconciled.excluded,
+    rate: reconciled.rate,
+    rateSuppressed: reconciled.rateSuppressed,
+    rateNote: reconciled.rateNote,
     patients,
     bundleItems,
     trend,
     groups,
     issues,
-    missingFields,
+    missingFields: [...new Set(missingFields)],
   };
 }
+
 
 export interface QualityAdapterOptions {
   baseUrl: string;
   token?: string | null;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** 统计周期 YYYY-MM；默认当前月（QUALITY_PERIOD 可覆盖） */
+  period?: string;
+  /** ICU 单元，默认 all（QUALITY_ICU_UNIT 可覆盖） */
+  icuUnit?: string;
+  /** 主口径时窗指标，默认 ICU-05-1h */
+  indicatorCode?: string;
 }
 
 /**
  * 服务端转发客户端：只在服务端调用（Route Handler / Server Component）。
- * 接口路径依据审计记录的 quality API：
- * GET /api/indicators、GET /api/indicators/ICU-05/detail、
- * GET /api/indicators/ICU-05/trend。未真实联调，字段映射容忍命名差异，
+ * 接口路径依据实际读 quality main.py 核对（必填参数不可省）：
+ * GET /api/indicators/list?period=YYYY-MM、
+ * GET /api/indicators/{code}/detail?period&part=denominator、
+ * GET /api/indicators/{code}/trend?year。未真实联调，字段映射容忍命名差异，
  * 缺字段明说；任一请求失败明确抛错，不回退演示数据。
  */
 export class QualityAdapter {
@@ -352,12 +461,29 @@ export class QualityAdapter {
   }
 
   async getIcu05Summary(): Promise<QualitySummary> {
+    const now = new Date();
+    const period = this.options.period
+      ?? process.env.QUALITY_PERIOD?.trim()
+      ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    if (!/^\d{4}-\d{2}$/.test(period)) {
+      throw new QualityUnavailableError("QUALITY_PERIOD 须为 YYYY-MM 格式");
+    }
+    const icuUnit = this.options.icuUnit
+      ?? process.env.QUALITY_ICU_UNIT?.trim() ?? "all";
+    const code = this.options.indicatorCode ?? "ICU-05-1h";
+    const year = period.slice(0, 4);
+    const q = (params: Record<string, string>) =>
+      `?${new URLSearchParams(params).toString()}`;
     const [indicators, detail, trend] = await Promise.all([
-      this.request("/api/indicators"),
-      this.request("/api/indicators/ICU-05/detail"),
-      this.request("/api/indicators/ICU-05/trend"),
+      this.request(`/api/indicators/list${q({ period, icu_unit: icuUnit })}`),
+      this.request(`/api/indicators/${code}/detail${q({
+        period, part: "denominator", icu_unit: icuUnit, limit: "1000",
+      })}`),
+      this.request(`/api/indicators/${code}/trend${q({ year, icu_unit: icuUnit })}`),
     ]);
-    return mapQualitySummary({ indicators, detail, trend });
+    const summary = mapQualitySummary({ indicators, detail, trend });
+    if (summary.periodLabel === "统计周期未返回") summary.periodLabel = period;
+    return summary;
   }
 }
 
@@ -505,18 +631,30 @@ export function buildDemoQuality(
     };
   });
 
+  const demoCounts = summarizeIcu05Cases(patients.map((p) => ({
+    candidateStatus: p.candidateStatus,
+    bundleCompleted: p.completedItems !== null && p.totalItems !== null
+      ? p.completedItems >= p.totalItems : null,
+  })));
   return {
     source: "demo",
     ruleVersion: "DEMO 派生（非规则源版本）",
     periodLabel: "演示截面（种子数据）",
-    denominator,
-    completed,
-    incomplete: denominator - completed,
-    pendingReview,
+    denominator: demoCounts.denominator,
+    completed: demoCounts.completed,
+    incomplete: demoCounts.incomplete,
+    pendingReview: demoCounts.pendingReview,
+    notEvaluable: demoCounts.notEvaluable,
+    missingData: demoCounts.missingData,
+    unknownCompletion: demoCounts.unknownCompletion,
+    sourceDenominator: denominator,
+    sourceCompleted: completed,
+    candidateMode: null,
+    denominatorBasis: "DEMO 派生按严格口径演示：confirmed 进分母，pending_review 单独统计",
     excluded,
     rate: currentRate,
     rateSuppressed: false,
-    rateNote: "演示数据，非正式统计；演示分母按任务口径（pending_review 不进分母），与现行 quality 代码 active 模式不同",
+    rateNote: "演示数据，非正式统计；演示分母按严格口径（pending_review 不进分母），与现行 quality 代码 active 模式不同",
     patients,
     bundleItems,
     trend,

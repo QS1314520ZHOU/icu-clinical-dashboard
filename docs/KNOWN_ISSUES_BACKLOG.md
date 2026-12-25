@@ -4,8 +4,8 @@
 
 | ID | 问题 | 程度 | 影响模块 | 修复建议 | 影响本阶段 |
 |---|---|---|---|---|---|
-| K-01 | ICU-05 pending_review 分母冲突：任务口径不进正式分母，但 quality `config/candidate_rules.py` CANDIDATE_ENGINE_MODE=active 使其计入正式分母（summary.py `_compute_icu05`、db.py） | S2 | 质控页/ICU-05 | Qin/主任定口径后改模式或分母定义，两套实现对账 | 是：质控页正式分母暂不展示 |
-| K-02 | ICU-05 两套实现分叉（Python 原版 vs Java Icu05Rules v3-local，MAP 65 vs 70、K1 窗未确认 qualityUse=false） | S2 | Bundle 展示/质控 | 定唯一规则服务，另一套对齐/退役，版本化发布 | 是：只展示带版本结果不混算 |
+| K-01 | ICU-05 pending_review 分母：Qin 已定严格口径（不进分母、单独统计）；dashboard 已统一分母模块区隔展示/分项不足抑制。quality 本体仍 active 计入分母且分项为排除前计数、分子不含 pending 完成，无法精确区隔 | S2 | 质控页/ICU-05 | quality 本体改 shadow 或分母定义并返回排除后分项+pending 完成数+规则版本（清单见 CLINICAL_RULES_UNIFICATION.md） | 是：分项不足时完成率抑制 |
+| K-02 | ICU-05 两套实现分叉（Python 原版 vs Java Icu05Rules v3-local，MAP 65 vs 70、K1 窗未确认 qualityUse=false）；差异表见 CLINICAL_RULES_UNIFICATION.md | S2 | Bundle 展示/质控 | 定唯一规则服务，另一套对齐/退役，版本化发布 | 是：只展示带版本结果不混算 |
 | K-03 | 真实联调未做：Java 后端地址/令牌/科室范围未提供，适配器仅 fixture 契约测试 | S1 | 全部真实模式 | 提供环境后按 ARCHITECTURE 迁移路径实测 | 否（演示继续），阻断 real 启用 |
 | K-04 | Java 患者视图缺年龄/性别/诊断/责任医生；无 SOFA 自动评分、无升压药剂量/呼吸支持/感染事件时序 | S2 | 工作台页签/本地评分完整性 | 后端扩 Views/接口；此前显示未知 | 是：相关页签降级 |
 | K-05 | sepsis-assessment/icu05-bundle 为 GET 带落盘副作用、无 asOf 入参 | S2 | 详情页调用策略 | 后端改 POST/加 asOf；前端按需调用不轮询 | 是：已按此约束设计 |

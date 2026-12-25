@@ -136,13 +136,14 @@ describe("AI 工作台：规则摘要与 LLM 分开", () => {
   });
 });
 
-describe("ICU-05 质控适配层：正式只消费规则源，K-01 抑制完成率", () => {
+describe("ICU-05 质控适配层：严格口径 pending 不进分母", () => {
   const fixture = {
     indicators: [
-      { code: "ICU-05", denominator: 20, numerator: 12, ruleVersion: "bundle-v3" },
+      { code: "ICU-05-1h", denominator: 15, numerator: 10,
+        candidate_mode: "shadow", ruleVersion: "bundle-v3" },
     ],
     detail: {
-      denominator: 20, numerator: 12, incomplete: 8,
+      denominator: 15, numerator: 10, incomplete: 5, candidate_mode: "shadow",
       pending_review: 5, excluded: 30, ruleVersion: "bundle-v3/candidate-1.1.0",
       period: "2026-12",
       patients: [
@@ -158,16 +159,17 @@ describe("ICU-05 质控适配层：正式只消费规则源，K-01 抑制完成�
     trend: [{ label: "2026-11", denominator: 18, numerator: 10, rate: 55.6 }],
   };
 
-  it("映射返回值且完成率抑制为 null，不自行用分子分母计算", () => {
+  it("shadow 严格口径映射：pending 单列不进分母，完成率按严格分母", () => {
     const summary = mapQualitySummary(fixture);
-    expect(summary.denominator).toBe(20);
-    expect(summary.completed).toBe(12);
+    expect(summary.denominator).toBe(15);
+    expect(summary.completed).toBe(10);
     expect(summary.pendingReview).toBe(5);
     expect(summary.excluded).toBe(30);
-    expect(summary.rate).toBeNull();
-    expect(summary.rateSuppressed).toBe(true);
-    expect(summary.rateNote).toContain("K-01");
+    expect(summary.rate).toBeCloseTo(66.7);
+    expect(summary.rateSuppressed).toBe(false);
+    expect(summary.rateNote).toContain("pending_review 不进正式分母");
     expect(summary.ruleVersion).toContain("candidate-1.1.0");
+    // 趋势比率口径未知，严格口径下抑制比率只展示计数
     expect(summary.trend[0].rate).toBeNull();
     expect(summary.patients).toHaveLength(2);
   });
@@ -177,7 +179,7 @@ describe("ICU-05 质控适配层：正式只消费规则源，K-01 抑制完成�
     expect(summary.denominator).toBeNull();
     expect(summary.completed).toBeNull();
     expect(summary.pendingReview).toBeNull();
-    expect(summary.missingFields.join("")).toContain("不重算");
+    expect(summary.missingFields.join("")).toContain("正式分母");
   });
 
   it("契约：服务端转发三接口并携带令牌，失败明确抛错不回退", async () => {
@@ -187,20 +189,21 @@ describe("ICU-05 质控适配层：正式只消费规则源，K-01 抑制完成�
         url: String(url),
         auth: (init?.headers as Record<string, string>)?.Authorization ?? null,
       });
-      const body = String(url).endsWith("/api/indicators")
+      const body = String(url).includes("/api/indicators/list")
         ? fixture.indicators
-        : String(url).endsWith("/detail") ? fixture.detail : fixture.trend;
+        : String(url).includes("/detail") ? fixture.detail : fixture.trend;
       return { ok: true, status: 200, json: async () => body } as Response;
     }) as typeof fetch;
     const adapter = new QualityAdapter({
       baseUrl: "http://quality.internal:9000/", token: "secret-token", fetchImpl,
+      period: "2026-12",
     });
     const summary = await adapter.getIcu05Summary();
-    expect(summary.denominator).toBe(20);
+    expect(summary.denominator).toBe(15);
     expect(calls.map((c) => c.url).sort()).toEqual([
-      "http://quality.internal:9000/api/indicators",
-      "http://quality.internal:9000/api/indicators/ICU-05/detail",
-      "http://quality.internal:9000/api/indicators/ICU-05/trend",
+      "http://quality.internal:9000/api/indicators/ICU-05-1h/detail?period=2026-12&part=denominator&icu_unit=all&limit=1000",
+      "http://quality.internal:9000/api/indicators/ICU-05-1h/trend?year=2026&icu_unit=all",
+      "http://quality.internal:9000/api/indicators/list?period=2026-12&icu_unit=all",
     ]);
     expect(calls.every((c) => c.auth === "Bearer secret-token")).toBe(true);
 

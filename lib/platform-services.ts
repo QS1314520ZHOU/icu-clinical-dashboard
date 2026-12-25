@@ -92,13 +92,15 @@ export async function loadDepartment(): Promise<DepartmentLoadResult> {
     qualityTrend = summary.trend;
     qualityTrendLabel = "演示数据，非正式统计（DEMO 模拟趋势）";
     qualityNote = `演示 ICU-05 完成率 ${summary.rate ?? "未知"}%（DEMO，非正式）；`
-      + "正式完成率受 K-01 pending_review 分母冲突抑制，见质控页。";
+      + "正式统计按严格口径（pending_review 不进分母），见质控页。";
   } else {
     const quality = await loadQuality();
     if (quality.summary) {
       qualityTrend = quality.summary.trend;
-      qualityTrendLabel = "规则源返回计数（完成率受 K-01 抑制，不展示冒充正式的比率）";
-      qualityNote = "ICU-05 正式完成率因 K-01 未决暂不展示；"
+      qualityTrendLabel = "规则源返回计数（严格口径分项不足时不展示比率）";
+      qualityNote = (quality.summary.rateSuppressed
+        ? "ICU-05 完成率因严格口径分项不足暂不展示；"
+        : `ICU-05 严格口径完成率 ${quality.summary.rate ?? "不可评估"}%；`)
         + `规则版本 ${quality.summary.ruleVersion ?? "未知"}，详见质控页。`;
     } else {
       qualityTrendLabel = "质控规则源未接通";

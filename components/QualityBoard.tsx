@@ -1,18 +1,24 @@
 "use client";
 
 /**
- * ICU-05 质控：正式统计只消费 icu-quality-dashboard 规则源（服务端转发），
- * 前端不重算正式分母；K-01 未决冲突显式提示且不展示冒充正式的完成率。
+ * ICU-05 质控：正式判定只消费 icu-quality-dashboard 规则源（服务端转发）；
+ * 严格口径已定：pending_review 不进正式分母、单独统计。规则源 active
+ * 模式分母含 pending 时按分项区隔展示，分项不足抑制完成率。
  * 演示模式展示 DEMO 模拟质控，明确标「演示数据，非正式统计」。
  */
 import Link from "next/link";
 import { useState } from "react";
 import { K01_CONFLICT_NOTICE, type QualitySummary } from "@/lib/quality-adapter";
+import { icu05StatusLabel } from "@/lib/icu05-denominator";
+import { numText as displayNum } from "@/lib/display-text";
 
 const CANDIDATE_LABEL: Record<string, string> = {
   confirmed: "已确认纳入",
-  pending_review: "待复核（pending_review）",
+  high_probability: "已确认纳入（高概率）",
+  probable: "已确认纳入（很可能）",
+  pending_review: "待人工审核",
   not_candidate: "不纳入",
+  undetermined: "不可评估",
 };
 
 export default function QualityBoard({
@@ -35,7 +41,7 @@ export default function QualityBoard({
       {note && <div className="text-[12px] leading-5 text-host-muted">{note}</div>}
     </div>
   );
-  const numText = (value: number | null) => value === null ? "未知（未返回）" : String(value);
+  const numText = displayNum;
 
   const patients = (summary?.patients ?? []).filter((p) => {
     if (candidateFilter !== "all" && p.candidateStatus !== candidateFilter) return false;
@@ -90,19 +96,28 @@ export default function QualityBoard({
         <>
           <section className="panel">
             <h2 className="panel-title">
-              {demo ? "演示质控汇总（非正式统计）" : "规则源返回汇总（口径未决）"}
+              {demo ? "演示质控汇总（非正式统计）" : "严格口径汇总（pending_review 不进分母）"}
             </h2>
             <div className="grid grid-cols-2 gap-2 px-4 py-3 md:grid-cols-3 xl:grid-cols-6">
-              {stat(demo ? "演示分母" : "正式分母（规则源返回）", numText(summary.denominator),
-                demo ? "confirmed 患者（DEMO）" : "现行 active 模式含 pending_review，见 K-01")}
-              {stat("完成数", numText(summary.completed))}
+              {stat(demo ? "演示分母" : "正式分母（严格口径）", numText(summary.denominator),
+                demo ? "confirmed 患者（DEMO）" : summary.denominatorBasis)}
+              {stat("正式完成", numText(summary.completed))}
+              {stat("正式未完成", numText(summary.incomplete))}
               {stat("完成率",
-                summary.rateSuppressed ? "暂不展示" : summary.rate === null ? "未知" : `${summary.rate}%`,
+                summary.rateSuppressed ? "暂不展示" : summary.rate === null ? "不可评估" : `${summary.rate}%`,
                 summary.rateNote, summary.rateSuppressed)}
-              {stat("未完成", numText(summary.incomplete))}
-              {stat("待复核 pending_review", numText(summary.pendingReview),
-                "单独统计；任务口径不进正式分母", (summary.pendingReview ?? 0) > 0)}
+              {stat("待人工审核", numText(summary.pendingReview),
+                "pending_review 单独统计，不进正式分母", (summary.pendingReview ?? 0) > 0)}
+              {stat("不可评估", numText(summary.notEvaluable),
+                "undetermined 等，不等于正常")}
+              {stat("数据缺失", numText(summary.missingData),
+                "单独统计，不判阴性")}
               {stat("不纳入", numText(summary.excluded))}
+              {!demo && stat("规则源原始分母", numText(summary.sourceDenominator),
+                summary.candidateMode
+                  ? `candidate_mode=${summary.candidateMode}`
+                    + (summary.candidateMode === "active" ? "（含 pending_review）" : "")
+                  : "模式未返回")}
             </div>
             {summary.missingFields.length > 0 && (
               <p className="px-4 pb-3 text-[12.5px] font-semibold text-risk-warn">
@@ -126,7 +141,7 @@ export default function QualityBoard({
                             {item.completed === null || item.applicable === null
                               ? "未知（未返回）" : `${item.completed} / ${item.applicable}`}
                           </td>
-                          <td className="text-host-muted">{item.note ?? "—"}</td>
+                          <td className="text-host-muted">{item.note ?? "暂无说明"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -138,7 +153,7 @@ export default function QualityBoard({
             </section>
 
             <section className="panel">
-              <h2 className="panel-title">时间趋势{demo ? "（DEMO 模拟）" : "（完成率受 K-01 抑制）"}</h2>
+              <h2 className="panel-title">时间趋势{demo ? "（DEMO 模拟）" : "（严格口径分项不足时不展示比率）"}</h2>
               {summary.trend.length ? (
                 <div className="space-y-1.5 px-4 py-3 text-[13px]">
                   {summary.trend.map((point) => (
@@ -160,7 +175,7 @@ export default function QualityBoard({
                   ))}
                   {!demo && (
                     <p className="pt-1 text-[12.5px] text-host-muted">
-                      趋势只展示规则源返回的完成数/分母计数；完成率比率因 K-01 未决不展示。
+                      趋势只展示规则源返回计数；比率口径含 pending_review 时按严格口径不展示。
                     </p>
                   )}
                 </div>
@@ -186,7 +201,7 @@ export default function QualityBoard({
                           <td className="tabular-nums">{numText(group.denominator)}</td>
                           <td className="tabular-nums">{numText(group.completed)}</td>
                           <td className="tabular-nums">{numText(group.pendingReview)}</td>
-                          <td className="text-host-muted">{group.note ?? "—"}</td>
+                          <td className="text-host-muted">{group.note ?? "暂无说明"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -214,12 +229,12 @@ export default function QualityBoard({
           <section className="panel">
             <h2 className="panel-title">患者明细{demo ? "（DEMO 派生）" : "（规则源返回）"}</h2>
             <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
-              {["all", "confirmed", "pending_review", "not_candidate"].map((value) => (
+              {["all", "confirmed", "high_probability", "probable", "pending_review", "not_candidate", "undetermined"].map((value) => (
                 <button key={value} type="button"
                   className={`chip-btn ${candidateFilter === value ? "active" : ""}`}
                   onClick={() => setCandidateFilter(value)}>
                   {value === "all" ? `全部 ${summary.patients.length}`
-                    : `${CANDIDATE_LABEL[value]} ${candidateCounts.get(value) ?? 0}`}
+                    : `${CANDIDATE_LABEL[value] ?? icu05StatusLabel(value)} ${candidateCounts.get(value) ?? 0}`}
                 </button>
               ))}
               <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
@@ -258,11 +273,11 @@ export default function QualityBoard({
                               ? "border-[#f0dcbb] bg-[#fdf3e3] text-risk-warn"
                               : "border-[#d7d5d2] bg-[#f0efed] text-host-muted"
                         }`}>
-                          {CANDIDATE_LABEL[p.candidateStatus] ?? p.candidateStatus}
+                          {CANDIDATE_LABEL[p.candidateStatus] ?? icu05StatusLabel(p.candidateStatus)}
                         </span>
                       </td>
                       <td>{p.bundleSummary}</td>
-                      <td className="text-host-muted">{p.issue ?? "—"}</td>
+                      <td className="text-host-muted">{p.issue ?? "无问题记录"}</td>
                     </tr>
                   ))}
                 </tbody>

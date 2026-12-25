@@ -128,7 +128,7 @@ export function LabTable({
                   {latest ? `${latest.value.toFixed(item.decimals)} ${item.unit} ${trend}` : "缺失"}
                 </td>
                 <td className="tabular-nums text-host-muted">
-                  {item.ref ? `${item.ref[0]}–${item.ref[1]} ${item.unit}` : "—"}
+                  {item.ref ? `${item.ref[0]}–${item.ref[1]} ${item.unit}` : "参考范围未知"}
                 </td>
                 <td>
                   {!latest
@@ -141,7 +141,7 @@ export function LabTable({
                 </td>
                 <td className="tabular-nums">{latest ? fmtHour(latest.hour) : "未知"}</td>
                 <td className="text-host-muted">{item.source}</td>
-                <td className="text-host-muted">{item.link ?? "—"}</td>
+                <td className="text-host-muted">{item.link ?? "暂无关联"}</td>
               </tr>
             );
           })}

@@ -6,6 +6,7 @@
  * 模型/AI 未启用状态与规则摘要，不冒充模型/AI 结果。
  */
 import Link from "next/link";
+import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import { useMemo, useState } from "react";
 import RiskBadge from "./RiskBadge";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
@@ -284,7 +285,7 @@ export default function PatientWorkspace({
               {" · "}qSOFA {detail.backendAssessment.qsofa ?? "缺失"}
               {" · "}SOFA 后端未提供自动评分
               {detail.backendAssessment.bundle
-                ? ` · ICU-05 Bundle：${detail.backendAssessment.bundle.status ?? "未知"}` : ""}
+                ? ` · ICU-05 Bundle：${icu05StatusLabel(detail.backendAssessment.bundle.status)}` : ""}
               {detail.backendAssessment.evidence.length > 0 && (
                 <ul className="list-disc pl-5 text-host-muted">
                   {detail.backendAssessment.evidence.map((e, i) => <li key={i}>{e}</li>)}
