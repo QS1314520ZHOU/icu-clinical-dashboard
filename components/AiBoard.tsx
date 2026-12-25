@@ -6,7 +6,7 @@
  * LLM 未配置明确未配置；已配置调用失败明确报错，不编造、不自动医嘱。
  */
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   PatientPicker, formatDateTime, hourFormatter, type TimeCtx,
 } from "./clinical-panels";
@@ -34,8 +34,16 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode, agent } = bundle;
   const [question, setQuestion] = useState(PRESET_QUESTIONS[0]);
   const [ask, setAsk] = useState<AskState>({ status: "idle" });
+  // 切患者必须清掉上一位患者的问答，防跨患者残留误读
+  const patientKey = detail?.patient.id ?? null;
+  const askSeq = useRef(0);
+  useEffect(() => {
+    askSeq.current += 1;
+    setAsk({ status: "idle" });
+    setQuestion(PRESET_QUESTIONS[0]);
+  }, [patientKey]);
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">暂无在院患者数据</div>;
+    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
   }
   const demo = mode === "demo";
   const { patient, snapshot } = detail;
@@ -82,7 +90,8 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
   const sections = buildAiSections(input);
 
   async function submitAsk() {
-    if (!question.trim()) return;
+    if (!question.trim() || !agent.configured) return;
+    const seq = ++askSeq.current;
     setAsk({ status: "loading" });
     try {
       const res = await fetch("/api/agent", {
@@ -95,16 +104,18 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
         }),
       });
       const body = await res.json().catch(() => null);
+      if (seq !== askSeq.current) return; // 已切患者，丢弃旧回答
       if (!res.ok) {
         throw new Error(body?.error ?? `AI 服务请求失败（${res.status}）`);
       }
       setAsk({
         status: "done",
-        answer: body.answer,
+        answer: typeof body?.answer === "string" ? body.answer : "（服务未返回回答内容）",
         citations: Array.isArray(body.citations) ? body.citations : [],
         model: body.model ?? "unknown",
       });
     } catch (error) {
+      if (seq !== askSeq.current) return;
       setAsk({
         status: "error",
         error: error instanceof Error ? error.message : "AI 调用失败",
@@ -138,7 +149,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
           />
         </div>
         <p className="pt-3 text-[13px] leading-6 text-host-muted">
-          当前患者上下文：{detail.stay.bed} {patient.name}，{patient.diagnosis || "诊断未知"}。
+          当前患者上下文：{detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"}，{patient.diagnosis || "诊断未知"}。
           下方摘要为确定性规则生成（非 LLM），每项标注「规则生成，待人工审核」并引用数据时间与来源；
           AI 仅辅助整理与检索，医疗判断由医护负责，不自动生成医嘱。
         </p>
@@ -193,7 +204,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
           )}
           <div className="flex flex-wrap gap-1.5 pt-3">
             {PRESET_QUESTIONS.map((preset) => (
-              <button key={preset} type="button" className="chip-btn"
+              <button key={preset} type="button" className="chip-btn" disabled={!agent.configured}
                 onClick={() => setQuestion(preset)}>
                 {preset}
               </button>
@@ -204,11 +215,12 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               rows={3}
-              className="min-w-[320px] flex-1 border border-[#b9cde8] bg-white px-2 py-1.5 text-[13px] leading-6"
+              disabled={!agent.configured}
+              className="min-w-[min(320px,100%)] flex-1 border border-[#b9cde8] bg-white px-2 py-1.5 text-[13px] leading-6 disabled:bg-[#f2f6fb]"
               aria-label="向临床 AI Agent 提问"
               placeholder="输入问题（围绕当前患者上下文）"
             />
-            <button type="button" className="btn" disabled={ask.status === "loading" || !question.trim()}
+            <button type="button" className="btn" disabled={!agent.configured || ask.status === "loading" || !question.trim()}
               onClick={submitAsk}>
               {ask.status === "loading" ? "调用中…" : "提问"}
             </button>

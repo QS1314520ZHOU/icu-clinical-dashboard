@@ -2,6 +2,7 @@
 
 /** 平台共用临床面板：检验表 / 器官卡 / 用药 / 出入量 / 检查 / 时间轴等。 */
 import Link from "next/link";
+import { useState } from "react";
 import RiskBadge from "./RiskBadge";
 import {
   isAbnormal, labLatest, SEPSIS_STATUS_LABEL,
@@ -46,16 +47,26 @@ export function UnavailableNote({ items }: { items: string[] }) {
 }
 
 export interface PatientOption {
-  id: string; bed: string; name: string; risk: RiskLevel;
+  id: string; bed: string | null; name: string | null; risk: RiskLevel;
 }
 
 export function PatientPicker({
   basePath, patients, selectedId,
 }: { basePath: string; patients: PatientOption[]; selectedId: string }) {
+  const [query, setQuery] = useState("");
+  const visible = patients.filter((p) => !query.trim()
+    || `${p.bed ?? ""} ${p.name ?? ""}`.includes(query.trim())
+    || p.id === selectedId);
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="mr-1 text-[13px] text-host-muted">患者</span>
-      {patients.map((p) => (
+      {patients.length > 8 && (
+        <input type="search" value={query} aria-label="检索患者"
+          placeholder="检索床位/姓名"
+          className="border border-[#b9cde8] px-2 py-1 text-[12.5px]"
+          onChange={(e) => setQuery(e.target.value)} />
+      )}
+      {visible.map((p) => (
         <Link
           key={p.id}
           href={`${basePath}?patient=${encodeURIComponent(p.id)}`}
@@ -65,7 +76,10 @@ export function PatientPicker({
               : "border-[#b9cde8] bg-white text-host-text hover:border-host-blue hover:text-host-blue"
           }`}
         >
-          {p.bed} {p.name}
+          <span className={`mr-1 inline-block h-2 w-2 rounded-full ${
+            p.risk === "high" ? "bg-risk-high" : p.risk === "warn" ? "bg-risk-warn"
+              : p.risk === "watch" ? "bg-risk-watch" : "bg-risk-stable"}`} />
+          {p.bed ?? "床位未知"} {p.name ?? "姓名未知"}
         </Link>
       ))}
     </div>
@@ -137,7 +151,9 @@ export function LabTable({
                       ? <span className="font-semibold text-risk-warn">
                           {item.ref && latest.value > item.ref[1] ? "偏高" : "偏低"}
                         </span>
-                      : <span className="text-risk-stable">正常</span>}
+                      : !item.ref
+                        ? <span className="text-host-muted">参考未知，不判定</span>
+                        : <span className="text-risk-stable">正常</span>}
                 </td>
                 <td className="tabular-nums">{latest ? fmtHour(latest.hour) : "未知"}</td>
                 <td className="text-host-muted">{item.source}</td>
@@ -156,7 +172,9 @@ export function ExamList({ exams, ctx }: { exams: ExamResult[]; ctx: TimeCtx }) 
   if (!exams.length) {
     return (
       <p className="px-4 py-4 text-[13px] text-host-muted">
-        检查/培养结果接口未接入（真实模式）或暂无记录，不编造结果。
+        {ctx.mode === "real"
+          ? "检查/培养结果接口未接入或暂无记录，不编造结果。"
+          : "暂无检查/培养记录（演示数据）。"}
       </p>
     );
   }
@@ -171,7 +189,9 @@ export function ExamList({ exams, ctx }: { exams: ExamResult[]; ctx: TimeCtx }) 
                 ? "border-[#f0dcbb] bg-[#fdf3e3] text-[#92580a]"
                 : exam.status === "初步回报"
                   ? "border-[#ece0b0] bg-[#fbf6e0] text-risk-watch"
-                  : "border-[#c4e2d0] bg-[#e9f5ee] text-risk-stable"
+                  : exam.status === "已回报"
+                    ? "border-[#c4e2d0] bg-[#e9f5ee] text-risk-stable"
+                    : "border-[#d3e0f0] bg-[#f7fafd] text-host-muted"
             }`}>{exam.status}</span>
             <span className="ml-auto tabular-nums text-host-muted">
               {exam.hour === null ? "时间未知" : fmtHour(exam.hour)} · {exam.source}

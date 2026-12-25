@@ -228,7 +228,7 @@ export default function PatientWorkspace({
               <button key={f} type="button" className={`chip-btn ${examFilter === f ? "active" : ""}`}
                 onClick={() => setExamFilter(f)}>{f}</button>
             ))}
-            <Link href={`/labs?patient=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link href={`/labs?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               检验检查页 →
             </Link>
           </div>
@@ -362,7 +362,7 @@ export default function PatientWorkspace({
         <section className="panel">
           <h2 className="panel-title">
             多参数监护{demo ? "（DEMO）" : ""}
-            <Link href={`/monitor?patient=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link href={`/monitor?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               监护页 →
             </Link>
           </h2>
@@ -396,7 +396,7 @@ export default function PatientWorkspace({
       <section className="panel">
         <h2 className="panel-title">
           检验结果{demo ? "（扩展指标 DEMO 派生）" : "（适配层已有指标）"}
-          <Link href={`/labs?patient=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link href={`/labs?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             检验检查页 →
           </Link>
         </h2>
@@ -438,8 +438,8 @@ export default function PatientWorkspace({
                 />
               )}
               <div className="flex gap-4 pt-1 text-[13px]">
-                <Link href={`/organ?patient=${patient.id}`} className="font-semibold text-host-blue hover:underline">器官评估 →</Link>
-                <Link href={`/sepsis?patient=${patient.id}`} className="font-semibold text-host-blue hover:underline">脓毒症专科 →</Link>
+                <Link href={`/organ?patient=${encodeURIComponent(patient.id)}`} className="font-semibold text-host-blue hover:underline">器官评估 →</Link>
+                <Link href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="font-semibold text-host-blue hover:underline">脓毒症专科 →</Link>
               </div>
             </div>
           </div>
@@ -572,7 +572,7 @@ export default function PatientWorkspace({
         <section className="panel">
           <h2 className="panel-title">
             脓毒症评估（规则筛查，非诊断）
-            <Link href={`/sepsis?patient=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               脓毒症专科 →
             </Link>
           </h2>
@@ -649,7 +649,7 @@ export default function PatientWorkspace({
         <section className="panel">
           <h2 className="panel-title">
             风险预测
-            <Link href="/risk" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link href={`/risk?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               风险预测页 →
             </Link>
           </h2>
@@ -698,7 +698,7 @@ export default function PatientWorkspace({
       <section className="panel">
         <h2 className="panel-title">
           预警事件
-          <Link href={`/alerts?patientId=${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link href={`/alerts?patientId=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             预警中心处置 →
           </Link>
         </h2>
@@ -763,7 +763,7 @@ export default function PatientWorkspace({
       <section className="panel">
         <h2 className="panel-title">
           临床时间轴
-          <Link href="/timeline" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link href={`/timeline?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             时间轴回放 →
           </Link>
         </h2>
@@ -796,7 +796,7 @@ export default function PatientWorkspace({
         <section className="panel">
           <h2 className="panel-title">
             AI 辅助
-            <Link href="/ai" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link href={`/ai?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               AI 工作台 →
             </Link>
           </h2>

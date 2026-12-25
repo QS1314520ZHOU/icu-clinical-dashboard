@@ -39,7 +39,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
     return abnormalEvents(defs);
   }, [detail, workspace, range]);
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">暂无在院患者数据</div>;
+    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
   }
   const { patient, snapshot } = detail;
   const demo = mode === "demo";
@@ -89,10 +89,10 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">多参数监护{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            {detail.stay.bed} {patient.name} · 更新时间 {formatDateTime(snapshot.asOf ?? snapshot.time)}
+            {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 更新时间 {formatDateTime(snapshot.asOf ?? snapshot.time)}
             {" · "}来源 {demo ? "模拟种子 + DEMO 监护参数" : "真实适配层观测（设备参数未接入）"}
           </span>
-          <Link href={`/patients/${patient.id}?tab=monitor`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=monitor`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
           </Link>
         </div>
@@ -164,6 +164,9 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
             ? <p className="px-4 py-3 text-[13px] text-host-muted">范围内无由正常转异常的事件</p>
             : (
               <ul className="divide-y divide-[#e3ecf8]">
+                {events.length > 30 && (
+                  <p className="text-[12.5px] text-host-muted">异常事件共 {events.length} 条，显示最近 30 条</p>
+                )}
                 {events.slice(0, 30).map((event, i) => (
                   <li key={i} className="flex items-baseline gap-3 px-4 py-2 text-[13px]">
                     <span className="tabular-nums text-host-muted">{fmtHour(event.hour)}</span>

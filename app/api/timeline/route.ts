@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { badRequest, handleAdapterError, parseAsOf } from "@/lib/api-helpers";
+import {
+  badRequest, handleAdapterError, parseAsOf, parsePage, unknownParams,
+} from "@/lib/api-helpers";
 import { loadPatient } from "@/lib/platform-data";
 import {
   TIMELINE_CATEGORY_LABEL, buildTimelineEvents, filterTimelineEvents,
@@ -17,6 +19,14 @@ const CATEGORIES = Object.keys(TIMELINE_CATEGORY_LABEL) as TimelineCategory[];
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
+  const unknown = unknownParams(params,
+    ["patient", "category", "fromHour", "toHour", "from", "to", "page", "size"]);
+  if (unknown) return badRequest(`未知参数：${unknown}`);
+  const page = parsePage(params.get("page"), 0);
+  const size = parsePage(params.get("size"), 500);
+  if (page === null || size === null || size < 1 || size > 2000) {
+    return badRequest("page 必须是非负整数，size 必须是 1–2000");
+  }
   const patientId = params.get("patient");
   if (!patientId || !/^[A-Za-z0-9_-]{1,64}$/.test(patientId)) {
     return badRequest("patient 参数必填且须为合法患者 id");
@@ -84,9 +94,11 @@ export async function GET(request: NextRequest) {
       },
       snapshotHour: detail.snapshot.hour,
       snapshotTime: detail.snapshot.time,
-      count: visible.length,
-      total: events.length,
-      events: visible,
+      count: Math.min(size, Math.max(0, visible.length - page * size)),
+      total: visible.length,
+      totalEvents: events.length,
+      page, size,
+      events: visible.slice(page * size, page * size + size),
     });
   } catch (error) {
     return handleAdapterError(error);

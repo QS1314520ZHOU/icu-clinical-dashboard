@@ -49,8 +49,8 @@ export interface TimelineEvent {
 export interface TimelineInput {
   mode: "demo" | "real";
   admitTime: string | null;
-  bed: string;
-  diagnosis: string;
+  bed: string | null;
+  diagnosis: string | null;
   snapshotHour: number;
   snapshotTime: string;
   /** hour -> ISO 换算（演示锚点/真实入科时刻）；无法换算返回 null */

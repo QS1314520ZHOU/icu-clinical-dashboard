@@ -1,35 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { handleAdapterError } from "@/lib/api-helpers";
+import { badRequest, handleAdapterError, mutationGuard } from "@/lib/api-helpers";
 import type { AlertStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 const VALID: AlertStatus[] = ["pending", "acknowledged", "ignored", "resolved"];
 
-/** PATCH /api/alerts/[id]  body: { status, handledBy? } — 真实模式回写后端，失败 503 */
+/** PATCH /api/alerts/[id]  body: { status, handledBy?, reason? } — 真实模式回写后端，失败明确报错 */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const guard = mutationGuard(request);
+  if (guard) return guard;
   const { id } = await params;
-  let body: { status?: string; handledBy?: string };
+  let body: { status?: unknown; handledBy?: unknown; reason?: unknown };
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+    return badRequest("请求体不是合法 JSON");
   }
-  if (!body.status || !VALID.includes(body.status as AlertStatus)) {
-    return NextResponse.json(
-      { error: `status 必须是 ${VALID.join(" / ")} 之一` },
-      { status: 400 },
-    );
+  if (typeof body.status !== "string" || !VALID.includes(body.status as AlertStatus)) {
+    return badRequest(`status 必须是 ${VALID.join(" / ")} 之一`);
+  }
+  if (body.handledBy !== undefined
+    && (typeof body.handledBy !== "string" || body.handledBy.length > 64)) {
+    return badRequest("handledBy 必须是长度不超过 64 的字符串");
+  }
+  if (body.reason !== undefined
+    && (typeof body.reason !== "string" || body.reason.length > 500)) {
+    return badRequest("reason 必须是长度不超过 500 的字符串");
+  }
+  if ((body.status === "resolved" || body.status === "ignored")
+    && !(typeof body.reason === "string" && body.reason.trim())) {
+    return badRequest("解除/关闭预警必须填写处置原因");
   }
   try {
     const alert = await getAdapter().updateAlertStatus(
-      id, body.status as AlertStatus, body.handledBy?.trim() || "操作者未知",
+      id, body.status as AlertStatus,
+      (body.handledBy as string | undefined)?.trim() || "操作者未知",
+      (body.reason as string | undefined)?.trim() || undefined,
     );
-    if (!alert) return NextResponse.json({ error: "预警不存在" }, { status: 404 });
+    if (!alert) {
+      return NextResponse.json({ error: "预警不存在", code: "not_found" }, { status: 404 });
+    }
     return NextResponse.json(alert);
   } catch (error) {
     return handleAdapterError(error);

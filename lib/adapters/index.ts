@@ -9,7 +9,8 @@
  */
 import { ClinicalEngine } from "../clinical-engine";
 import {
-  DatasourceUnavailableError, backendBaseUrl, dataMode, datasourceStatus,
+  DatasourceUnavailableError, backendBaseUrl, clinicalApiKind, dataMode,
+  datasourceStatus, timeoutEnvMs,
   realDatasourceStatus, type DatasourceStatus,
 } from "../datasource";
 import {
@@ -85,7 +86,7 @@ export interface ClinicalDataAdapter {
     fromTime?: Date; toTime?: Date;
   }): Promise<ReturnType<typeof observationsFromEngine>>;
   getAlerts(filter: { status?: string; level?: string; asOf?: Date }): Promise<Alert[]>;
-  updateAlertStatus(id: string, status: AlertStatus, actor: string): Promise<Alert | null>;
+  updateAlertStatus(id: string, status: AlertStatus, actor: string, reason?: string): Promise<Alert | null>;
   maxHour(): Promise<number>;
   /** 数据质量报告：演示标 DEMO 自检；真实无数据明确 no_data 不造数 */
   getDataQualityReport(): Promise<DataQualityReport>;
@@ -163,9 +164,9 @@ class DemoAdapter implements ClinicalDataAdapter {
         && new Date(a.time).getTime() <= filter.asOf!.getTime())
       : alerts;
   }
-  async updateAlertStatus(id: string, status: AlertStatus, actor: string) {
+  async updateAlertStatus(id: string, status: AlertStatus, actor: string, reason?: string) {
     try {
-      return await updateDemoAlertStatus(id, status, actor);
+      return await updateDemoAlertStatus(id, status, actor, reason);
     } catch (error) {
       throw mongoFailure(error) ?? error;
     }
@@ -202,7 +203,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
 
   private async request(path: string, init?: RequestInit): Promise<unknown> {
     const controller = new AbortController();
-    const timeoutMs = Number(process.env.CLINICAL_API_TIMEOUT_MS ?? 8000);
+    const timeoutMs = timeoutEnvMs("CLINICAL_API_TIMEOUT_MS");
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
@@ -249,7 +250,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     if (this.engineCache && Date.now() - this.engineCache.at < 30_000) {
       return this.engineCache;
     }
-    const kind = (process.env.CLINICAL_API_KIND ?? "clinical").trim();
+    const kind = clinicalApiKind();
     let engine: ClinicalEngine;
     if (kind === "sepsis-java") {
       // icu-sepsis-intelligence Java 后端 /api/v1（Envelope 信封）。
@@ -334,10 +335,22 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     // 预警：优先后端持久化预警；后端未提供时由规则生成（明确标注来源）
     let alerts: Alert[];
     try {
-      const body = await this.request("/api/clinical/alerts") as { alerts?: Alert[] };
-      alerts = Array.isArray(body.alerts) ? body.alerts : engine.buildAlerts(engine.maxHour());
-    } catch {
-      alerts = engine.buildAlerts(engine.maxHour());
+      const body = await this.request("/api/clinical/alerts") as { alerts?: unknown };
+      if (!Array.isArray(body.alerts)) {
+        throw new DatasourceUnavailableError(realDatasourceStatus(
+          "unavailable", "真实后端预警响应缺少 alerts 数组，不以本地规则冒充后端预警",
+        ), 502);
+      }
+      alerts = (body.alerts as Alert[]).map((a) => ({ ...a, origin: "backend" as const }));
+    } catch (error) {
+      // 仅后端明确未提供预警接口（404）时降级本地规则并标注来源；
+      // 鉴权/超时/5xx 必须暴露，禁止 Mock/规则掩盖真实错误
+      if (error instanceof DatasourceUnavailableError && error.httpStatus === 404) {
+        alerts = engine.buildAlerts(Math.min(engine.maxHour(), 24 * 30))
+          .map((a) => ({ ...a, origin: "local-rule" as const }));
+      } else {
+        throw error;
+      }
     }
     await this.mirrorAlerts(alerts);
     this.engineCache = { engine, alerts, at: Date.now() };
@@ -402,7 +415,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     const detail = detailFromEngine(
       engine, alerts, patientId, point ?? { asOf: new Date() },
     );
-    if (detail && (process.env.CLINICAL_API_KIND ?? "").trim() === "sepsis-java") {
+    if (detail && clinicalApiKind() === "sepsis-java") {
       detail.backendAssessment = await this.getBackendAssessment(patientId);
       detail.modelStatus = engine.dataset.modelStatus ?? null;
     }
@@ -491,9 +504,9 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     );
   }
 
-  async updateAlertStatus(id: string, status: AlertStatus, actor: string): Promise<Alert | null> {
+  async updateAlertStatus(id: string, status: AlertStatus, actor: string, reason?: string): Promise<Alert | null> {
     // 回写后端持久化，失败抛错不假装成功；不写本地文件冒充真实处置
-    const kind = (process.env.CLINICAL_API_KIND ?? "clinical").trim();
+    const kind = clinicalApiKind();
     if (kind === "sepsis-java") {
       // Java 后端预警复核：POST /api/v1/alerts/{id}/review（DOCTOR 角色、
       // Idempotency-Key、expectedVersion 乐观锁）
@@ -512,7 +525,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
         method: "POST",
         headers: { "Idempotency-Key": stableIdempotencyKey(id, action, current.version ?? 0, actor) },
         body: JSON.stringify({
-          action, reason: `仪表盘处置：${status}（${actor}）`,
+          action, reason: reason?.trim() ? `仪表盘处置：${reason.trim()}（${actor}）` : `仪表盘处置：${status}（${actor}）`,
           expectedVersion: current.version ?? 0,
         }),
       });
@@ -527,7 +540,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     if (!current) return null;
     const body = await this.request(`/api/clinical/alerts/${encodeURIComponent(id)}`, {
       method: "PATCH",
-      body: JSON.stringify({ status, handledBy: actor }),
+      body: JSON.stringify({ status, handledBy: actor, reason: reason?.trim() || undefined }),
     }) as Alert;
     this.engineCache = null;
     await this.mirrorDisposition(
@@ -537,17 +550,36 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
   }
 }
 
+declare global {
+  // eslint-disable-next-line no-var
+  var __icuAdapterCache: { key: string; adapter: ClinicalDataAdapter } | undefined;
+}
+
+/** 进程级单例：engineCache 跨请求命中，避免每请求全量拉取；配置变化自动换实例 */
 export function getAdapter(): ClinicalDataAdapter {
   const mode = dataMode();
-  if (mode === "demo") return new DemoAdapter();
   if (mode === "invalid") {
     throw new DatasourceUnavailableError(datasourceStatus());
   }
-  const base = backendBaseUrl();
-  if (!base) throw new DatasourceUnavailableError(datasourceStatus());
-  return new HttpClinicalAdapter(
-    base,
-    process.env.CLINICAL_API_TOKEN?.trim() || null,
-    process.env.CLINICAL_DEPT_CODE?.trim() || null,
-  );
+  const base = mode === "real" ? backendBaseUrl() : null;
+  if (mode === "real" && !base) {
+    throw new DatasourceUnavailableError(datasourceStatus());
+  }
+  const key = [
+    mode, base ?? "", mode === "real" ? clinicalApiKind() : "",
+    process.env.CLINICAL_DEPT_CODE?.trim() ?? "",
+    process.env.CLINICAL_API_TOKEN?.trim() ? "token" : "notoken",
+  ].join("|");
+  if (globalThis.__icuAdapterCache?.key === key) {
+    return globalThis.__icuAdapterCache.adapter;
+  }
+  const adapter: ClinicalDataAdapter = mode === "demo"
+    ? new DemoAdapter()
+    : new HttpClinicalAdapter(
+      base!,
+      process.env.CLINICAL_API_TOKEN?.trim() || null,
+      process.env.CLINICAL_DEPT_CODE?.trim() || null,
+    );
+  globalThis.__icuAdapterCache = { key, adapter };
+  return adapter;
 }

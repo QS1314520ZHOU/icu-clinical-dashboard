@@ -39,7 +39,18 @@ export function dataMode(): DataMode | "invalid" {
 
 export function backendBaseUrl(): string | null {
   const raw = process.env.CLINICAL_API_BASE_URL?.trim();
-  return raw ? raw.replace(/\/+$/, "") : null;
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  } catch { return null; }
+  return raw.replace(/\/+$/, "");
+}
+
+/** 已配置但地址非法（与未配置区分，供状态展示） */
+export function backendBaseUrlInvalid(): boolean {
+  const raw = process.env.CLINICAL_API_BASE_URL?.trim();
+  return Boolean(raw) && backendBaseUrl() === null;
 }
 
 export function datasourceStatus(
@@ -63,8 +74,11 @@ export function datasourceStatus(
   }
   if (!backendBaseUrl()) {
     return {
-      mode, state: "unconfigured", label: "真实数据未配置",
-      detail: "DATA_MODE=real 但未配置 CLINICAL_API_BASE_URL，不回退演示数据",
+      mode, state: "unconfigured",
+      label: backendBaseUrlInvalid() ? "真实后端地址配置错误" : "真实数据未配置",
+      detail: backendBaseUrlInvalid()
+        ? "CLINICAL_API_BASE_URL 不是合法 http(s) 地址，不回退演示数据"
+        : "DATA_MODE=real 但未配置 CLINICAL_API_BASE_URL，不回退演示数据",
       backendConfigured: false, checkedAt,
     };
   }
@@ -75,11 +89,44 @@ export function datasourceStatus(
       backendConfigured: true, checkedAt,
     };
   }
+  if (!probe) {
+    // 未探活不得声称已连接
+    return {
+      mode, state: "unavailable", label: "真实数据待探活",
+      detail: "已配置真实后端，尚未探活验证连接",
+      backendConfigured: true, checkedAt,
+    };
+  }
   return {
     mode, state: "connected", label: "真实数据",
-    detail: probe?.detail ?? "已配置真实后端",
+    detail: probe.detail ?? "真实后端探活成功",
     backendConfigured: true, checkedAt,
   };
+}
+
+/** 超时配置校验：非法值回退默认并可被状态层发现，禁止 NaN 立即 abort */
+export function timeoutEnvMs(name: string, fallback = 8000): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 10 && value <= 120_000
+    ? value : fallback;
+}
+
+export const CLINICAL_API_KINDS = ["clinical", "sepsis-java", "patient-card"] as const;
+export type ClinicalApiKind = (typeof CLINICAL_API_KINDS)[number];
+
+/** 未知 kind 明确配置错误，禁止静默落入 clinical 打错接口 */
+export function clinicalApiKind(): ClinicalApiKind {
+  const raw = (process.env.CLINICAL_API_KIND ?? "clinical").trim();
+  if ((CLINICAL_API_KINDS as readonly string[]).includes(raw)) {
+    return raw as ClinicalApiKind;
+  }
+  throw new DatasourceUnavailableError({
+    mode: "real", state: "invalid", label: "数据源配置错误",
+    detail: `CLINICAL_API_KIND 只能是 ${CLINICAL_API_KINDS.join(" / ")}，当前值不合法`,
+    backendConfigured: true, checkedAt: new Date().toISOString(),
+  });
 }
 
 export class DatasourceUnavailableError extends Error {

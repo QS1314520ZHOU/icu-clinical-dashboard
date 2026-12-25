@@ -26,6 +26,7 @@
 import {
   reconcileIcu05Aggregate, summarizeIcu05Cases,
 } from "./icu05-denominator";
+import { timeoutEnvMs } from "./datasource";
 
 export interface QualityPatientRow {
   patientId: string | null;
@@ -542,7 +543,7 @@ export class QualityAdapter {
   constructor(private options: QualityAdapterOptions) {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs
-      ?? Number(process.env.QUALITY_API_TIMEOUT_MS ?? 8000);
+      ?? timeoutEnvMs("QUALITY_API_TIMEOUT_MS");
   }
 
   private async request(path: string): Promise<unknown> {
@@ -607,22 +608,24 @@ export class QualityAdapter {
   }
 }
 
-export function getQualityAdapter(): QualityAdapter | null {
+export function getQualityAdapter(period?: string): QualityAdapter | null {
   const base = process.env.QUALITY_API_BASE_URL?.trim();
   if (!base) return null;
   return new QualityAdapter({
     baseUrl: base,
     token: process.env.QUALITY_API_TOKEN?.trim() || null,
+    period: period ?? (process.env.QUALITY_PERIOD?.trim() || undefined),
+    icuUnit: process.env.QUALITY_ICU_UNIT?.trim() || undefined,
   });
 }
 
 /** 演示质控派生输入（种子患者截面 + 干预记录） */
 export interface DemoQualityPatientInput {
   patientId: string;
-  bed: string;
-  name: string;
+  bed: string | null;
+  name: string | null;
   medicalGroup: string | null;
-  diagnosis: string;
+  diagnosis: string | null;
   sepsisTriggered: boolean;
   infectionPaired: boolean;
   hasInfectionEpisode: boolean;
@@ -672,7 +675,7 @@ export function buildDemoQuality(
     const candidateStatus = p.sepsisTriggered
       ? "confirmed"
       : p.infectionPaired || p.hasInfectionEpisode
-        || /感染|脓毒症|休克/.test(p.diagnosis)
+        || /感染|脓毒症|休克/.test(p.diagnosis ?? "")
         ? "pending_review"
         : "not_candidate";
     const checks = BUNDLE_DEFS.map((d) => ({ label: d.label, met: d.check(p) }));

@@ -8,6 +8,7 @@
  */
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import RiskBadge, { RISK_BAR } from "./RiskBadge";
 import {
   METRICS, RISK_LABEL,
@@ -16,11 +17,11 @@ import {
 
 export interface OverviewCard {
   patientId: string;
-  bed: string;
-  name: string;
+  bed: string | null;
+  name: string | null;
   age: number | null;
   sex: string;
-  diagnosis: string;
+  diagnosis: string | null;
   losDays: number | null;
   admitTime: string | null;
   mrn: string | null;
@@ -80,6 +81,7 @@ function formatAdmit(iso: string | null): string {
 export default function OverviewBoard({
   cards, emptyBeds = 0,
 }: { cards: OverviewCard[]; emptyBeds?: number }) {
+  const router = useRouter();
   const [riskFilter, setRiskFilter] = useState<string>("all");
   const [groupFilter, setGroupFilter] = useState<string>("all");
   const [query, setQuery] = useState<string>("");
@@ -95,14 +97,14 @@ export default function OverviewBoard({
     const filtered = cards.filter((c) =>
       (riskFilter === "all" || c.risk === riskFilter)
       && (groupFilter === "all" || (c.medicalGroup ?? "医疗组未知") === groupFilter)
-      && (!q || c.name.toLowerCase().includes(q)
+      && (!q || (c.name ?? "").toLowerCase().includes(q)
         || (c.admissionNo ?? "").toLowerCase().includes(q)
         || (c.mrn ?? "").toLowerCase().includes(q)
-        || c.bed.toLowerCase().includes(q)));
+        || (c.bed ?? "").toLowerCase().includes(q)));
     const sorted = [...filtered];
     if (sort === "risk") sorted.sort((a, b) => RANK[b.risk] - RANK[a.risk] || b.sofa - a.sofa);
     if (sort === "sofa") sorted.sort((a, b) => b.sofa - a.sofa);
-    if (sort === "bed") sorted.sort((a, b) => a.bed.localeCompare(b.bed));
+    if (sort === "bed") sorted.sort((a, b) => (a.bed ?? "").localeCompare(b.bed ?? ""));
     if (sort === "los") sorted.sort((a, b) => (b.losDays ?? -1) - (a.losDays ?? -1));
     return sorted;
   }, [cards, riskFilter, groupFilter, query, sort]);
@@ -128,6 +130,10 @@ export default function OverviewBoard({
             ))}
           </select>
         </label>
+        <button type="button" onClick={() => router.refresh()}
+          className="border border-[#b9cde8] bg-white px-3 py-1 text-[13px] font-semibold text-host-blue">
+          刷新
+        </button>
         <label className="text-[13px] text-host-muted">
           检索
           <input
@@ -155,8 +161,8 @@ export default function OverviewBoard({
             style={{ borderLeftColor: RISK_BAR[card.risk] }}
           >
             <div className="flex items-center gap-2 border-b border-[#e3ecf8] bg-[#f7fafd] px-3 py-2">
-              <span className="text-[16px] font-bold tabular-nums">{card.bed}</span>
-              <span className="min-w-0 flex-1 truncate text-center text-[15px] font-bold">{card.name}</span>
+              <span className="text-[16px] font-bold tabular-nums">{card.bed ?? "床位未知"}</span>
+              <span className="min-w-0 flex-1 truncate text-center text-[15px] font-bold">{card.name ?? "姓名未知"}</span>
               <span className="whitespace-nowrap text-[12px] text-host-muted tabular-nums">
                 {card.losDays === null ? "入科天数未知" : `入科${card.losDays}天`}
               </span>
@@ -190,7 +196,7 @@ export default function OverviewBoard({
               </div>
 
               <div className="min-w-0 flex-1 text-[13px] leading-6">
-                <div className="line-clamp-2" title={card.diagnosis}>
+                <div className="line-clamp-2" title={card.diagnosis ?? "诊断未知"}>
                   <span className="font-semibold text-host-muted">诊断：</span>{card.diagnosis || "未知"}
                 </div>
                 <div className="tabular-nums">
@@ -282,7 +288,7 @@ export default function OverviewBoard({
                 </span>
               ))}
               <Link
-                href={`/patients/${card.patientId}`}
+                href={`/patients/${encodeURIComponent(card.patientId)}`}
                 className="ml-auto text-[13px] font-semibold text-host-blue hover:underline"
               >
                 详情 →
@@ -306,7 +312,7 @@ export default function OverviewBoard({
         ))}
       </div>
       {visible.length === 0 && (
-        <div className="panel px-4 py-10 text-center text-host-muted">当前筛选/检索条件下暂无患者</div>
+        <div className="panel px-4 py-10 text-center text-host-muted">当前筛选/检索条件下暂无患者；若未筛选仍为空，请核查数据源是否已接入在科患者</div>
       )}
     </div>
   );

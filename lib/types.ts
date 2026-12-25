@@ -52,12 +52,14 @@ export interface CardTag {
 
 export interface Patient {
   id: string;
-  name: string;
+  /** 姓名；null = 缺失，页面显示「姓名未知」 */
+  name: string | null;
   /** 年龄（岁）；null = 缺失，禁止用 0 或展示文本冒充 */
   age: number | null;
   /** 性别；未知 = 缺失，禁止默认男/女 */
   sex: "男" | "女" | "未知";
-  diagnosis: string;
+  /** 诊断；null = 缺失，页面显示「诊断未知」 */
+  diagnosis: string | null;
   /** 诊疗号（真实模式适配器映射；演示模式无此字段不显示） */
   mrn?: string | null;
   /** 责任医生（真实模式映射；无则显示未知，不编造） */
@@ -73,7 +75,8 @@ export interface Patient {
 export interface IcuStay {
   id: string;
   patientId: string;
-  bed: string;
+  /** 床位；null = 缺失，页面显示「床位未知」 */
+  bed: string | null;
   /**
    * 入科时刻（ISO）；null = 入科时间未知（数据异常），
    * 禁止用 1970 或当前时间伪造，禁止参与住院时长计算。
@@ -195,8 +198,8 @@ export interface Alert {
   id: string;
   stayId: string;
   patientId: string;
-  bed: string;
-  patientName: string;
+  bed: string | null;
+  patientName: string | null;
   type: "sepsis" | "qsofa";
   level: RiskLevel;
   title: string;
@@ -214,6 +217,8 @@ export interface Alert {
   history?: AlertHistoryEntry[];
   /** 后端乐观锁版本（Java 后端预警回写 expectedVersion） */
   version?: number;
+  /** 预警来源：后端权威 / 本地规则生成（真实模式降级必须标注）/ 演示生成 */
+  origin?: "backend" | "local-rule" | "demo";
 }
 
 /** 映射层数据质量计数：被剔除/降级的数据必须计数提示，不得静默当正常值 */

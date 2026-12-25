@@ -25,6 +25,10 @@ export default function SeriesChart({
   label, unit, decimals, refRange, points, height = 120,
   eventHours = [], formatHour, source,
 }: SeriesChartProps) {
+  // 非有限点剔除、按小时排序，防 NaN 整图空白与首尾取错
+  points = [...points]
+    .filter((p) => Number.isFinite(p.hour) && Number.isFinite(p.value))
+    .sort((a, b) => a.hour - b.hour);
   const width = 560;
   const padL = 46, padR = 10, padT = 10, padB = 22;
   const innerW = width - padL - padR;

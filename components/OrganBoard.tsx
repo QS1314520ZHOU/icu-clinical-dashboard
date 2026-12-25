@@ -29,7 +29,7 @@ function scoreCell(score: number | null, partial: boolean) {
 export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode } = bundle;
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">暂无在院患者数据</div>;
+    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
   }
   const { patient, snapshot } = detail;
   const demo = mode === "demo";
@@ -48,7 +48,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
             {" · "}缺失不计分、不算正常，总分不完整时为下限
             {demo ? "" : " · 本地规则参考，正式判定认 Java 后端"}
           </span>
-          <Link href={`/patients/${patient.id}?tab=organ`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=organ`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
           </Link>
         </div>
@@ -78,8 +78,8 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
               {overview.items.map((item) => (
                 <tr key={item.patient.id} className={item.patient.id === patient.id ? "bg-[#e8f1fd]" : ""}>
                   <td>
-                    <Link href={`/organ?patient=${item.patient.id}`} className="font-semibold text-host-blue hover:underline">
-                      {item.stay.bed} {item.patient.name}
+                    <Link href={`/organ?patient=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-host-blue hover:underline">
+                      {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
                     <span className="ml-2 text-host-muted">{item.patient.medicalGroup ?? "医疗组未知"}</span>
                   </td>
@@ -99,7 +99,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
                         </span>}
                   </td>
                   <td>
-                    <Link href={`/patients/${item.patient.id}?tab=organ`} className="font-semibold text-host-blue hover:underline">
+                    <Link href={`/patients/${encodeURIComponent(item.patient.id)}?tab=organ`} className="font-semibold text-host-blue hover:underline">
                       详情
                     </Link>
                   </td>
@@ -112,7 +112,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
 
       <section className="panel">
         <h2 className="panel-title">
-          {detail.stay.bed} {patient.name} · 六系统构成
+          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 六系统构成
           <span className="ml-auto text-[12px] font-normal text-host-muted">
             评估时间 {formatDateTime(snapshot.asOf ?? snapshot.time)} · {snapshot.window}
           </span>

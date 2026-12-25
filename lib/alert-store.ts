@@ -77,6 +77,7 @@ export function applyPersistedAlertState(alerts: Alert[], path = alertStorePath(
 /** 处置落盘 + 审计；返回审计条目 */
 export function persistAlertStatus(
   alert: Alert, status: AlertStatus, actor: string, path = alertStorePath(),
+  reason?: string,
 ): AlertAuditEntry {
   const store = load(path);
   const fromStatus = alert.status;
@@ -85,7 +86,7 @@ export function persistAlertStatus(
   const prev = store.alerts[alert.id];
   const historyEntry: AlertHistoryEntry = {
     hour: alert.hour, time: at, kind: "status",
-    level: alert.level, reason: `处置状态 ${fromStatus} → ${status}`,
+    level: alert.level, reason: reason?.trim() || `处置状态 ${fromStatus} → ${status}`,
     fromStatus, toStatus: status, actor,
   };
   store.alerts[alert.id] = {

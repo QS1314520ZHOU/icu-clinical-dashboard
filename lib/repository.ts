@@ -86,8 +86,9 @@ export function overviewFromEngine(
     : "hour" in point ? point.hour : 0;
   // 总览只展示当前在科 stay；历史 stay 不占床、不串数据
   const currentStays = engine.dataset.stays.filter((s) => !s.dischargeTime);
-  const items = currentStays.map((stay) => {
-    const patient = engine.dataset.patients.find((p) => p.id === stay.patientId)!;
+  const items = currentStays.flatMap((stay) => {
+    const patient = engine.dataset.patients.find((p) => p.id === stay.patientId);
+    if (!patient) return []; // 孤儿 stay 跳过并由数据质量检查暴露，不崩溃
     const snapshot = asOf
       ? engine.snapshotAtAsOf(stay, asOf)
       : engine.snapshotAt(stay, hour);
@@ -126,17 +127,17 @@ export function overviewFromEngine(
     if (!snapshot.sofa.complete) {
       tags.push({ label: "数据不完整", level: "unknown", tooltip: `SOFA 缺失/不完整：${[...snapshot.sofa.missingOrgans, ...snapshot.sofa.partialOrgans].join("、")}` });
     }
-    return {
+    return [{
       patient, stay, losDays, snapshot, latestAlert: stayAlerts[0] ?? null,
       pendingAlertCount: stayAlerts.filter((a) => a.status === "pending").length,
       tags,
-    };
+    }];
   });
   items.sort(
     (a, b) =>
       LEVEL_RANK[b.snapshot.risk] - LEVEL_RANK[a.snapshot.risk] ||
       b.snapshot.sofa.total - a.snapshot.sofa.total ||
-      a.stay.bed.localeCompare(b.stay.bed),
+      (a.stay.bed ?? "").localeCompare(b.stay.bed ?? ""),
   );
   return {
     hour,
@@ -146,9 +147,8 @@ export function overviewFromEngine(
     totalBeds: engine.dataset.totalBeds,
     occupied: items.length,
     highRisk: items.filter((i) => i.snapshot.risk === "high").length,
-    pendingAlerts: alerts.filter((a) => a.status === "pending" && (asOf
-      ? a.time && new Date(a.time).getTime() <= asOf.getTime()
-      : a.hour <= hour)).length,
+    // 待处理只统计当前在科 stay，与 items 口径一致
+    pendingAlerts: items.reduce((sum, i) => sum + i.pendingAlertCount, 0),
     items,
     dataQuality: engine.dataset.dataQuality ?? null,
     modelStatus: engine.dataset.modelStatus ?? null,
@@ -202,8 +202,12 @@ export function detailFromEngine(
       ?.find((a) => a.patientId === patientId) ?? null,
     modelStatus: engine.dataset.modelStatus ?? null,
     dataQuality: engine.dataset.dataQuality ?? null,
-    interventions: engine.interventionsOf(stay.id),
-    alerts: alerts.filter((a) => a.stayId === stay.id),
+    // 历史截面不泄漏未来干预/预警
+    interventions: engine.interventionsOf(stay.id)
+      .filter((i) => i.startHour <= hour),
+    alerts: alerts.filter((a) => a.stayId === stay.id && (asOf
+      ? a.time && new Date(a.time).getTime() <= asOf.getTime()
+      : a.hour <= hour)),
   };
 }
 
@@ -276,10 +280,10 @@ export function getAlerts(status?: string, level?: string): Alert[] {
   );
 }
 
-export function updateAlertStatus(id: string, status: AlertStatus, handledBy = "演示用户"): Alert | null {
+export function updateAlertStatus(id: string, status: AlertStatus, handledBy = "演示用户", reason?: string): Alert | null {
   const alert = getStore().alerts.find((a) => a.id === id);
   if (!alert) return null;
-  persistAlertStatus(alert, status, handledBy);
+  persistAlertStatus(alert, status, handledBy, undefined, reason);
   return alert;
 }
 
@@ -305,7 +309,7 @@ export async function ensureDemoPersistence(): Promise<void> {
 }
 
 export async function updateDemoAlertStatus(
-  id: string, status: AlertStatus, handledBy = "演示用户",
+  id: string, status: AlertStatus, handledBy = "演示用户", reason?: string,
 ): Promise<Alert | null> {
   await ensureDemoPersistence();
   const store = getStore();
@@ -313,11 +317,11 @@ export async function updateDemoAlertStatus(
   if (!alert) return null;
   if (mongoConfigured()) {
     const db = await getMongoDb();
-    const { alert: updated } = await updateAlertStatusInMongo(db, alert, status, handledBy);
+    const { alert: updated } = await updateAlertStatusInMongo(db, alert, status, handledBy, reason);
     const index = store.alerts.findIndex((a) => a.id === id);
     store.alerts[index] = updated;
     return updated;
   }
-  persistAlertStatus(alert, status, handledBy);
+  persistAlertStatus(alert, status, handledBy, undefined, reason);
   return alert;
 }

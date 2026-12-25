@@ -28,8 +28,9 @@ export async function GET(request: NextRequest) {
     const adapter = getAdapter();
     const overview = await adapter.getOverview();
     const mode = overview.datasource.mode === "real" ? "real" : "demo";
+    // 模型状态查询失败必须暴露，不得伪装「模型未启用」
     const modelStatus = overview.modelStatus
-      ?? (adapter.getModelStatus ? await adapter.getModelStatus().catch(() => null) : null);
+      ?? (adapter.getModelStatus ? await adapter.getModelStatus() : null);
     const model = {
       available: modelStatus?.available === true,
       label: modelStatus?.label ?? "模型未启用",

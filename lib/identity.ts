@@ -13,7 +13,7 @@ export interface ExternalPatientIdentity {
   externalPatientId: string;
   externalStayId?: string | null;
   mrn?: string | null;
-  bed: string;
+  bed: string | null;
   /** 入科时间 ISO；null = 未知 */
   admitTime?: string | null;
   /** 出科时间 ISO；null/缺省 = 当前在科 */

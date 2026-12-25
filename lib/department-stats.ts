@@ -15,7 +15,7 @@ import type { Alert, RiskLevel } from "./types";
 
 export interface DepartmentPatientInput {
   patientId: string;
-  bed: string;
+  bed: string | null;
   medicalGroup: string | null;
   losDays: number | null;
   risk: RiskLevel;
@@ -120,9 +120,9 @@ export function buildDepartmentStats(args: {
   if (mode === "demo") {
     admissionsToday = patients.filter((p) => p.losDays !== null && p.losDays <= 1).length;
     const seed = hashCode(patients.map((p) => p.patientId).join(","));
-    transfersIn = seed % 3;
-    transfersOut = (seed >> 3) % 2;
-    dischargesToday = (seed >> 5) % 3;
+    transfersIn = (seed >>> 0) % 3;
+    transfersOut = ((seed >>> 3) % 2);
+    dischargesToday = ((seed >>> 5) % 3);
     flowNote = "DEMO 派生口径：今日收治=住院天数≤1 的在院患者；转入/转出/出院为种子确定性模拟流量，"
       + "非真实运营数据，真实模式须接 ADT/床位接口";
   } else {

@@ -21,7 +21,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
   const [jointCode, setJointCode] = useState<string>("lactate");
   const [onlyAbnormal, setOnlyAbnormal] = useState(false);
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">暂无在院患者数据</div>;
+    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
   }
   const { patient, snapshot } = detail;
   const demo = mode === "demo";
@@ -55,14 +55,14 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">检验检查{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            {detail.stay.bed} {patient.name} · 异常指标 {abnormalCount} 项
+            {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 异常指标 {abnormalCount} 项
             {" · "}截面 {formatDateTime(snapshot.asOf ?? snapshot.time)}
             {clearance !== null ? ` · 乳酸清除率（窗内首末）${clearance}%` : ""}
           </span>
           <span className="ml-auto flex gap-4 text-[13px] font-semibold">
-            <Link href={`/organ?patient=${patient.id}`} className="text-host-blue hover:underline">SOFA 器官评估 →</Link>
-            <Link href={`/sepsis?patient=${patient.id}`} className="text-host-blue hover:underline">脓毒症专科 →</Link>
-            <Link href={`/patients/${patient.id}?tab=labs`} className="text-host-blue hover:underline">患者工作台 →</Link>
+            <Link href={`/organ?patient=${encodeURIComponent(patient.id)}`} className="text-host-blue hover:underline">SOFA 器官评估 →</Link>
+            <Link href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="text-host-blue hover:underline">脓毒症专科 →</Link>
+            <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=labs`} className="text-host-blue hover:underline">患者工作台 →</Link>
           </span>
         </div>
         <div className="pt-3">
@@ -87,14 +87,15 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
             return (
               <button key={c} type="button" className={`chip-btn ${category === c ? "active" : ""}`}
                 onClick={() => pickCategory(c)}>
-                {c}{count ? ` ${count}` : " 未接入"}
+                {c}{count ? ` ${count}` : " 无数据"}
               </button>
             );
           })}
           <label className="ml-auto flex items-center gap-1.5 text-[13px] text-host-muted">
             <input type="checkbox" checked={onlyAbnormal}
+              disabled={category === "培养" || category === "影像"}
               onChange={(e) => setOnlyAbnormal(e.target.checked)} />
-            只看异常
+            只看异常{(category === "培养" || category === "影像") ? "（培养/影像不适用）" : ""}
           </label>
         </div>
 
@@ -135,9 +136,9 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
                   {selected.link && (
                     <p className="pt-1 text-[12.5px] text-host-muted">
                       关联：{selected.link}，见
-                      <Link href={`/organ?patient=${patient.id}`} className="mx-1 font-semibold text-host-blue hover:underline">器官评估</Link>
+                      <Link href={`/organ?patient=${encodeURIComponent(patient.id)}`} className="mx-1 font-semibold text-host-blue hover:underline">器官评估</Link>
                       与
-                      <Link href={`/sepsis?patient=${patient.id}`} className="mx-1 font-semibold text-host-blue hover:underline">脓毒症专科</Link>
+                      <Link href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="mx-1 font-semibold text-host-blue hover:underline">脓毒症专科</Link>
                     </p>
                   )}
                 </div>

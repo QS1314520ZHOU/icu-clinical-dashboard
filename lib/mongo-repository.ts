@@ -188,6 +188,7 @@ export async function updateAlertStatusInMongo(
   current: Alert,
   status: AlertStatus,
   actor: string,
+  reason?: string,
 ): Promise<AlertStatusUpdateResult> {
   const alerts = db.collection(MONGO_COLLECTIONS.alerts);
   let existing = await alerts.findOne({ _id: current.id });
@@ -204,7 +205,7 @@ export async function updateAlertStatusInMongo(
     time: at,
     kind: "status",
     level: existing.level,
-    reason: `处置状态 ${existing.status} → ${status}`,
+    reason: reason?.trim() || `处置状态 ${existing.status} → ${status}`,
     fromStatus: existing.status,
     toStatus: status,
     actor,

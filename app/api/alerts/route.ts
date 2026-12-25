@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError, parseAsOf, parsePage } from "@/lib/api-helpers";
+import {
+  badRequest, handleAdapterError, parseAsOf, parsePage, unknownParams,
+} from "@/lib/api-helpers";
 import type { AlertStatus, RiskLevel } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -11,6 +13,12 @@ const LEVELS: RiskLevel[] = ["high", "warn", "watch", "stable"];
 /** GET /api/alerts?status=pending&level=high */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
+  const unknown = unknownParams(params, ["status", "level", "asOf", "page", "size", "sort"]);
+  if (unknown) return badRequest(`未知参数：${unknown}`);
+  const sort = params.get("sort") ?? "level";
+  if (!["level", "time", "bed"].includes(sort)) {
+    return badRequest("sort 必须是 level / time / bed 之一");
+  }
   const status = params.get("status") ?? undefined;
   const level = params.get("level") ?? undefined;
   if (status && !STATUSES.includes(status as AlertStatus)) {
@@ -28,10 +36,18 @@ export async function GET(request: NextRequest) {
   }
   try {
     const adapter = getAdapter();
-    const all = await adapter.getAlerts({ status, level, asOf: asOf ?? undefined });
+    const fetched = await adapter.getAlerts({ status, level, asOf: asOf ?? undefined });
+    const rank = { high: 3, warn: 2, watch: 1, stable: 0 } as const;
+    const all = [...fetched].sort((a, b) =>
+      sort === "time"
+        ? (b.time ?? "").localeCompare(a.time ?? "") || a.id.localeCompare(b.id)
+        : sort === "bed"
+          ? (a.bed ?? "").localeCompare(b.bed ?? "") || a.id.localeCompare(b.id)
+          : rank[b.level] - rank[a.level]
+            || (b.time ?? "").localeCompare(a.time ?? "") || a.id.localeCompare(b.id));
     const alerts = all.slice(page * size, page * size + size);
     return NextResponse.json({
-      count: alerts.length, total: all.length, page, size,
+      count: alerts.length, total: all.length, page, size, sort,
       asOf: asOf?.toISOString() ?? null,
       alerts, datasource: await adapter.status(),
     });

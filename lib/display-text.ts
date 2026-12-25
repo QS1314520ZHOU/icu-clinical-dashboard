@@ -69,3 +69,16 @@ export function ageText(age: number | null | undefined): string {
   }
   return `${Math.floor(age)}岁`;
 }
+
+/** 姓名展示：缺失显示「姓名未知」，不伪造「未命名」 */
+export function nameText(name: string | null | undefined): string {
+  return textOrMissing(name) === "未知" ? "姓名未知" : (name as string);
+}
+/** 床位展示：缺失显示「床位未知」 */
+export function bedText(bed: string | null | undefined): string {
+  return textOrMissing(bed) === "未知" ? "床位未知" : (bed as string);
+}
+/** 诊断展示：缺失显示「诊断未知」 */
+export function diagnosisText(diagnosis: string | null | undefined): string {
+  return textOrMissing(diagnosis) === "未知" ? "诊断未知" : (diagnosis as string);
+}

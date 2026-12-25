@@ -29,7 +29,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode, agent } = bundle;
   const [statusFilter, setStatusFilter] = useState<SepsisStatus | "all">("all");
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">暂无在院患者数据</div>;
+    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
   }
   const { patient, snapshot } = detail;
   const demo = mode === "demo";
@@ -91,7 +91,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
             规则筛查状态，非 Sepsis-3 诊断 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
             {demo ? "" : " · 列表为本地规则参考，正式判定认 Java 后端（选中患者见下方后端评估）"}
           </span>
-          <Link href={`/patients/${patient.id}?tab=sepsis`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=sepsis`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
           </Link>
         </div>
@@ -130,8 +130,8 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
               {visibleRows.map(({ item, status }) => (
                 <tr key={item.patient.id} className={item.patient.id === patient.id ? "bg-[#e8f1fd]" : ""}>
                   <td>
-                    <Link href={`/sepsis?patient=${item.patient.id}`} className="font-semibold text-host-blue hover:underline">
-                      {item.stay.bed} {item.patient.name}
+                    <Link href={`/sepsis?patient=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-host-blue hover:underline">
+                      {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
                     <span className="ml-2 text-host-muted">{item.patient.medicalGroup ?? "医疗组未知"}</span>
                   </td>
@@ -155,7 +155,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
                   <td>{item.tags.some((t) => t.label === "升压") ? "使用中" : "未记录"}</td>
                   <td className="tabular-nums">
                     {item.pendingAlertCount > 0
-                      ? <Link href={`/alerts?patientId=${item.patient.id}`} className="font-semibold text-risk-high hover:underline">
+                      ? <Link href={`/alerts?patientId=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-risk-high hover:underline">
                           {item.pendingAlertCount}
                         </Link>
                       : 0}
@@ -173,7 +173,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
 
       <section className="panel">
         <h2 className="panel-title">
-          {detail.stay.bed} {patient.name} · 单患者评估
+          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 单患者评估
           <span className="ml-2"><SepsisStatusBadge status={selectedStatus.status} /></span>
         </h2>
         <div className="space-y-1.5 px-4 py-3 text-[13px] leading-6">

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError, parseAsOf, parseHour, parsePage } from "@/lib/api-helpers";
+import {
+  badRequest, handleAdapterError, parseAsOf, parseHour, parsePage, unknownParams,
+} from "@/lib/api-helpers";
 import { METRICS, type RiskLevel } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -11,6 +13,11 @@ const SORTS = ["risk", "sofa", "bed"];
 /** GET /api/patients?risk=&sort=risk|sofa|bed&hour=47|asOf=ISO&page=0&size=20 */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
+  const unknown = unknownParams(params, ["risk", "sort", "hour", "asOf", "page", "size"]);
+  if (unknown) return badRequest(`未知参数：${unknown}`);
+  if (params.has("hour") && params.has("asOf")) {
+    return badRequest("hour 与 asOf 不能同时传，请只传其一");
+  }
   const risk = params.get("risk");
   const sort = params.get("sort") ?? "risk";
   if (risk && !RISKS.includes(risk as RiskLevel)) {
@@ -35,8 +42,8 @@ export async function GET(request: NextRequest) {
     );
     let items = overview.items;
     if (risk) items = items.filter((i) => i.snapshot.risk === risk);
-    if (sort === "sofa") items = [...items].sort((a, b) => b.snapshot.sofa.total - a.snapshot.sofa.total);
-    if (sort === "bed") items = [...items].sort((a, b) => a.stay.bed.localeCompare(b.stay.bed));
+    if (sort === "sofa") items = [...items].sort((a, b) => b.snapshot.sofa.total - a.snapshot.sofa.total || (a.stay.bed ?? "").localeCompare(b.stay.bed ?? "") || a.patient.id.localeCompare(b.patient.id));
+    if (sort === "bed") items = [...items].sort((a, b) => (a.stay.bed ?? "").localeCompare(b.stay.bed ?? "") || a.patient.id.localeCompare(b.patient.id));
 
     const total = items.length;
     items = items.slice(page * size, page * size + size);

@@ -17,8 +17,14 @@ export async function loadSelected(patientIdParam?: string) {
   const adapter = getAdapter();
   const overview = await adapter.getOverview();
   const mode = overview.datasource.mode === "real" ? "real" as const : "demo" as const;
-  const selectedItem = overview.items.find((i) => i.patient.id === patientIdParam)
-    ?? overview.items[0] ?? null;
+  // 深链指定患者不存在时明确标记，禁止静默换成第一位患者（防看错患者）
+  const patientNotFound = patientIdParam !== undefined
+    && !overview.items.some((i) => i.patient.id === patientIdParam)
+    ? patientIdParam : null;
+  const selectedItem = patientNotFound
+    ? null
+    : overview.items.find((i) => i.patient.id === patientIdParam)
+      ?? overview.items[0] ?? null;
   const detail = selectedItem
     ? await adapter.getPatientDetail(selectedItem.patient.id)
     : null;
@@ -33,7 +39,7 @@ export async function loadSelected(patientIdParam?: string) {
     })
     : null;
   return {
-    overview, mode, selectedItem, detail, workspace,
+    overview, mode, selectedItem, detail, workspace, patientNotFound,
     agent: agentStatus(),
     maxHour: overview.maxHour,
   };

@@ -28,11 +28,11 @@ export interface AiSection {
 
 export interface AiWorkspaceInput {
   mode: "demo" | "real";
-  patientName: string;
-  bed: string;
+  patientName: string | null;
+  bed: string | null;
   age: number | null;
   sex: string;
-  diagnosis: string;
+  diagnosis: string | null;
   medicalGroup: string | null;
   snapshotHour: number;
   snapshotTime: string;

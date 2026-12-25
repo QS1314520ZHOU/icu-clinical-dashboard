@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { handleAdapterError } from "@/lib/api-helpers";
+import { badRequest, handleAdapterError, unknownParams } from "@/lib/api-helpers";
 import { K01_CONFLICT_NOTICE } from "@/lib/quality-adapter";
 import { loadQuality } from "@/lib/platform-services";
 
@@ -11,9 +11,16 @@ export const dynamic = "force-dynamic";
  * K-01 未决时 rate=null（不展示冒充正式的完成率）。
  * 真实未配置返回 503 + 未接通说明，不回退演示数据。
  */
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const result = await loadQuality();
+    const url = new URL(request.url);
+    const unknown = unknownParams(url.searchParams, ["period"]);
+    if (unknown) return badRequest(`未知参数：${unknown}`);
+    const period = url.searchParams.get("period") ?? undefined;
+    if (period !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+      return badRequest("period 须为 YYYY-MM");
+    }
+    const result = await loadQuality(period);
     if (!result.summary) {
       return NextResponse.json(
         {
@@ -22,7 +29,7 @@ export async function GET() {
           error: result.unavailableReason ?? "质控规则源未接通",
           conflictNotice: K01_CONFLICT_NOTICE,
         },
-        { status: 503 },
+        { status: result.unavailableStatus ?? 503 },
       );
     }
     return NextResponse.json({

@@ -170,7 +170,7 @@ export function hourForTime(admitTime: string | null, timeIso: string): number {
 }
 
 interface StayShell {
-  id: string; patientId: string; bed: string;
+  id: string; patientId: string; bed: string | null;
   admitTime: string | null; dischargeTime: string | null;
   externalStayId: string | null; archetype: string;
 }
@@ -287,7 +287,7 @@ export function mapClinicalDataset(
     externalPatientId: String(s.externalPatientId ?? ""),
     externalStayId: str(s.externalStayId),
     mrn: str(patientByExt.get(String(s.externalPatientId ?? ""))?.mrn),
-    bed: String(s.bed ?? ""),
+    bed: str(s.bed),
     admitTime: validTime(s.admitTime),
     dischargeTime: validTime(s.dischargeTime),
   })));
@@ -311,9 +311,9 @@ export function mapClinicalDataset(
     if (sex === "未知") quality.missingSex++;
     patients.push({
       id: patientId,
-      name: str(p.name) ?? "未命名",
+      name: str(p.name),
       age, sex,
-      diagnosis: str(p.diagnosis) ?? "",
+      diagnosis: str(p.diagnosis),
       mrn: str(p.mrn),
       bedDoctor: str(p.bedDoctor),
       cardTags: Array.isArray(p.cardTags) ? (p.cardTags as CardTag[]) : undefined,
@@ -326,7 +326,7 @@ export function mapClinicalDataset(
     if (!admitTime) quality.missingAdmitTime++;
     return {
       id: mapping.stayId, patientId: mapping.patientId,
-      bed: String(s.bed ?? ""), admitTime,
+      bed: str(s.bed), admitTime,
       dischargeTime: validTime(s.dischargeTime),
       externalStayId: mapping.externalStayId ?? null, archetype: "real",
     };
@@ -391,7 +391,7 @@ export function mapPatientCardDashboard(
     externalPatientId: String(p.id ?? p.patientId ?? ""),
     externalStayId: str(p.patientId) ?? str(p.id),
     mrn: str(p.mrn),
-    bed: String(p.hisBed ?? p.bed ?? ""),
+    bed: str(p.hisBed ?? p.bed),
     admitTime: validTime(p.icuAdmissionTime) ?? validTime(p.admissionTime),
     dischargeTime: validTime(p.dischargeTime) ?? validTime(p.icuDischargeTime),
   })));
@@ -428,9 +428,9 @@ export function mapPatientCardDashboard(
       if (sex === "未知") quality.missingSex++;
       patients.push({
         id: mapping.patientId,
-        name: str(p.name) ?? "未命名",
+        name: str(p.name),
         age, sex,
-        diagnosis: str(p.clinicalDiagnosis) ?? str(p.admissionDiagnosis) ?? "",
+        diagnosis: str(p.clinicalDiagnosis) ?? str(p.admissionDiagnosis),
         mrn: str(p.mrn),
         bedDoctor: str(p.bedDoctor),
         // patient_card Patient.medicalGroup（大交班分组）；缺失为 null 不默认分组
@@ -442,7 +442,7 @@ export function mapPatientCardDashboard(
     if (!admitTime) quality.missingAdmitTime++;
     stays.push({
       id: mapping.stayId, patientId: mapping.patientId,
-      bed: String(p.hisBed ?? p.bed ?? ""), admitTime,
+      bed: str(p.hisBed ?? p.bed), admitTime,
       dischargeTime: validTime(p.dischargeTime) ?? validTime(p.icuDischargeTime),
       externalStayId: mapping.externalStayId ?? null, archetype: "real",
     });
@@ -491,7 +491,7 @@ export function mapSepsisJavaDataset(
     externalPatientId: String(p.id ?? ""),
     externalStayId: str(p.encounterId),
     mrn: str(p.mrn),
-    bed: String(p.bed ?? ""),
+    bed: str(p.bed),
     admitTime: validTime(p.admittedAt),
     dischargeTime: validTime(p.dischargedAt),
   })));
@@ -509,9 +509,9 @@ export function mapSepsisJavaDataset(
       if (sex === "未知") quality.missingSex++;
       patients.push({
         id: mapping.patientId,
-        name: str(p.label) ?? str(p.name) ?? "未命名",
+        name: str(p.label) ?? str(p.name),
         age, sex,
-        diagnosis: str(p.diagnosis) ?? "",
+        diagnosis: str(p.diagnosis),
         mrn: str(p.mrn),
         bedDoctor: str(p.bedDoctor),
       });
@@ -520,7 +520,7 @@ export function mapSepsisJavaDataset(
     if (!admitTime) quality.missingAdmitTime++;
     stays.push({
       id: mapping.stayId, patientId: mapping.patientId,
-      bed: String(p.bed ?? ""), admitTime,
+      bed: str(p.bed), admitTime,
       dischargeTime: validTime(p.dischargedAt),
       externalStayId: mapping.externalStayId ?? null, archetype: "real",
     });
@@ -592,7 +592,7 @@ export function mapSepsisJavaAlerts(body: unknown): Alert[] {
       // 与患者/住院映射共用同一内部 id 生成规则，禁止三处不一致
       stayId: internalStayId(externalPatientId, externalStayId),
       patientId: internalPatientId(externalPatientId),
-      bed: String(a.bed ?? ""),
+      bed: str(a.bed),
       patientName: String(a.patientLabel ?? a.patientName ?? ""),
       type: String(a.kind ?? a.type ?? "").toLowerCase().includes("qsofa")
         ? "qsofa" as const : "sepsis" as const,

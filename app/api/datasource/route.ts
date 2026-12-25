@@ -27,21 +27,22 @@ export async function GET() {
     const status = await getAdapter().status();
     const probe = status.state === "connected" ? "ok" as const
       : status.state === "unavailable" ? "fail" as const : "unknown" as const;
-    return NextResponse.json({
-      datasource: status, agent: agentStatus(), integration: integration(probe),
-    });
+    return NextResponse.json(
+      { datasource: status, agent: agentStatus(), integration: integration(probe) },
+      { status: status.state === "connected" || status.state === "demo" ? 200 : 503 },
+    );
   } catch (error) {
     if (error instanceof DatasourceUnavailableError) {
       return NextResponse.json({
         datasource: { ...error.status, database: await databaseStatus() },
         agent: agentStatus(),
         integration: integration("fail"),
-      });
+      }, { status: error.httpStatus });
     }
     return NextResponse.json({
       datasource: { ...datasourceStatus({ ok: false }), database: await databaseStatus() },
       agent: agentStatus(),
       integration: integration("fail"),
-    });
+    }, { status: 503 });
   }
 }

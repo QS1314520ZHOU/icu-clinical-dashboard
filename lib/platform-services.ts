@@ -15,6 +15,8 @@ export interface QualityLoadResult {
   mode: "demo" | "real";
   summary: QualitySummary | null;
   unavailableReason: string | null;
+  /** 上游状态码透传：鉴权失败与未配置可区分 */
+  unavailableStatus?: number;
 }
 
 async function demoQualitySummary(): Promise<QualitySummary> {
@@ -46,7 +48,7 @@ async function demoQualitySummary(): Promise<QualitySummary> {
  * - real：只走 quality 规则源服务端转发，未配置/失败明确未接通；
  * - invalid：抛数据源配置错误。
  */
-export async function loadQuality(): Promise<QualityLoadResult> {
+export async function loadQuality(period?: string): Promise<QualityLoadResult> {
   const mode = dataMode();
   if (mode === "invalid") {
     throw new DatasourceUnavailableError(datasourceStatus());
@@ -54,7 +56,7 @@ export async function loadQuality(): Promise<QualityLoadResult> {
   if (mode === "demo") {
     return { mode, summary: await demoQualitySummary(), unavailableReason: null };
   }
-  const adapter = getQualityAdapter();
+  const adapter = getQualityAdapter(period);
   if (!adapter) {
     return {
       mode,
@@ -66,7 +68,7 @@ export async function loadQuality(): Promise<QualityLoadResult> {
     return { mode, summary: await adapter.getIcu05Summary(), unavailableReason: null };
   } catch (error) {
     if (error instanceof QualityUnavailableError) {
-      return { mode, summary: null, unavailableReason: error.message };
+      return { mode, summary: null, unavailableReason: error.message, unavailableStatus: error.httpStatus };
     }
     throw error;
   }

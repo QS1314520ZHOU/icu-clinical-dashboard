@@ -23,18 +23,33 @@ export default function ReplayBoard() {
   const [speed, setSpeed] = useState(1);
   const [data, setData] = useState<ReplayData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [asOf, setAsOf] = useState("");
+  const requestSeq = useRef(0);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const load = useCallback(async (h: number) => {
-    const res = await fetch(`/api/replay?hour=${h}`);
-    if (res.ok) { setData(await res.json()); setError(null); }
-    else {
+  const load = useCallback(async (h: number, asOfValue?: string) => {
+    const seq = ++requestSeq.current;
+    setLoading(true);
+    try {
+      const query = asOfValue
+        ? `asOf=${encodeURIComponent(new Date(asOfValue).toISOString())}`
+        : `hour=${h}`;
+      const res = await fetch(`/api/replay?${query}`);
       const body = await res.json().catch(() => null);
-      setError(body?.error ?? `数据不可用（${res.status}）`);
+      if (seq !== requestSeq.current) return; // 旧响应不覆盖新截面
+      if (res.ok) { setData(body); setError(null); }
+      else {
+        setError(body?.error ?? `数据不可用（${res.status}）`);
+      }
+    } catch {
+      if (seq === requestSeq.current) setError("回放数据请求失败（网络异常，保留上一截面）");
+    } finally {
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { void load(hour); }, [hour, load]);
+  useEffect(() => { void load(hour, asOf || undefined); }, [hour, asOf, load]);
 
   useEffect(() => {
     if (!playing) return;
@@ -53,7 +68,19 @@ export default function ReplayBoard() {
   const maxHour = data?.maxHour ?? 47;
 
   if (error && !data) {
-    return <div className="panel px-4 py-10 text-center text-risk-high">{error}</div>;
+    return (
+      <div className="panel px-4 py-10 text-center">
+        <p className="font-semibold text-risk-high">{error}</p>
+        <p className="pt-2 text-[13px] text-host-muted">
+          真实模式须选择上方绝对时间截面（asOf）；演示模式按相对小时回放并标 DEMO。
+        </p>
+        <label className="mt-3 inline-block text-[13px] text-host-muted">
+          绝对截面
+          <input type="datetime-local" className="ml-2" value={asOf}
+            onChange={(e) => setAsOf(e.target.value)} />
+        </label>
+      </div>
+    );
   }
   return (
     <div>
@@ -81,8 +108,19 @@ export default function ReplayBoard() {
             </select>
           </label>
           <span className="text-[15px] font-bold tabular-nums">
-            入科后第 {hour} 小时
+            {asOf ? `截面 ${asOf.replace("T", " ")}` : `入科后第 ${hour} 小时（演示）`}
+            {loading ? " · 加载中…" : ""}
           </span>
+          <label className="text-[13px] text-host-muted">
+            真实模式绝对截面
+            <input type="datetime-local" className="ml-2" value={asOf}
+              onChange={(e) => { setPlaying(false); setAsOf(e.target.value); }} />
+          </label>
+          {asOf && (
+            <button type="button" className="btn btn-ghost" onClick={() => setAsOf("")}>
+              回到演示相对小时
+            </button>
+          )}
           {data && (
             <span className="text-[13px] text-host-muted">
               高风险 <strong className={data.highRisk ? "text-risk-high" : ""}>{data.highRisk}</strong> 人 ·
@@ -115,8 +153,15 @@ export default function ReplayBoard() {
         )}
       </section>
 
+      {error && data && (
+        <div className="panel mb-3 border-[#f3c2c2] bg-[#fdecec] px-4 py-2 text-[13px] font-semibold text-risk-high">
+          {error}（下方为上一截面数据）
+        </div>
+      )}
       {!data ? (
         <div className="panel px-4 py-10 text-center text-host-muted">加载中…</div>
+      ) : data.items.length === 0 ? (
+        <div className="panel px-4 py-10 text-center text-host-muted">该截面暂无在院患者数据</div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {data.items.map((item) => (
@@ -124,7 +169,7 @@ export default function ReplayBoard() {
               <div className="flex items-center justify-between">
                 <span>
                   <span className="font-bold tabular-nums">{item.bed}</span>
-                  <Link href={`/patients/${item.patientId}`} className="ml-2 font-semibold text-host-blue hover:underline">
+                  <Link href={`/patients/${encodeURIComponent(item.patientId)}`} className="ml-2 font-semibold text-host-blue hover:underline">
                     {item.name}
                   </Link>
                 </span>
@@ -134,8 +179,8 @@ export default function ReplayBoard() {
                 {[
                   { label: "SOFA", value: item.sofaComplete ? String(item.sofa) : `≥${item.sofa}`, danger: item.sofa >= 6 },
                   { label: "qSOFA", value: String(item.qsofa), danger: item.qsofa >= 2 },
-                  { label: "MAP", value: item.map === null ? "缺失" : String(Math.round(item.map)), danger: item.map !== null && item.map < 65 },
-                  { label: "乳酸", value: item.lactate === null ? "缺失" : item.lactate.toFixed(1), danger: item.lactate !== null && item.lactate >= 2 },
+                  { label: "MAP", value: item.map === null || !Number.isFinite(item.map) ? "缺失" : String(Math.round(item.map)), danger: item.map !== null && item.map < 65 },
+                  { label: "乳酸", value: item.lactate === null || !Number.isFinite(item.lactate) ? "缺失" : item.lactate.toFixed(1), danger: item.lactate !== null && item.lactate >= 2 },
                 ].map((cell) => (
                   <div key={cell.label}>
                     <dt className="text-[12px] text-host-muted">{cell.label}</dt>

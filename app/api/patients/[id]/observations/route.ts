@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError, parseAsOf, parseHour } from "@/lib/api-helpers";
+import {
+  badRequest, handleAdapterError, parseAsOf, parseHour, parsePage, unknownParams,
+} from "@/lib/api-helpers";
 import { METRICS } from "@/lib/types";
 import type { Granularity } from "@/lib/repository";
 
@@ -14,7 +16,16 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return badRequest("患者 id 不合法");
   const query = request.nextUrl.searchParams;
+  const unknown = unknownParams(query,
+    ["code", "from", "to", "granularity", "fromTime", "toTime", "page", "size"]);
+  if (unknown) return badRequest(`未知参数：${unknown}`);
+  const page = parsePage(query.get("page"), 0);
+  const size = parsePage(query.get("size"), 500);
+  if (page === null || size === null || size < 1 || size > 2000) {
+    return badRequest("page 必须是非负整数，size 必须是 1–2000");
+  }
   const code = query.get("code") ?? undefined;
   const granularity = (query.get("granularity") ?? "hour") as Granularity;
   if (code && !(code in METRICS)) return badRequest(`code 不是已知指标：${code}`);
@@ -40,9 +51,13 @@ export async function GET(
       code, from, to: Math.min(to, maxHour), granularity,
       fromTime: fromTime ?? undefined, toTime: toTime ?? undefined,
     });
-    if (!observations) return NextResponse.json({ error: "患者不存在" }, { status: 404 });
+    if (!observations) return NextResponse.json({ error: "患者不存在", code: "not_found" }, { status: 404 });
+    const sorted = [...observations].sort((a, b) =>
+      a.hour - b.hour || a.code.localeCompare(b.code));
     return NextResponse.json({
-      patientId: id, count: observations.length, granularity, observations,
+      patientId: id, count: Math.min(size, Math.max(0, sorted.length - page * size)),
+      total: sorted.length, page, size, granularity,
+      observations: sorted.slice(page * size, page * size + size),
       datasource: await adapter.status(),
     });
   } catch (error) {

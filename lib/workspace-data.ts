@@ -93,7 +93,7 @@ export interface VentSupport {
 
 export interface PriorStay {
   id: string;
-  bed: string;
+  bed: string | null;
   admitTime: string;
   dischargeTime: string;
   diagnosis: string;
@@ -162,7 +162,7 @@ function drivers(input: WorkspaceInput, hour: number) {
   const liver = bilirubin === null ? renal * 0.5 : clamp01((bilirubin - 0.8) / 3);
   const cardiac = clamp01(
     (lactate === null ? 0.1 : clamp01((lactate - 1) / 3)) * 0.6
-    + (/心|休克/.test(input.patient.diagnosis) ? 0.45 : 0.05),
+    + (/心|休克/.test((input.patient.diagnosis ?? "")) ? 0.45 : 0.05),
   );
   const resp = pf === null ? 0.2 : clamp01((350 - pf) / 260);
   const coag = platelets === null ? 0.2 : clamp01((210 - platelets) / 160);
@@ -310,7 +310,7 @@ function buildExams(input: WorkspaceInput): ExamResult[] {
     conclusion: resp >= 0.3 ? "考虑肺部感染/渗出，需与氧合趋势联合判读" : "未见明确肺部感染征象",
     status: "已回报", source: "DEMO 派生",
   });
-  if (/心|休克/.test(input.patient.diagnosis)) {
+  if (/心|休克/.test((input.patient.diagnosis ?? ""))) {
     exams.push({
       id: "exam-ecg", category: "心电", title: "床旁心电图",
       hour: Math.max(0, latest - 6),
@@ -324,7 +324,7 @@ function buildExams(input: WorkspaceInput): ExamResult[] {
       conclusion: "液体反应性需结合动态指标评估", status: "初步回报", source: "DEMO 派生",
     });
   }
-  if (/腹腔|胆道/.test(input.patient.diagnosis)) {
+  if (/腹腔|胆道/.test((input.patient.diagnosis ?? ""))) {
     exams.push({
       id: "exam-abdomen", category: "影像", title: "腹部 CT",
       hour: Math.max(0, latest - 22),
@@ -332,7 +332,7 @@ function buildExams(input: WorkspaceInput): ExamResult[] {
       conclusion: "感染源控制需外科/介入联合评估", status: "已回报", source: "DEMO 派生",
     });
   }
-  if (/颅脑/.test(input.patient.diagnosis)) {
+  if (/颅脑/.test((input.patient.diagnosis ?? ""))) {
     exams.push({
       id: "exam-head", category: "影像", title: "头颅 CT",
       hour: Math.max(0, latest - 14),
@@ -392,7 +392,7 @@ function buildMedications(input: WorkspaceInput): Medication[] {
       },
     );
   }
-  if (/心力衰竭|肺水肿|肾损伤/.test(input.patient.diagnosis)) {
+  if (/心力衰竭|肺水肿|肾损伤/.test((input.patient.diagnosis ?? ""))) {
     extra.push({
       name: "呋塞米", category: "利尿", dose: "20 mg", route: "静脉注射",
       frequency: "q12h", startHour: 2, endHour: null, purpose: "容量管理",
@@ -466,7 +466,7 @@ function buildMonitor(input: WorkspaceInput): MonitorExtra {
   );
   const mapLatest = valueAt(input.series.map, latest);
   const hasArterialLine = onVaso || (mapLatest !== null && mapLatest < 68)
-    || /休克/.test(input.patient.diagnosis);
+    || /休克/.test((input.patient.diagnosis ?? ""));
   const seed = hashCode(input.patient.id) % 11;
   let ibp: MonitorExtra["ibp"] = null;
   if (hasArterialLine) {
@@ -480,8 +480,8 @@ function buildMonitor(input: WorkspaceInput): MonitorExtra {
     unavailable.push({ param: "IBP 有创动脉压", reason: "未置动脉导管（DEMO 口径），以 NIBP 为准" });
   }
   let cvp: Point[] | null = null;
-  if (hasArterialLine || /心力衰竭/.test(input.patient.diagnosis)) {
-    const base = /心力衰竭/.test(input.patient.diagnosis) ? 14 : 9;
+  if (hasArterialLine || /心力衰竭/.test((input.patient.diagnosis ?? ""))) {
+    const base = /心力衰竭/.test((input.patient.diagnosis ?? "")) ? 14 : 9;
     cvp = (input.series.hr ?? []).map((p) => ({
       hour: p.hour,
       value: Number((base + Math.sin(p.hour * 0.7 + seed) * 1.8

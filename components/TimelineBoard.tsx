@@ -40,8 +40,22 @@ export default function TimelineBoard({
     initialFromHour === null ? "" : String(initialFromHour));
   const [toHour, setToHour] = useState<string>(
     initialToHour === null ? "" : String(initialToHour));
+  // 真实模式深链范围：initialFrom/ToHour 已由页面按绝对时间换算，
+  // 过滤统一走 hour 口径（与 series 同轴），控件回填绝对时间文本
   const [fromTime, setFromTime] = useState("");
   const [toTime, setToTime] = useState("");
+  useEffect(() => {
+    if (demo || !detail) return;
+    const snapMs = new Date(detail.snapshot.time).getTime();
+    if (!Number.isFinite(snapMs)) return;
+    const toLocal = (h: number | null) => h === null ? ""
+      : new Date(snapMs - (detail.snapshot.hour - h) * 3600_000)
+        .toISOString().slice(0, 16);
+    setFromTime(toLocal(initialFromHour));
+    setToTime(toLocal(initialToHour));
+    // 仅深链初始化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => { setCursor(maxHour); setPlaying(false); }, [maxHour, detail?.patient.id]);
@@ -83,7 +97,7 @@ export default function TimelineBoard({
   }, [detail, workspace, mode]);
 
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">暂无在院患者数据</div>;
+    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
   }
   const { patient, snapshot } = detail;
   const ctx: TimeCtx = { mode, snapshotHour: snapshot.hour, snapshotTime: snapshot.time };
@@ -103,15 +117,17 @@ export default function TimelineBoard({
     toTime: !demo && toTime ? new Date(toTime) : null,
   });
 
+  // 游标前无评分即缺失，禁止用未来评分冒充截面
   const scoreAtCursor = [...detail.scoreHistory]
     .filter((h) => h.hour <= cursor)
-    .pop() ?? detail.scoreHistory[0] ?? null;
+    .pop() ?? null;
   const vitalAt = (code: MetricCode): string => {
     const points = (detail.series[code] ?? []).filter((p) => p.hour <= cursor);
     const last = points[points.length - 1];
-    return last
-      ? `${last.value.toFixed(METRICS[code].decimals)} ${METRICS[code].unit}`.trim()
-      : "缺失";
+    if (!last || !Number.isFinite(last.value)) return "缺失";
+    const ageH = cursor - last.hour;
+    return `${last.value.toFixed(METRICS[code].decimals)} ${METRICS[code].unit}`
+      + (ageH > 2 ? `（${Math.round(ageH)}h 前，已过期）` : `（${fmtHour(last.hour)}）`);
   };
   const eventsAtCursor = visible.filter((e) => e.hour <= cursor).length;
 
@@ -198,7 +214,7 @@ export default function TimelineBoard({
             清除范围
           </button>
           <span className="text-host-muted">
-            {detail.stay.bed} {patient.name} · 事件 {visible.length} 条（筛选后）/ 共 {events.length} 条
+            {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 事件 {visible.length} 条（筛选后）/ 共 {events.length} 条
           </span>
         </div>
         <div className="flex flex-wrap gap-1.5 pt-3">

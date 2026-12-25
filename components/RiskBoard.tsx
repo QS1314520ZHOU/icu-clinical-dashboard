@@ -49,7 +49,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
   const [taskFilter, setTaskFilter] = useState<RiskTaskCode | "all">("all");
   const [selectedTask, setSelectedTask] = useState<RiskTaskCode>("sepsis");
   if (!detail) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">暂无在院患者数据</div>;
+    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
   }
   const demo = mode === "demo";
   const { patient, snapshot } = detail;
@@ -90,7 +90,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
           <span className="text-[13px] text-host-muted">
             七任务趋势规则信号（非机器学习模型，不输出预测概率）· 截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
-          <Link href={`/patients/${patient.id}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link href={`/patients/${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
           </Link>
         </div>
@@ -116,7 +116,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
             </>
           )}
           <span className="block">
-            模型名/版本：{modelStatus?.version ?? "未知（未启用）"} · 预测时间：无（模型未启用）
+            模型名/版本：{modelStatus?.version ?? "未知（未启用）"} · 预测时间：{modelAvailable ? "单患者预测接口未接入" : "无（模型未启用）"}
             · 规则评估时间：{formatDateTime(snapshot.time)}
           </span>
         </div>
@@ -141,13 +141,13 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
           {RISK_TASKS.map((task) => {
             const count = rows.filter((r) => {
               const level = r.tasks.find((t) => t.code === task.code)?.level;
-              return level === "high" || level === "warn";
+              return level === "high" || level === "warn" || level === "watch";
             }).length;
             return (
               <button key={task.code} type="button"
                 className={`chip-btn ${taskFilter === task.code ? "active" : ""}`}
                 onClick={() => { setTaskFilter(task.code); setSelectedTask(task.code); }}>
-                {task.label} 警告以上 {count}
+                {task.label} 关注以上 {count}
               </button>
             );
           })}
@@ -168,18 +168,19 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
               {visibleRows.map(({ item, tasks }) => (
                 <tr key={item.patient.id} className={item.patient.id === patient.id ? "bg-[#e8f1fd]" : ""}>
                   <td className="whitespace-nowrap">
-                    <Link href={`/risk?patient=${item.patient.id}`}
+                    <Link href={`/risk?patient=${encodeURIComponent(item.patient.id)}`}
                       className="font-semibold text-host-blue hover:underline">
-                      {item.stay.bed} {item.patient.name}
+                      {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
                     <span className="ml-2 text-host-muted">{item.patient.medicalGroup ?? "医疗组未知"}</span>
                   </td>
                   {tasks.map((task) => (
                     <td key={task.code}>
-                      <button type="button" title={`${task.label}：${task.applicability}；${task.applicabilityReason}`}
+                      <Link href={`/risk?patient=${encodeURIComponent(item.patient.id)}`}
+                        title={`${item.stay.bed ?? "床位未知"} ${item.patient.name ?? "姓名未知"} · ${task.label}：${task.applicability}；${task.applicabilityReason}`}
                         onClick={() => setSelectedTask(task.code)}>
                         <TaskLevelBadge level={task.level} />
-                      </button>
+                      </Link>
                     </td>
                   ))}
                   <td className="tabular-nums text-host-muted">
@@ -200,7 +201,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
       </section>
 
       <section className="panel">
-        <h2 className="panel-title">{detail.stay.bed} {patient.name} · 单患者任务详情</h2>
+        <h2 className="panel-title">{detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 单患者任务详情</h2>
         <div className="flex flex-wrap gap-1.5 px-4 pt-3">
           {selectedTasks.map((task) => (
             <button key={task.code} type="button"
@@ -216,7 +217,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
               <span className="text-[15px] font-semibold">{current.label}</span>
               <TaskLevelBadge level={current.level} />
               <span className="text-host-muted">
-                模型目标窗口 {current.modelWindow}（模型未启用）· 趋势规则窗 {current.trendWindow}
+                模型目标窗口 {current.modelWindow}{modelAvailable ? "" : "（模型未启用）"}· 趋势规则窗 {current.trendWindow}
               </span>
             </div>
             <dl className="mt-2 grid grid-cols-2 gap-2">

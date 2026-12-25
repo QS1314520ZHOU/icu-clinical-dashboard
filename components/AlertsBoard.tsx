@@ -13,6 +13,7 @@ import {
   ALERT_STATUS_LABEL, RISK_LABEL,
   type Alert, type AlertStatus, type RiskLevel,
 } from "@/lib/types";
+import { formatDateTime } from "./clinical-panels";
 import {
   ALERT_TYPE_LABEL, LIFECYCLE_FILTERS, STATUS_TO_LIFECYCLE,
   alertSourceLabel, dispositionReason, escalationHint,
@@ -52,7 +53,7 @@ export default function AlertsBoard({
   );
   const counts = useMemo(() => lifecycleCounts(alerts, now), [alerts, now]);
   const patients = useMemo(() => {
-    const map = new Map<string, { id: string; bed: string; name: string }>();
+    const map = new Map<string, { id: string; bed: string | null; name: string | null }>();
     for (const alert of alerts) {
       if (!map.has(alert.patientId)) {
         map.set(alert.patientId, {
@@ -60,7 +61,7 @@ export default function AlertsBoard({
         });
       }
     }
-    return [...map.values()].sort((a, b) => a.bed.localeCompare(b.bed));
+    return [...map.values()].sort((a, b) => (a.bed ?? "").localeCompare(b.bed ?? ""));
   }, [alerts]);
   const sources = useMemo(
     () => [...new Set(alerts.map(alertSourceLabel))],
@@ -69,13 +70,27 @@ export default function AlertsBoard({
   const deepLinkMissing = initialAlertId
     && !alerts.some((a) => a.id === initialAlertId);
 
+  const [refreshing, setRefreshing] = useState(false);
   const refresh = useCallback(async () => {
-    const res = await fetch("/api/alerts?size=100");
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.alerts) && data.total <= 100) {
-        setAlerts(data.alerts);
+    setRefreshing(true);
+    try {
+      const res = await fetch("/api/alerts?size=100");
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error ?? `预警刷新失败（${res.status}）`);
       }
+      if (Array.isArray(data.alerts)) {
+        setAlerts(data.alerts);
+        if (data.total > data.alerts.length) {
+          setError(`预警共 ${data.total} 条，本页仅加载前 ${data.alerts.length} 条，请用筛选缩小范围`);
+        } else {
+          setError(null);
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "预警刷新失败（保留当前列表）");
+    } finally {
+      setRefreshing(false);
     }
   }, []);
 
@@ -88,13 +103,21 @@ export default function AlertsBoard({
   }, [initialAlertId, alerts]);
 
   async function act(id: string, status: AlertStatus) {
+    let reason: string | undefined;
+    if (status === "resolved" || status === "ignored") {
+      const label = status === "resolved" ? "解除" : "关闭（忽略）";
+      const input = window.prompt(`确认${label}该预警？请填写处置原因（必填）：`, "");
+      if (input === null) return;
+      if (!input.trim()) { setError(`${label}预警必须填写处置原因`); return; }
+      reason = input.trim();
+    }
     setBusyId(id);
     setError(null);
     try {
       const res = await fetch(`/api/alerts/${encodeURIComponent(id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, reason }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
@@ -178,6 +201,10 @@ export default function AlertsBoard({
               清除筛选
             </button>
           )}
+          <button type="button" className="btn btn-ghost" disabled={refreshing}
+            onClick={() => void refresh()}>
+            {refreshing ? "刷新中…" : "刷新"}
+          </button>
           <span className="text-[13px] text-host-muted">
             共 {alerts.length} 条，当前显示 {visible.length} 条
           </span>
@@ -224,7 +251,7 @@ export default function AlertsBoard({
                     </td>
                     <td className="whitespace-nowrap">
                       <span className="font-bold tabular-nums">{alert.bed || "床位未知"}</span>
-                      <Link href={`/patients/${alert.patientId}`}
+                      <Link href={`/patients/${encodeURIComponent(alert.patientId)}`}
                         className="ml-2 font-semibold text-host-blue hover:underline">
                         {alert.patientName || "未命名"}
                       </Link>
@@ -237,7 +264,7 @@ export default function AlertsBoard({
                     </td>
                     <td className="whitespace-nowrap tabular-nums">
                       {alert.time
-                        ? new Date(alert.time).toLocaleString("zh-CN", { hour12: false })
+                        ? formatDateTime(alert.time)
                         : "触发时间未知"}
                       {alert.escalatedHour !== null && alert.escalatedHour !== undefined && (
                         <span className="block text-[12px] font-semibold text-risk-warn">
@@ -254,8 +281,8 @@ export default function AlertsBoard({
                       {alert.evidence.reason || "证据缺失"}
                       <span className="block text-[12px] text-host-muted tabular-nums">
                         SOFA {alert.evidence.baselineSofa ?? "缺失"} → {alert.evidence.currentSofa ?? "缺失"}
-                        {alert.evidence.lactate !== null && ` · 乳酸 ${alert.evidence.lactate.toFixed(1)} mmol/L`}
-                        {alert.evidence.map !== null && ` · MAP ${Math.round(alert.evidence.map)} mmHg`}
+                        {alert.evidence.lactate !== null && alert.evidence.lactate !== undefined && Number.isFinite(alert.evidence.lactate) && ` · 乳酸 ${alert.evidence.lactate.toFixed(1)} mmol/L`}
+                        {alert.evidence.map !== null && alert.evidence.map !== undefined && Number.isFinite(alert.evidence.map) && ` · MAP ${Math.round(alert.evidence.map)} mmHg`}
                         {alert.evidence.qsofa !== null && ` · qSOFA ${alert.evidence.qsofa}`}
                         {alert.evidence.missing.length > 0 && ` · 缺失：${alert.evidence.missing.join("、")}`}
                       </span>
@@ -273,7 +300,7 @@ export default function AlertsBoard({
                       <span className="block text-[12px] text-host-muted">
                         签收/处置人：{alert.handledBy ?? "未签收"}
                         {alert.handledAt
-                          ? ` · ${new Date(alert.handledAt).toLocaleString("zh-CN", { hour12: false })}`
+                          ? ` · ${formatDateTime(alert.handledAt)}`
                           : ""}
                       </span>
                     </td>
@@ -317,7 +344,7 @@ export default function AlertsBoard({
                               <li key={idx}>
                                 <span className="tabular-nums text-host-muted">
                                   {entry.time
-                                    ? new Date(entry.time).toLocaleString("zh-CN", { hour12: false })
+                                    ? formatDateTime(entry.time)
                                     : "时间未知"}
                                 </span>
                                 {" "}
