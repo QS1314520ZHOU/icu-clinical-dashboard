@@ -188,8 +188,11 @@ describe("患者工作台 15 页签与深链 initialTab", () => {
     const absent = render(createElement(PatientWorkspace, {
       bundle: patientBundle,
     }));
-    expect(invalid).toBe(overview);
-    expect(absent).toBe(overview);
+    // 打印区生成时间逐秒变化，归一化后比较（跨秒渲染不误报）
+    const normalize = (html: string) =>
+      html.replace(/生成时间 [^·<]+/g, "生成时间 <time>");
+    expect(normalize(invalid)).toBe(normalize(overview));
+    expect(normalize(absent)).toBe(normalize(overview));
   });
 });
 
@@ -213,6 +216,7 @@ describe("质控/科室空与不完整状态", () => {
       candidateMode: null, rawDenominator: null, denominatorComplete: null,
       denominatorBasis: "分项未返回", excluded: null, rate: null,
       rateSuppressed: false, rateNote: "分母未返回",
+      rateStatus: "incomplete_breakdown", dataQualityIssues: [],
       patients: [], bundleItems: [], trend: [], groups: [], issues: [],
       missingFields: ["denominator"],
     };

@@ -418,6 +418,13 @@ export default function PatientWorkspace({
                 <ul className="list-disc pl-5 text-host-muted">
                   {snapshot.riskDetail.reasons.map((r) => <li key={r}>{r}</li>)}
                 </ul>
+                <div>{workspace.scoreAvailability.map((score) => (
+                  <span key={score.key} className="mr-3">
+                    {score.label} {score.value === null
+                      ? (score.status === "not_connected" ? "未接入" : "未知")
+                      : score.value}
+                  </span>
+                ))}</div>
                 <div>24h 尿量 {snapshot.urine24h === null ? "缺失"
                   : `${Math.round(snapshot.urine24h)} mL（覆盖 ${snapshot.urineCoverageHours}/${snapshot.urineExpectedHours}h）`}</div>
               </div>

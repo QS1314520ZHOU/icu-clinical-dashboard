@@ -111,7 +111,7 @@ export default function DepartmentBoard({
             {stats.operations.map((op) => (
               <div key={op.label} className="border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2 text-center">
                 <div className="text-[12px] text-host-muted">{op.label}</div>
-                <div className="text-[22px] font-bold tabular-nums">{op.count}</div>
+                <div className="text-[22px] font-bold tabular-nums">{op.count ?? "未知"}</div>
                 <div className="text-[12px] text-host-muted">{op.note}（人）</div>
               </div>
             ))}

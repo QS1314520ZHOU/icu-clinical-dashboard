@@ -7,6 +7,7 @@
  * 真实模式预警处置经后端回写为权威，Mongo 只存审计镜像；
  * 任一步失败明确报错，不假装成功或一致。
  */
+import { isDirtyDeptCode } from "../dept-code";
 import { ClinicalEngine } from "../clinical-engine";
 import {
   DatasourceUnavailableError, backendBaseUrl, clinicalApiKind, dataMode,
@@ -599,6 +600,14 @@ export function getAdapter(): ClinicalDataAdapter {
   const base = mode === "real" ? backendBaseUrl() : null;
   if (mode === "real" && !base) {
     throw new DatasourceUnavailableError(datasourceStatus());
+  }
+  if (mode === "real" && isDirtyDeptCode(process.env.CLINICAL_DEPT_CODE)) {
+    // 占位/脏科室串禁止作为科室范围查询上游（M4/M16），明确配置错误
+    throw new DatasourceUnavailableError({
+      mode: "real", state: "invalid", label: "数据源配置错误",
+      detail: "CLINICAL_DEPT_CODE 为占位/脏科室串，禁止作为科室范围，不回退演示数据",
+      backendConfigured: true, checkedAt: new Date().toISOString(),
+    });
   }
   const key = [
     mode, base ?? "", mode === "real" ? clinicalApiKind() : "",

@@ -12,6 +12,7 @@
  *   本层只透传质控层结论，不自算。
  */
 import type { Alert, RiskLevel } from "./types";
+import { cleanGroupLabel } from "./dept-code";
 
 export interface DepartmentPatientInput {
   patientId: string;
@@ -44,7 +45,10 @@ export interface DepartmentStats {
   pendingAlerts: number;
   alertsByLevel: Record<RiskLevel, number>;
   alertsByStatus: Record<string, number>;
-  operations: { label: string; count: number; note: string }[];
+  /** count=null 表示未接入/未知，不显 0（缺失≠无） */
+  operations: { label: string; count: number | null; note: string }[];
+  /** 医疗组缺失/占位脏值人数（标未知，不计入具名分组） */
+  unknownGroupPatients: number;
   groups: {
     group: string; patients: number; highRisk: number;
     sepsis: number; pendingAlerts: number; avgLosDays: number | null;
@@ -86,15 +90,24 @@ export function buildDepartmentStats(args: {
 
   const tagCount = (label: string) =>
     patients.filter((p) => p.tags.some((t) => t.label === label)).length;
+  const crrtCount = tagCount("CRRT");
   const operations = [
     { label: "有创机械通气", count: tagCount("通气"), note: "当前截面使用中" },
     { label: "血管活性药", count: tagCount("升压"), note: "当前截面使用中" },
-    { label: "CRRT", count: tagCount("CRRT"), note: "当前截面治疗中" },
+    // CRRT 专有治疗数据未接入（M11）：真实模式无记录时未知不显 0，
+    // 有标签记录时只作下限；演示派生照常计数。
+    mode === "demo"
+      ? { label: "CRRT", count: crrtCount, note: "当前截面治疗中" }
+      : crrtCount > 0
+        ? { label: "CRRT", count: crrtCount, note: "已记录下限，专有数据未接入" }
+        : { label: "CRRT", count: null, note: "专有数据未接入，未知" },
   ];
 
   const groupMap = new Map<string, DepartmentPatientInput[]>();
+  let unknownGroupPatients = 0;
   for (const p of patients) {
-    const group = p.medicalGroup ?? "医疗组未知";
+    const group = cleanGroupLabel(p.medicalGroup) ?? "医疗组未知";
+    if (group === "医疗组未知") unknownGroupPatients++;
     groupMap.set(group, [...(groupMap.get(group) ?? []), p]);
   }
   const groups = [...groupMap.entries()].map(([group, members]) => {
@@ -148,6 +161,7 @@ export function buildDepartmentStats(args: {
     alertsByLevel,
     alertsByStatus,
     operations,
+    unknownGroupPatients,
     groups,
     qualityNote: args.qualityNote,
   };

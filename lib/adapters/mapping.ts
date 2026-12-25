@@ -17,6 +17,7 @@ import type { ClinicalDataset } from "../clinical-engine";
 import {
   buildIdentityMappings, internalPatientId, internalStayId,
 } from "../identity";
+import { cleanGroupLabel, isDirtyDeptCode } from "../dept-code";
 import {
   METRICS, emptyDataQuality,
   type Alert, type BackendAssessment, type CardTag, type DataQuality,
@@ -76,6 +77,77 @@ export function validTime(value: unknown): string | null {
   // 1970 前后视为占位伪造时间，按未知处理
   if (!Number.isFinite(time) || time < Date.UTC(1980, 0, 1)) return null;
   return new Date(time).toISOString();
+}
+
+/**
+ * 在院状态分类（M4 防御，不擅自定在院权威口径）：
+ * - 明确非在科（invalid/拼写异常 invaild/wait_admitted）剔除计数，
+ *   不计入在科统计（审计：124 vs 127 差 3 人正是此类行）；
+ * - discharged 且有出科时间为历史住院保留；无出科时间无法归入当前
+ *   在科，剔除计数待上游核对；
+ * - admitted/wait_discharged/在科等已知在科保留；
+ * - 未知状态值（如 valid）保留展示但计数警告，不静默当在科或出科；
+ * - 无状态字段（Java 视图）不判定，维持上游列表口径。
+ */
+export type AdmissionStatusClass =
+  | "admitted" | "historical" | "non_admitted" | "unknown" | "absent";
+
+const NON_ADMITTED_STATUS = new Set([
+  "invalid", "invaild", "wait_admitted", "cancelled", "canceled", "void",
+]);
+const ADMITTED_STATUS = new Set([
+  "admitted", "wait_discharged", "in_icu", "in_hospital", "在科", "在院", "住院中",
+]);
+const DISCHARGED_STATUS = new Set(["discharged", "discharge", "已出科", "出科"]);
+
+export function classifyAdmissionStatus(
+  row: Json, dischargeTime: string | null,
+): AdmissionStatusClass {
+  const raw = str(row.status) ?? str(row.patientStatus)
+    ?? str(row.admissionStatus) ?? str(row.zyzt);
+  if (!raw) return "absent";
+  const status = raw.trim().toLowerCase();
+  if (NON_ADMITTED_STATUS.has(status)) return "non_admitted";
+  if (DISCHARGED_STATUS.has(status)) {
+    return dischargeTime ? "historical" : "non_admitted";
+  }
+  if (ADMITTED_STATUS.has(status)) return "admitted";
+  return "unknown";
+}
+
+/** 按状态分类计数并决定是否保留该行；剔除/未知均计数，不静默。 */
+function keepAdmissionRow(
+  row: Json, dischargeTime: string | null, quality: DataQuality,
+): boolean {
+  const cls = classifyAdmissionStatus(row, dischargeTime);
+  if (cls === "non_admitted") {
+    quality.droppedNonAdmittedRows++;
+    return false;
+  }
+  if (cls === "unknown") {
+    quality.unknownAdmissionStatusRows++;
+    if (!quality.warnings.some((w) => w.includes("在院状态无法识别"))) {
+      quality.warnings.push(
+        "存在在院状态无法识别的记录，已保留展示待上游确认口径，不擅自计入或剔除",
+      );
+    }
+  }
+  return true;
+}
+
+/** 入科时间：未来时间（>asOf+5min）按未知处理计数，不伪造住院时长 */
+function admitTimeOf(
+  value: unknown, asOf: Date, quality: DataQuality,
+): string | null {
+  const time = validTime(value);
+  if (time && new Date(time).getTime() > asOf.getTime() + 5 * 60_000) {
+    quality.droppedFutureTime++;
+    if (!quality.warnings.some((w) => w.includes("入科时间为未来时间"))) {
+      quality.warnings.push("入科时间为未来时间，已按未知处理，住院时长不计算");
+    }
+    return null;
+  }
+  return time;
 }
 
 /** 生理合理范围：超出视为数据异常剔除（不参与评分） */
@@ -217,6 +289,15 @@ function pushObservation(
   if (args.asOf && new Date(time).getTime() > args.asOf.getTime() + 5 * 60_000) {
     quality.droppedFutureTime++; return;
   }
+  // 异常早时间：早于入科（未知时以截面）5 年以上视为脏时间剔除计数
+  // （审计实测 collectTime 最小 2000-01-09 类），不参与评分/趋势。
+  const earlyBase = args.stay.admitTime
+    ? new Date(args.stay.admitTime).getTime()
+    : args.asOf?.getTime();
+  if (earlyBase !== undefined
+    && new Date(time).getTime() < earlyBase - 5 * 365 * 86400_000) {
+    quality.droppedInvalidTime++; return;
+  }
   const rawValue = num(args.valueRaw);
   if (rawValue === null) { quality.droppedInvalidValue++; return; }
   const verdict = qualityOf(args.row);
@@ -281,9 +362,18 @@ export function mapClinicalDataset(
   const ivRows = asArray(root.interventions ?? [], "interventions");
   const quality = emptyDataQuality();
   const reference = options.referenceTime ?? options.asOf ?? new Date();
+  // 未来时间剔除默认以当前时刻为截面，调用方未传 asOf 也不得放行未来观测
+  const asOf = options.asOf ?? reference;
 
   const patientByExt = new Map(patientRows.map((p) => [String(p.externalPatientId ?? ""), p]));
-  const mappings = buildIdentityMappings(stayRows.map((s) => ({
+  const rawStayPatientIds = new Set(
+    stayRows.map((s) => String(s.externalPatientId ?? "")),
+  );
+  const keptStayRows = stayRows.filter((s) => keepAdmissionRow(
+    { ...patientByExt.get(String(s.externalPatientId ?? "")), ...s },
+    validTime(s.dischargeTime), quality,
+  ));
+  const mappings = buildIdentityMappings(keptStayRows.map((s) => ({
     externalPatientId: String(s.externalPatientId ?? ""),
     externalStayId: str(s.externalStayId),
     mrn: str(patientByExt.get(String(s.externalPatientId ?? ""))?.mrn),
@@ -300,6 +390,9 @@ export function mapClinicalDataset(
   for (const p of patientRows) {
     const extId = String(p.externalPatientId ?? "");
     if (!mappings.some((m) => m.externalPatientId === extId)) {
+      // 住院行因明确非在科状态被剔除的患者不计入在科统计（已计数）；
+      // 原始响应本就无住院记录属契约破坏，仍拒绝映射。
+      if (rawStayPatientIds.has(extId)) continue;
       throw new Error(`患者 ${extId} 无对应住院记录，拒绝映射`);
     }
     const patientId = internalPatientId(extId);
@@ -320,9 +413,9 @@ export function mapClinicalDataset(
     });
   }
 
-  const stays: StayShell[] = stayRows.map((s, i) => {
+  const stays: StayShell[] = keptStayRows.map((s, i) => {
     const mapping = mappings[i];
-    const admitTime = validTime(s.admitTime);
+    const admitTime = admitTimeOf(s.admitTime, asOf, quality);
     if (!admitTime) quality.missingAdmitTime++;
     return {
       id: mapping.stayId, patientId: mapping.patientId,
@@ -342,7 +435,7 @@ export function mapClinicalDataset(
     const codeRaw = str(o.code);
     pushObservation(rawObs, quality, {
       stay, code: codeRaw && codeRaw in METRICS ? codeRaw as MetricCode : null,
-      timeRaw: o.time, valueRaw: o.value, unitRaw: o.unit, row: o, asOf: options.asOf,
+      timeRaw: o.time, valueRaw: o.value, unitRaw: o.unit, row: o, asOf,
     });
   }
 
@@ -354,6 +447,10 @@ export function mapClinicalDataset(
     if (!stay) { quality.linkageFailures++; return; }
     if (!type || !INTERVENTION_TYPES.includes(type) || !startTime) {
       quality.warnings.push("干预记录类型/开始时间非法，已剔除");
+      return;
+    }
+    if (new Date(startTime).getTime() > asOf.getTime() + 5 * 60_000) {
+      quality.droppedFutureTime++;
       return;
     }
     const endTime = validTime(iv.endTime);
@@ -384,9 +481,13 @@ export function mapClinicalDataset(
 export function mapPatientCardDashboard(
   body: unknown, totalBeds?: number, options: MappingOptions = {},
 ): ClinicalDataset {
-  const rows = asArray(body, "patients");
+  const allRows = asArray(body, "patients");
   const quality = emptyDataQuality();
   const reference = options.referenceTime ?? options.asOf ?? new Date();
+  const asOf = options.asOf ?? reference;
+  const rows = allRows.filter((p) => keepAdmissionRow(
+    p, validTime(p.dischargeTime) ?? validTime(p.icuDischargeTime), quality,
+  ));
   const mappings = buildIdentityMappings(rows.map((p) => ({
     externalPatientId: String(p.id ?? p.patientId ?? ""),
     externalStayId: str(p.patientId) ?? str(p.id),
@@ -433,12 +534,22 @@ export function mapPatientCardDashboard(
         diagnosis: str(p.clinicalDiagnosis) ?? str(p.admissionDiagnosis),
         mrn: str(p.mrn),
         bedDoctor: str(p.bedDoctor),
-        // patient_card Patient.medicalGroup（大交班分组）；缺失为 null 不默认分组
-        medicalGroup: str(p.medicalGroup),
+        // patient_card Patient.medicalGroup（大交班分组）；缺失/占位脏值为
+        // null 显示未知，不默认分组、不计入分组统计（M16）
+        medicalGroup: (() => {
+          const group = cleanGroupLabel(p.medicalGroup);
+          if (!group && str(p.medicalGroup)) quality.dirtyDeptRows++;
+          if (isDirtyDeptCode(p.deptCode ?? p.departmentCode)) {
+            quality.dirtyDeptRows++;
+          }
+          return group;
+        })(),
         cardTags: tags,
       });
     }
-    const admitTime = validTime(p.icuAdmissionTime) ?? validTime(p.admissionTime);
+    const admitTime = admitTimeOf(
+      validTime(p.icuAdmissionTime) ?? validTime(p.admissionTime), asOf, quality,
+    );
     if (!admitTime) quality.missingAdmitTime++;
     stays.push({
       id: mapping.stayId, patientId: mapping.patientId,
@@ -484,9 +595,16 @@ export function mapSepsisJavaDataset(
   observationsByPatient: Map<string, unknown>,
   options: MappingOptions = {},
 ): ClinicalDataset {
-  const rows = asArray(patientItems, "patients.items");
+  const allRows = asArray(patientItems, "patients.items");
   const quality = emptyDataQuality();
   const reference = options.referenceTime ?? options.asOf ?? new Date();
+  const asOf = options.asOf ?? reference;
+  const rows = allRows.filter((p) => {
+    if (isDirtyDeptCode(p.deptCode ?? p.departmentCode)) {
+      quality.dirtyDeptRows++;
+    }
+    return keepAdmissionRow(p, validTime(p.dischargedAt), quality);
+  });
   const mappings = buildIdentityMappings(rows.map((p) => ({
     externalPatientId: String(p.id ?? ""),
     externalStayId: str(p.encounterId),
@@ -516,7 +634,7 @@ export function mapSepsisJavaDataset(
         bedDoctor: str(p.bedDoctor),
       });
     }
-    const admitTime = validTime(p.admittedAt);
+    const admitTime = admitTimeOf(p.admittedAt, asOf, quality);
     if (!admitTime) quality.missingAdmitTime++;
     stays.push({
       id: mapping.stayId, patientId: mapping.patientId,
@@ -554,7 +672,7 @@ export function mapSepsisJavaDataset(
         stay,
         code: PARAMETER_CODE_MAP[String(o.parameterCode ?? "").toUpperCase()] ?? null,
         timeRaw: o.eventTime ?? o.time ?? o.observedAt,
-        valueRaw: o.value, unitRaw: o.unit, row: o, asOf: options.asOf,
+        valueRaw: o.value, unitRaw: o.unit, row: o, asOf,
       });
     }
   }

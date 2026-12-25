@@ -46,6 +46,7 @@
 | `/api/agent` | GET | 公开状态 | — | AI Provider 状态，不含患者数据 |
 | `/api/agent` | POST | 受保护写 | `agent:use` | 科室 + 患者/stay 范围；授权含 stayId 时服务端确认 patientId↔stayId 对应，Provider 只用已验证 stayId；mutation token 配置时叠加 |
 | `/api/datasource` | GET | 公开状态 | — | 模式/连接/联调状态，不含患者数据与地址密钥 |
+| `/api/health` | GET | 公开状态 | — | 部署配置完整性自检，只报配置项名与状态，不含患者数据、地址与令牌；配置不完整 503 |
 | `/api/host/session` | GET | 公开状态 | — | 调用方自身授权上下文状态，不回显令牌；真实模式带令牌时服务端验证 |
 | `/api/host/session` | POST/DELETE | DEMO 专用 | — | 仅 DEMO 切换模拟宿主预设；真实模式 403 |
 | `/api/host/permission` | POST | 受保护校验 | 请求体指定能力 | 科室（显式 deptCode 或资源科室，未知拒绝） |

@@ -241,6 +241,12 @@ export interface DataQuality {
   linkageFailures: number;
   /** 入库延迟超阈值观测数（保留使用，单独计数提示时效风险） */
   delayedObservations: number;
+  /** 明确非在科状态行（invalid/invaild/wait_admitted 等）已剔除计数，不计入在科统计 */
+  droppedNonAdmittedRows: number;
+  /** 在院状态值无法识别行（保留展示但计数警告，不擅自定在院口径） */
+  unknownAdmissionStatusRows: number;
+  /** 科室/医疗组占位脏值行（标未知，不计入科室分组统计） */
+  dirtyDeptRows: number;
   warnings: string[];
 }
 
@@ -251,7 +257,9 @@ export function emptyDataQuality(): DataQuality {
     suspectQuality: 0, duplicateObservations: 0, conflictingDuplicates: 0,
     assumedUnit: 0,
     missingAdmitTime: 0, missingAge: 0, missingSex: 0,
-    linkageFailures: 0, delayedObservations: 0, warnings: [],
+    linkageFailures: 0, delayedObservations: 0,
+    droppedNonAdmittedRows: 0, unknownAdmissionStatusRows: 0,
+    dirtyDeptRows: 0, warnings: [],
   };
 }
 

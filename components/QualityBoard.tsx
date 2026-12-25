@@ -122,6 +122,11 @@ export default function QualityBoard({
                         + (summary.candidateMode === "active" ? "（含待人工审核）" : "")
                       : "完整性/模式未返回")}
             </div>
+            {summary.dataQualityIssues.length > 0 && (
+              <p className="px-4 pb-3 text-[12.5px] font-semibold text-risk-warn">
+                数据质量问题：{summary.dataQualityIssues.join("；")}
+              </p>
+            )}
             {summary.missingFields.length > 0 && (
               <p className="px-4 pb-3 text-[12.5px] font-semibold text-risk-warn">
                 规则源未返回字段：{summary.missingFields.join("；")}

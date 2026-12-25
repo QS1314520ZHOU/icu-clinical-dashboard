@@ -49,6 +49,16 @@ export interface DataQualityReport {
   checkedAt: string;
   patientCount: number;
   observationCount: number;
+  /** 最新观测时间（数据时间）；无观测为 null，不以检查时间冒充 */
+  latestObservationTime: string | null;
+  /** 最新观测距截面的滞后分钟数；无观测为 null */
+  lagMinutes: number | null;
+  /**
+   * 新鲜度状态：current=最新观测在核心体征时效阈值内；
+   * stale=滞后超阈值（旧记录不冒充当前）；no_data=无观测无法判断。
+   */
+  freshnessState: "current" | "stale" | "no_data";
+  freshnessLabel: string;
   checks: DataQualityCheck[];
   /** 映射层剔除/降级计数（真实模式）；演示为 null */
   mapping: DataQuality | null;
@@ -262,9 +272,14 @@ export function checkMappingDrops(mapping: DataQuality | null): DataQualityCheck
   add("关联失败", mapping.linkageFailures);
   add("冲突重复", mapping.conflictingDuplicates);
   add("入库延迟", mapping.delayedObservations);
+  add("非在科状态剔除", mapping.droppedNonAdmittedRows);
+  add("在院状态未知", mapping.unknownAdmissionStatusRows);
+  add("科室脏值", mapping.dirtyDeptRows);
   add("单位假设", mapping.assumedUnit);
   const count = dropped + mapping.suspectQuality + mapping.linkageFailures
-    + mapping.conflictingDuplicates + mapping.delayedObservations;
+    + mapping.conflictingDuplicates + mapping.delayedObservations
+    + mapping.droppedNonAdmittedRows + mapping.unknownAdmissionStatusRows
+    + mapping.dirtyDeptRows;
   return {
     key: "mapping-drops", label: "映射剔除/降级",
     status: count === 0 ? "ok" : "warn",
@@ -309,11 +324,40 @@ export function buildDataQualityReport(input: DataQualityInput): DataQualityRepo
     state = "ok";
     label = "真实数据质量检查通过（不等于临床正常）";
   }
+  // 新鲜度标识：以最新观测时间为准，滞后超核心体征阈值（2h）标陈旧，
+  // 不把旧记录冒充当前数据（M5：源库滞后 31~39 天类场景）。
+  const latestObsMs = input.observations.length
+    ? input.observations.reduce(
+      (max, o) => Math.max(max, new Date(o.time).getTime()), -Infinity,
+    )
+    : null;
+  const lagMinutes = latestObsMs !== null && Number.isFinite(latestObsMs)
+    ? Math.max(0, Math.round((asOf.getTime() - latestObsMs) / 60_000))
+    : null;
+  const freshnessState: DataQualityReport["freshnessState"] =
+    lagMinutes === null ? "no_data"
+      : lagMinutes > FRESHNESS_MINUTES.hr ? "stale" : "current";
+  const freshnessLabel = freshnessState === "no_data"
+    ? "无观测，数据新鲜度未知"
+    : freshnessState === "stale"
+      ? `数据陈旧：最新观测滞后 ${lagMinutes} 分钟，不作当前值`
+      : `数据新鲜：最新观测滞后 ${lagMinutes} 分钟`;
+  if (input.mode === "real" && freshnessState === "stale"
+    && !issues.some((i) => i.includes("数据陈旧"))) {
+    issues.push(freshnessLabel);
+    if (state === "ok") {
+      state = "degraded";
+      label = "真实数据存在质量问题（见逐项检查）";
+    }
+  }
   return {
     mode: input.mode, state, label,
     asOf: asOf.toISOString(), checkedAt: new Date().toISOString(),
     patientCount: current.length,
     observationCount: input.observations.length,
+    latestObservationTime: latestObsMs !== null && Number.isFinite(latestObsMs)
+      ? new Date(latestObsMs).toISOString() : null,
+    lagMinutes, freshnessState, freshnessLabel,
     checks, mapping: input.mapping ?? null, issues,
   };
 }

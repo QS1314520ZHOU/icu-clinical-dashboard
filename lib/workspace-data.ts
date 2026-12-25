@@ -15,6 +15,7 @@ import type {
   Intervention, IcuStay, MetricCode, Patient, RiskLevel,
 } from "./types";
 import { METRICS } from "./types";
+import { cleanGroupLabel } from "./dept-code";
 
 export interface Point {
   hour: number; value: number;
@@ -119,6 +120,16 @@ export interface PatientWorkspace {
   };
   monitor: MonitorExtra;
   vent: VentSupport;
+  /**
+   * 评分可用性（M15）：GCS 有观测编码；RASS/疼痛/Braden 无观测编码与
+   * 接口，恒未知不伪造（不显 0、不默认正常）。
+   */
+  scoreAvailability: {
+    key: "gcs" | "rass" | "pain" | "braden";
+    label: string;
+    value: number | null;
+    status: "available" | "unknown" | "not_connected";
+  }[];
   priorStays: PriorStay[];
   /** 真实模式未接通项 / 演示模式说明，界面必须明示 */
   unavailable: string[];
@@ -594,6 +605,9 @@ export function buildWorkspace(input: WorkspaceInput): PatientWorkspace {
       "入量与非尿量出量接口未接入，仅显示尿量",
       "IBP/CVP/EtCO₂ 监护设备接口未接入",
       "非抗感染/血管活性药医嘱接口未接入",
+      "CRRT 专有治疗/剂量/时长数据未接入，未知不显无",
+      "RASS/疼痛/Braden 无观测编码与接口，未知不伪造",
+      "脓毒症/感染性休克结构化事件未接入，只认后端评估，资料不足显数据不足",
     ];
   return {
     mode: input.mode,
@@ -605,10 +619,32 @@ export function buildWorkspace(input: WorkspaceInput): PatientWorkspace {
       intake24, output24,
       balance24: intake24 !== null && output24 !== null ? intake24 - output24 : null,
       urine24: sum((f) => f.urine),
-      coverageHours: Math.min(24, recent.length * 4),
+      // 覆盖按实际有尿量记录的小时数计（稀疏记录不得按 4h 桶冒充满覆盖）；
+      // urine24 为实测合计，覆盖不足时不外推为完整 24h 量。
+      coverageHours: Math.min(24, new Set(
+        (input.series.urine ?? [])
+          .filter((pt) => pt.hour > input.latestHour - 24
+            && pt.hour <= input.latestHour)
+          .map((pt) => Math.floor(pt.hour)),
+      ).size),
     },
     monitor: buildMonitor(input),
     vent: buildVent(input),
+    scoreAvailability: [
+      (() => {
+        // GCS 缺失显未知，禁止默认 15 分；截面后观测不取
+        const points = (input.series.gcs ?? [])
+          .filter((pt) => pt.hour <= input.latestHour);
+        const value = points.length ? points[points.length - 1].value : null;
+        return {
+          key: "gcs" as const, label: "GCS", value,
+          status: value === null ? "unknown" as const : "available" as const,
+        };
+      })(),
+      { key: "rass" as const, label: "RASS", value: null, status: "not_connected" as const },
+      { key: "pain" as const, label: "疼痛", value: null, status: "not_connected" as const },
+      { key: "braden" as const, label: "Braden", value: null, status: "not_connected" as const },
+    ],
     priorStays: buildPriorStays(input),
     unavailable,
   };
@@ -719,7 +755,7 @@ export function computeOverviewStats(
 ): OverviewStats {
   const groups = new Map<string, { group: string; count: number; highRisk: number }>();
   for (const item of items) {
-    const group = item.medicalGroup ?? "医疗组未知";
+    const group = cleanGroupLabel(item.medicalGroup) ?? "医疗组未知";
     const entry = groups.get(group) ?? { group, count: 0, highRisk: 0 };
     entry.count += 1;
     if (item.risk === "high") entry.highRisk += 1;

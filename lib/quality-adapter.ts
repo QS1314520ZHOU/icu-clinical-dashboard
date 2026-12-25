@@ -27,6 +27,7 @@ import {
   reconcileIcu05Aggregate, summarizeIcu05Cases,
 } from "./icu05-denominator";
 import { timeoutEnvMs } from "./datasource";
+import { cleanGroupLabel, isDirtyDeptCode } from "./dept-code";
 
 export interface QualityPatientRow {
   patientId: string | null;
@@ -106,6 +107,18 @@ export interface QualitySummary {
   rate: number | null;
   rateSuppressed: boolean;
   rateNote: string;
+  /**
+   * 完成率状态（明确区分，不把不可评估显 0%）：
+   * ok=严格分项齐全可展示；not_evaluable_zero_denominator=分母 0 不可评估；
+   * incomplete_breakdown=分项不全/无 ruleVersion 抑制；
+   * legacy_unverified=旧响应无 formal_* 严格分项，口径未证实；
+   * data_quality_violation=脏 dept_code/零分母违规行等源表缺陷抑制；
+   * demo=演示派生。
+   */
+  rateStatus: "ok" | "not_evaluable_zero_denominator" | "incomplete_breakdown"
+    | "legacy_unverified" | "data_quality_violation" | "demo";
+  /** 源表质量缺陷（脏 dept_code、零分母写 0% 等），与缺失字段区分 */
+  dataQualityIssues: string[];
   patients: QualityPatientRow[];
   bundleItems: QualityBundleItem[];
   trend: QualityTrendPoint[];
@@ -278,6 +291,47 @@ export function mapQualitySummary(args: {
   const periodLabel = pickStr(detailRoot, ["period", "periodLabel", "month", "range"])
     ?? (icu05Row ? pickStr(icu05Row, ["period"]) : null)
     ?? "统计周期未返回";
+
+  // 源表质量缺陷检测（M3 审计实测）：脏 dept_code 汇总行、零分母写 0%
+  // 违规行、data_available=false 仍带数值。命中即抑制完成率并明示，
+  // 不把不可评估显 0%、脏科室行不计入正式统计。
+  const dataQualityIssues: string[] = [];
+  const rowDeptCode = icu05Row
+    ? str(icu05Row.dept_code) ?? str(icu05Row.deptCode) : null;
+  const dirtyDept = isDirtyDeptCode(rowDeptCode);
+  if (dirtyDept) {
+    dataQualityIssues.push(
+      "dept_code 为占位/脏科室串（汇总行科室归属不可信），该行不计入正式统计，抑制完成率",
+    );
+  }
+  const rowDenominator = icu05Row ? num(icu05Row.denominator) : null;
+  const rowValue = icu05Row ? num(icu05Row.value) : null;
+  const rowDataAvailable = icu05Row
+    ? (typeof icu05Row.data_available === "boolean"
+      ? icu05Row.data_available
+      : typeof icu05Row.dataAvailable === "boolean"
+        ? icu05Row.dataAvailable : null)
+    : null;
+  const zeroDenominatorViolation = rowDenominator === 0
+    && rowValue !== null && rowDataAvailable === true;
+  if (zeroDenominatorViolation) {
+    dataQualityIssues.push(
+      "源表违规行：denominator=0 且 value 已写数值、data_available=true，"
+      + "不可评估被写成完成率，已抑制不显 0%",
+    );
+  }
+  if (rowDataAvailable === false && rowValue !== null) {
+    dataQualityIssues.push(
+      "源表 data_available=false 仍带完成率数值，已抑制",
+    );
+  }
+  const hasFormalBreakdown = hasPassthrough
+    || diag(["formal_included_count", "formalIncludedCount"]) !== null;
+  if (!hasFormalBreakdown) {
+    dataQualityIssues.push(
+      "规则源未返回 formal_* 严格分项，无法证实分母已排除 pending_review",
+    );
+  }
 
   const patientRows = pickArray(detailRoot, [
     "patients", "cases", "details", "items", "rows",
@@ -466,7 +520,8 @@ export function mapQualitySummary(args: {
       completedIncludesPending: null,
     });
     return {
-      group: str(row.group) ?? str(row.medicalGroup) ?? str(row.name) ?? "医疗组未知",
+      group: cleanGroupLabel(row.group) ?? cleanGroupLabel(row.medicalGroup)
+        ?? cleanGroupLabel(row.name) ?? "医疗组未知",
       denominator: gRec.denominator,
       completed: gRec.completed,
       pendingReview: gPending,
@@ -479,13 +534,47 @@ export function mapQualitySummary(args: {
     .filter((p) => p.issue)
     .map((p) => `${p.bed ?? "床位未知"} ${p.name ?? "姓名未知"}：${p.issue}`);
 
+  // 完成率状态汇总：源表缺陷/无 ruleVersion 优先抑制，其次分项不全，
+  // 旧响应无 formal_* 标口径未证实（shadow 旧口径率保留但明示）。
+  let rate = strict ? strict.rate : reconciled.rate;
+  let rateSuppressed = strict ? strict.rateSuppressed : reconciled.rateSuppressed;
+  let rateNote = strict ? strict.rateNote : reconciled.rateNote;
+  let denominator = strict ? strict.denominator : reconciled.denominator;
+  let completed = strict ? strict.completed : reconciled.completed;
+  let incomplete = strict ? strict.incomplete : reconciled.incomplete;
+  let rateStatus: QualitySummary["rateStatus"];
+  const denominatorZero = denominator === 0
+    || (strict !== null && strict.denominator === 0);
+  if (dirtyDept || rowDataAvailable === false) {
+    rate = null; rateSuppressed = true;
+    denominator = null; completed = null; incomplete = null;
+    rateStatus = "data_quality_violation";
+    rateNote = "完成率暂不展示：源表科室归属/数据可用标记异常（见数据质量问题）";
+  } else if (zeroDenominatorViolation || denominatorZero) {
+    rate = null;
+    rateStatus = "not_evaluable_zero_denominator";
+    rateNote = "正式分母为 0，完成率不可评估（不等于质量达标，不显 0%）";
+  } else if (hasPassthrough && !ruleVersion) {
+    // 严格分项齐全但无规则版本：完成率不可追溯，抑制（M3）
+    rate = null; rateSuppressed = true;
+    rateStatus = "incomplete_breakdown";
+    rateNote = "完成率暂不展示：规则源未返回 ruleVersion，完成率不可追溯";
+  } else if (rateSuppressed || rate === null) {
+    rateStatus = "incomplete_breakdown";
+  } else if (!hasFormalBreakdown) {
+    rateStatus = "legacy_unverified";
+    rateNote += "（旧响应无 formal_* 严格分项，口径未证实）";
+  } else {
+    rateStatus = "ok";
+  }
+
   return {
     source: "quality-dashboard",
     ruleVersion,
     periodLabel,
-    denominator: strict ? strict.denominator : reconciled.denominator,
-    completed: strict ? strict.completed : reconciled.completed,
-    incomplete: strict ? strict.incomplete : reconciled.incomplete,
+    denominator,
+    completed,
+    incomplete,
     pendingReview: strict ? strict.pendingReview : reconciled.pendingReview,
     notEvaluable: strict ? strict.notEvaluable : reconciled.notEvaluable,
     missingData: strict ? strict.missingData : reconciled.missingData,
@@ -497,9 +586,11 @@ export function mapQualitySummary(args: {
     denominatorComplete,
     denominatorBasis: strict ? strict.basis : reconciled.basis,
     excluded: reconciled.excluded,
-    rate: strict ? strict.rate : reconciled.rate,
-    rateSuppressed: strict ? strict.rateSuppressed : reconciled.rateSuppressed,
-    rateNote: strict ? strict.rateNote : reconciled.rateNote,
+    rate,
+    rateSuppressed,
+    rateNote,
+    rateStatus,
+    dataQualityIssues,
     patients,
     bundleItems,
     trend,
@@ -774,6 +865,8 @@ export function buildDemoQuality(
     rate: currentRate,
     rateSuppressed: false,
     rateNote: "演示数据，非正式统计；pending_review 不进分母",
+    rateStatus: "demo",
+    dataQualityIssues: [],
     patients,
     bundleItems,
     trend,
