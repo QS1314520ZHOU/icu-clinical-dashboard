@@ -118,3 +118,17 @@ pending 单列，不对上游二次计算临床判定。
 科室范围、quality 服务地址与周期口径、Mongo 可达实例、
 后端字段补齐确认（年龄性别诊断/升压药剂量/感染事件时序）、
 评估 GET 副作用调用口径、ICU-05 本体分母与版本透传改造确认。
+
+
+## 更新（第二轮 quality 本体改造）
+
+quality 本体已实现严格口径分项透传（`scoring/strict_denominator.py`
+唯一计算，人工排除后计数）：`strictDenominator` 只含
+high_probability/probable 且完成状态可判定者，`pendingReview` 单列，
+`notEvaluable`（未知状态/完成状态未知）与 `dataMissing`（状态缺失）
+单列，`rawDenominator`=严格分母+待复核+不可评估+数据缺失，
+`denominatorComplete=false` 时正式完成率抑制，分母为 0 时
+`formalRate=null` 不返回 0.0，`ruleVersion` 透传。active 模式旧字段
+`num/den/val` 已切严格口径；诊断计数仍为人工排除前口径保留兼容。
+历史预聚合行无严格分项，须重建后齐全；真实联调仍未完成，
+仍禁止启用 `DATA_MODE=real`。
