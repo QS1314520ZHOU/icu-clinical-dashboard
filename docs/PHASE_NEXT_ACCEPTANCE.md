@@ -64,3 +64,16 @@
   `quality.png`、`alerts.png`。
 - 框架完成与真实联调分开算；第三阶段清单见 FEATURE_CHECKLIST.md 文末。
 - 仍不能安全启用 DATA_MODE=real，继续禁用。
+
+## 剩余功能补齐轮（2026-12-25 追加）
+
+- 三处修复：数据质量四状态文案（no_data 不显无异常）、页脚 DEMO/REAL
+  动态、41b06dc 精简审查（未知/无数据/不可评估/未接入/模型未启用区分，
+  恢复器官总分下限等必需提示，AI 摘要姓名床位缺失不再显 null）。
+- 五项功能：历史住院选择器、图表 Tooltip、打印、实时推送框架（SSE+
+  DEMO 模拟事件）、宿主授权框架（iframe+postMessage 版本化协议、
+  origin/source 校验、后端验证边界、科室范围、DEMO 模拟宿主；
+  不做 SSO/独立登录/自建用户角色科室体系）。
+- 六类缺失测试补齐；AI Provider 与风险模型状态框架 DEMO 可验证。
+- 测试与构建、生产实测、截图见本轮提交与 FEATURE_CHECKLIST.md。
+- 真实联调仍未完成，继续禁止启用 DATA_MODE=real。

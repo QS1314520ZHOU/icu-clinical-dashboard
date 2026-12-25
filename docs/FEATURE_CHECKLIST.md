@@ -1,108 +1,75 @@
-# 功能清单（框架完成度盘点）
+# 功能清单（完整功能框架盘点）
 
-> 盘点基准：`73c59e7`（157 测试）起，本轮框架补齐后复核。
-> 核实方式：逐模块对代码、路由、测试文件核对，不凭文档宣称。
-> 框架完成率与真实联调分开计算；第六类（真实环境未接入）不计入框架未完成，
-> 单列第三阶段联调清单。`DATA_MODE=real` 继续禁用，未启用。
+> 基准：`41b06dc` 起本轮补齐后复核，逐模块对代码与测试核实。
+> 框架完成与真实联调分开算；`DATA_MODE=real` 继续禁用。
+> **认证口径（定版）**：不需要 SSO、独立登录、自建用户/角色/科室权限管理。
+> 身份与权限由 ICU 宿主确认，Dashboard iframe 嵌入宿主，
+> `window.postMessage` 为唯一集成模式；后端验证宿主授权后放行写操作，
+> GET 按宿主科室范围限制。DEMO 用明确标识的模拟宿主。
 
-## 一、已完成且测试通过（18）
+## 一、已实现且测试通过（23）
+
+原 18 项（评分/脓毒症规则/临床回归/ICU-05 严格分母/真实映射与身份/
+适配器契约/Java 适配 fixture/Mongo 假仓储/工作台派生/质控科室风险 AI
+时间轴派生/种子/路由契约/DEMO-REAL 隔离/总览卡片/预警中心/回放/
+边界页/Mock 登记）全部保留，证据见各测试文件；本轮新增 5 项：
 
 | 模块 | 证据 |
 |---|---|
-| SOFA/qSOFA 评分与缺失/完整性 | `lib/sofa.ts`，`tests/sofa.test.ts` 17 |
-| 脓毒症规则（培养-抗菌配对、基线/峰值 SOFA、尿量覆盖） | `lib/sepsis.ts`，`tests/sepsis.test.ts` 13 |
-| 临床回归（升压药剂量缺失≠0、未知≠未用、时效） | `tests/clinical-regression.test.ts` 23 |
-| ICU-05 严格分母（pending 不进分母、排除后算、null 带状态、版本） | `lib/icu05-denominator.ts`，`tests/icu05-rules.test.ts` 20 |
-| 真实数据映射/身份映射/冲突拒绝/分页并发 | `lib/adapters/mapping.ts`、`lib/identity.ts`，`tests/real-data-mapping.test.ts` 27 |
-| 适配器契约（三形态、403/超时不回退、Agent 未配置） | `tests/adapter-contract.test.ts` 10 |
-| Java sepsis 适配（fixture：分页、ward-priority、models/status） | `tests/round3.test.ts` 16 |
-| Mongo 仓储（假仓储：版本并发、镜像、演示/真实分库校验） | `tests/mongo.test.ts` 11 |
-| 患者工作台派生（检验/器官/出入量/检查/时间轴） | `lib/workspace-data.ts`，`tests/workspace.test.ts` 12 |
-| 质控演示/科室聚合/风险任务/AI 工作区/时间轴事件 | `tests/platform-phase2.test.ts` 15 |
-| 种子数据完整性 | `tests/seed.test.ts` 5 |
-| 路由层契约（参数校验/分页排序/错误码/原因必填/深链不换人/403 不掩盖） | `tests/framework.test.ts` 10（本轮新增） |
-| DEMO/REAL 隔离（real 未配置 503 零种子泄漏） | 适配层 + 生产实测（见验收文档） |
-| 总览卡片（patient_card 骨架、筛选/检索/排序/刷新、空床） | `components/OverviewBoard.tsx` + 页面实测 |
-| 预警中心（筛选/排序/分页/处置原因/刷新失败显错/截断提示） | `components/AlertsBoard.tsx` + 路由测试 |
-| 回放（演示相对小时 + 真实绝对 asOf、竞态防护、失败显错） | `components/ReplayBoard.tsx` + 页面实测 |
-| 加载/错误/404 边界 | `app/loading.tsx`、`app/error.tsx`、`app/not-found.tsx` |
-| Mock 统一登记与来源标识 | `lib/mock-registry.ts`、`Alert.origin` |
+| 历史住院选择器（当前/历史区分、深链 stay、全页签切换不串数据、Mock 三人多次入科、真实不支持明示） | `lib/seed.ts`、`lib/repository.ts`、`components/PatientWorkspace.tsx`，`tests/history-print-chart.test.ts` |
+| 图表 Tooltip（指标/数值/单位/采集时间/来源/状态、异常突出、缺失断线不绘 0） | `components/SeriesChart.tsx`、`TrendChart.tsx`、`lib/chart-tooltip.ts`，同上测试 |
+| 打印（工作台打印区、导航按钮筛选隐藏、时间来源 DEMO 标识、非正式病历页眉） | `lib/print-report.ts`、`app/globals.css` print 样式，同上测试 |
+| 实时推送框架（统一事件、SSE Provider 抽象、DEMO 模拟事件、断线重连/去重/状态、真实未接入明示、不轮询冒充） | `lib/realtime.ts`、`app/api/realtime/stream`、`components/RealtimeStatus.tsx`，`tests/realtime-ai.test.ts` |
+| 宿主授权框架（postMessage 版本化协议、origin/source/结构/大小/重复/过期校验、后端验证边界、科室范围、DEMO 模拟宿主、会话过期清上下文） | `lib/host-bridge.ts`、`lib/host-session.ts`、`components/HostBridge.tsx`，`tests/host-bridge.test.ts` |
 
-## 二、已完成缺测试（6）
+另：数据质量四状态文案（ok 检查通过/degraded 存在问题/no_data 无在科
+无法检查/demo 演示自检，no_data 不显无异常）`tests/data-quality-display.test.ts`；
+页脚 DEMO/REAL 动态文案；AI Provider（未配置/失败/超时/正常、DEMO 模拟
+标明、来源与人工审核、不自动医嘱）与风险模型状态（未启用/无法评估/
+正常、规则与 ML 分开）`tests/realtime-ai.test.ts`。
+
+## 二、已实现但缺测试（1）
 
 | 模块 | 缺口 |
 |---|---|
-| 监护/检验/器官/脓毒症/风险/AI/时间轴页面交互 | 有业务逻辑与空/未知状态，无组件级自动化测试（靠生产实测+截图） |
-| 患者工作台 15 页签交互 | 派生层有测试，页签切换/深链无组件测试 |
-| 质控/科室页面 | 服务装配有测试，页面渲染无组件测试 |
-| 数据质量接口 `/api/data-quality` | 有实现，无路由测试 |
-| 部门/风险/时间轴/回放接口 | 有实现与参数校验，部分无路由测试 |
-| 写操作令牌守卫 `DASHBOARD_MUTATION_TOKEN` | 已实现，未加自动化测试 |
+| 页面点击交互（页签点击、筛选点击、回放播放） | 无 DOM 测试库；已补 SSR 渲染、深链 initialTab、逻辑与路由测试，点击路径靠生产实测与截图 |
 
-## 三、只有页面缺业务逻辑（0）
+原六类缺测试已补齐：七类 Board 空/未知/不完整渲染、工作台 15 页签
+深链、质控科室渲染、`/api/data-quality`、department/risk/timeline/replay
+路由、mutation token 守卫（叠加于宿主授权，非用户体系）。
 
-本轮清零：无效深链患者不再静默换人；AI 未配置表单禁用且切患者清状态；
-未知参考范围不再显示正常；检验「只看异常」对培养/影像禁用并说明；
-风险计数与筛选口径一致；工作台外链保留患者上下文。
+## 三、尚未开发（0）
+
+原五项（历史 stay/Tooltip/打印/实时推送/认证）已按上表实现；
+其中认证按定版改为宿主授权框架，不做 SSO/独立登录/自建角色管理。
 
 ## 四、只有后端缺前端入口（2）
 
 | 模块 | 说明 |
 |---|---|
-| `/api/patients/[id]/observations`、`/scores` | 接口齐全（分页/排序/校验），前端经服务端装配取数，无独立调试页 |
-| `/api/datasource`、`/api/data-quality` | 状态已在页眉/总览展示，无独立运维页 |
+| `/api/patients/[id]/observations`、`/scores` | 接口齐全，前端经服务端装配取数，无独立调试页 |
+| `/api/datasource`、`/api/data-quality`、`/api/host/session` | 状态已在顶栏/总览展示，无独立运维页 |
 
-## 五、尚未开发（5）
+## 五、需要真实环境联调（不计入框架完成率）
 
-| 模块 | 说明 |
+- Java 后端地址、宿主授权校验接口（HOST_AUTH_VERIFY_URL）与令牌传递方式、
+  允许嵌入的宿主 origin（HOST_ALLOWED_ORIGINS）、科室范围实测
+- quality 地址/周期、严格分母版部署与历史预聚合重建核对
+- 可达 MongoDB、索引与重启恢复；补液实际执行量字段确认
+- Java 字段补齐、assessment GET 副作用口径、K1/MAP 对账、mvn 复跑
+- 真实推送服务（WebSocket/SSE）地址与事件契约；真实 AI/模型服务
+- 授权测试患者全链路追溯与一致性验证；完成前禁止启用 `DATA_MODE=real`
+
+## 六、暂时无法实现及原因
+
+| 事项 | 原因 |
 |---|---|
-| 统一认证/SSO/角色×科室权限 | 现仅可选写操作令牌守卫；正式认证属第三阶段，禁止冒充已完成 |
-| 历史 stay 选择器 | 身份映射支持多次入科，界面只能看当前 stay 与历史提示 |
-| 图表悬停明细 | 趋势图有最新值/时间/过期标识，无逐点 tooltip |
-| 打印样式 | 未做 |
-| 实时推送（WebSocket/SSE） | 现为手动刷新；真实环境接入时再定 |
+| 真实历史 stay 查询 | Java 接口未支持指定 encounter，界面明示能力限制，待后端加参数 |
+| 真实推送/AI/模型已配置路径 | 服务未提供；框架与 DEMO 模拟已备，未配置明示 |
+| 宿主授权真实校验 | 宿主校验接口未接通；真实写操作拒绝，不凭前端声明放行 |
 
-## 六、真实环境未接入无法验证（第三阶段，不计入框架完成率）
+## 历史记录
 
-见文末第三阶段联调清单。框架侧适配器、映射、异常、来源标识、
-Mock/真实隔离均已备好并以 fixture/假仓储验证；真实链路未走通。
-
-## 本轮补齐的缺口
-
-1. 深链患者不存在明确报错，不再静默换成第一位患者（7 个页面）。
-2. AI 切患者清问答、竞态防护、未配置禁用表单。
-3. 未知参考范围显示「参考未知，不判定」；检查状态未知不再默认绿色。
-4. 时间轴真实深链区间初始化、游标不取未来评分、生命体征带时间/过期。
-5. 风险计数口径与筛选一致；任务格跨患者可点；模型状态文案修正。
-6. 工作台风险/时间轴/AI 外链保留患者上下文；患者 ID 链接统一编码。
-7. API 统一错误码、未知参数 400、hour/asOf 冲突 400、稳定排序、
-   observations/timeline 分页、alerts 排序参数、quality period 参数。
-8. 预警解除/忽略必填原因并贯通审计；handledBy/问题/上下文类型与长度校验。
-9. 真实预警接口仅 404 降级本地规则并标 `origin=local-rule`，
-   403/超时/5xx 上抛不掩盖；后端预警标 `origin=backend`。
-10. 数据源未探活不声称已连接；非法 URL/kind/超时配置明确报错；
-    datasource 接口状态码与状态一致；质控上游状态码透传；
-    risk 模型状态错误不再吞成「模型未启用」。
-11. 适配器进程级单例（缓存生效）；姓名/床位/诊断缺失为 null 并中文展示
-    「姓名未知/床位未知/诊断未知」，不再伪造「未命名」/空串。
-12. 总览待处理预警数与卡片口径一致；详情干预/预警按截面截断防未来泄漏；
-    孤儿 stay 不崩总览；总览手动刷新；患者选择器检索与风险点。
-13. 回放真实模式绝对 asOf 选择、竞态/失败/空状态；图表过滤非有限点并排序；
-    监护异常事件截断提示；预警刷新失败显错与截断提示。
-14. 加载/错误/404 边界页；Mock 统一登记；写操作可选令牌守卫。
-
-## 第三阶段联调清单（独立，不混入框架完成率）
-
-- [ ] Java 后端部署地址与 DOCTOR 角色令牌获取方式
-- [ ] 科室范围与患者级令牌权限实测
-- [ ] quality 服务地址、统计周期口径、严格分母版部署与历史预聚合重建核对
-- [ ] 可达 MongoDB 实例与只读连接方式、索引创建与重启恢复验证
-- [ ] 补液实际执行量字段/集合确认（医嘱≠执行、缺失≠0）
-- [ ] Java 字段补齐确认：年龄/性别/诊断/住院号/责任医生、升压药剂量、
-      呼吸支持区间、培养/抗菌事件时序、检验编码集、尿量语义
-- [ ] assessment GET 副作用调用频率与落盘预警口径确认
-- [ ] K1 回退规则与 MAP/确认门最终对账；Java 18 项新测试 `mvn test` 复跑
-- [ ] 授权测试患者全链路：真实源 → Java 计算 → quality 统计 → 看板展示，
-      每步可追溯原始数据与计算过程
-- [ ] 统一认证/SSO/角色×科室权限接入
-- [ ] 真实数据一致性验证完成后，才评估启用 `DATA_MODE=real`（当前禁止）
+此前六类计数（18/6/0/2/5/第三阶段单列）为框架补齐轮口径，
+其中「统一认证/SSO/角色×科室权限」一项已按宿主授权定版改写，
+不再作为待开发项；其余历史结论保留在 PHASE_NEXT_ACCEPTANCE.md。
