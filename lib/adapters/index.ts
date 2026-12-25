@@ -29,6 +29,9 @@ import { createHash } from "node:crypto";
 import { stableHash } from "../identity";
 import type { Alert, AlertStatus, BackendAssessment, ModelStatus } from "../types";
 import {
+  buildDataQualityReport, type DataQualityReport,
+} from "../data-quality";
+import {
   mapBackendAssessment, mapClinicalDataset, mapModelStatus,
   mapPatientCardDashboard, mapSepsisJavaAlerts, mapSepsisJavaDataset,
   unwrapEnvelope,
@@ -84,6 +87,8 @@ export interface ClinicalDataAdapter {
   getAlerts(filter: { status?: string; level?: string; asOf?: Date }): Promise<Alert[]>;
   updateAlertStatus(id: string, status: AlertStatus, actor: string): Promise<Alert | null>;
   maxHour(): Promise<number>;
+  /** 数据质量报告：演示标 DEMO 自检；真实无数据明确 no_data 不造数 */
+  getDataQualityReport(): Promise<DataQualityReport>;
   getBackendAssessment?(patientId: string): Promise<BackendAssessment | null>;
   getModelStatus?(): Promise<ModelStatus | null>;
 }
@@ -166,6 +171,23 @@ class DemoAdapter implements ClinicalDataAdapter {
     }
   }
   async maxHour() { return LATEST_HOUR; }
+  async getDataQualityReport(): Promise<DataQualityReport> {
+    await this.ensure();
+    const { demoEngine } = await import("../repository");
+    const dataset = demoEngine().dataset;
+    // 演示截面以种子最新观测时刻为 asOf，避免把演示数据误报陈旧
+    const latest = dataset.observations.reduce(
+      (max, o) => Math.max(max, new Date(o.time).getTime()), 0,
+    );
+    return buildDataQualityReport({
+      mode: "demo",
+      patients: dataset.patients, stays: dataset.stays,
+      observations: dataset.observations,
+      interventions: dataset.interventions,
+      mapping: null,
+      asOf: latest ? new Date(latest) : new Date(),
+    });
+  }
 }
 
 export class HttpClinicalAdapter implements ClinicalDataAdapter {
@@ -430,6 +452,19 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
   async getModelStatus(): Promise<ModelStatus | null> {
     const { engine } = await this.loadEngine();
     return engine.dataset.modelStatus ?? null;
+  }
+
+  async getDataQualityReport(): Promise<DataQualityReport> {
+    const { engine } = await this.loadEngine();
+    const dataset = engine.dataset;
+    return buildDataQualityReport({
+      mode: "real",
+      patients: dataset.patients, stays: dataset.stays,
+      observations: dataset.observations,
+      interventions: dataset.interventions,
+      mapping: dataset.dataQuality ?? null,
+      asOf: new Date(),
+    });
   }
 
   async getObservations(patientId: string, query: {

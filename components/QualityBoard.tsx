@@ -113,11 +113,15 @@ export default function QualityBoard({
               {stat("数据缺失", numText(summary.missingData),
                 "单独统计，不判阴性")}
               {stat("不纳入", numText(summary.excluded))}
-              {!demo && stat("规则源原始分母", numText(summary.sourceDenominator),
-                summary.candidateMode
-                  ? `candidate_mode=${summary.candidateMode}`
-                    + (summary.candidateMode === "active" ? "（含 pending_review）" : "")
-                  : "模式未返回")}
+              {!demo && stat("规则源原始分母", numText(summary.rawDenominator ?? summary.sourceDenominator),
+                summary.denominatorComplete === true
+                  ? "透传分项齐全（denominatorComplete=true，人工排除后严格口径）"
+                  : summary.denominatorComplete === false
+                    ? "透传分项不全（denominatorComplete=false），完成率抑制"
+                    : summary.candidateMode
+                      ? `candidate_mode=${summary.candidateMode}`
+                        + (summary.candidateMode === "active" ? "（含 pending_review）" : "")
+                      : "透传完整性/模式未返回")}
             </div>
             {summary.missingFields.length > 0 && (
               <p className="px-4 pb-3 text-[12.5px] font-semibold text-risk-warn">

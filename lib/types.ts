@@ -103,6 +103,22 @@ export interface Observation {
   source: "seed" | "mimic" | "real" | "fixture";
   /** 质量状态：ok 正常；suspect 待确认（不参与评分）；缺省视为 ok */
   quality?: "ok" | "suspect";
+  /** 原始值（单位换算前）；与 value（标准化值）并存可追溯，缺省=未保留 */
+  rawValue?: number | null;
+  /** 原始单位原文；null=上游未给单位（按标准单位假设并计数） */
+  rawUnit?: string | null;
+  /** 原始时间原文（时区/格式未改写）；time 为标准化 ISO */
+  rawTime?: string | null;
+  /** 来源系统原文（如 Java 后端 sourceSystem）；未知为 null，不编造 */
+  sourceSystem?: string | null;
+  /** 来源记录标识原文（sourceRecordId）；未知为 null */
+  sourceRecordId?: string | null;
+  /** 上游原始参数编码（如 MAP_IBP/CREA）；未知为 null */
+  sourceParameterCode?: string | null;
+  /** 入库/报告时间（ingestTime/reportedAt 标准化 ISO）；未知为 null */
+  ingestTime?: string | null;
+  /** 采集到入库延迟分钟（ingest-event）；任一时间缺失为 null，不按 0 */
+  delayMinutes?: number | null;
 }
 
 export type InterventionType =
@@ -210,10 +226,16 @@ export interface DataQuality {
   droppedQuality: number;
   suspectQuality: number;
   duplicateObservations: number;
+  /** 同键重复但数值/单位冲突（取最后一条并计数，不静默覆盖） */
+  conflictingDuplicates: number;
   assumedUnit: number;
   missingAdmitTime: number;
   missingAge: number;
   missingSex: number;
+  /** 关联失败：观测/干预找不到对应患者住院，已剔除计数 */
+  linkageFailures: number;
+  /** 入库延迟超阈值观测数（保留使用，单独计数提示时效风险） */
+  delayedObservations: number;
   warnings: string[];
 }
 
@@ -221,8 +243,10 @@ export function emptyDataQuality(): DataQuality {
   return {
     droppedUnknownCode: 0, droppedUnknownUnit: 0, droppedInvalidValue: 0,
     droppedInvalidTime: 0, droppedFutureTime: 0, droppedQuality: 0,
-    suspectQuality: 0, duplicateObservations: 0, assumedUnit: 0,
-    missingAdmitTime: 0, missingAge: 0, missingSex: 0, warnings: [],
+    suspectQuality: 0, duplicateObservations: 0, conflictingDuplicates: 0,
+    assumedUnit: 0,
+    missingAdmitTime: 0, missingAge: 0, missingSex: 0,
+    linkageFailures: 0, delayedObservations: 0, warnings: [],
   };
 }
 

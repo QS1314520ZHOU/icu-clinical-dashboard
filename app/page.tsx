@@ -3,13 +3,21 @@ import DataUnavailable from "@/components/DataUnavailable";
 import { getAdapter } from "@/lib/adapters";
 import { DatasourceUnavailableError } from "@/lib/datasource";
 import { computeOverviewStats } from "@/lib/workspace-data";
+import { backendBaseUrl, dataMode } from "@/lib/datasource";
+import { buildIntegrationStatus } from "@/lib/integration-status";
+import { qualityConfigured } from "@/lib/quality-adapter";
+import type { DataQualityReport } from "@/lib/data-quality";
 
 export const dynamic = "force-dynamic";
 
 export default async function OverviewPage() {
   let overview;
+  let qualityReport: DataQualityReport | null = null;
   try {
-    overview = await getAdapter().getOverview();
+    const adapter = getAdapter();
+    overview = await adapter.getOverview();
+    // 数据质量报告与总览同源（适配器缓存），失败不掩盖总览但明示未知
+    qualityReport = await adapter.getDataQualityReport().catch(() => null);
   } catch (error) {
     if (error instanceof DatasourceUnavailableError) {
       return <DataUnavailable status={error.status} />;
@@ -107,6 +115,29 @@ export default async function OverviewPage() {
           ))}
           <span className="ml-auto text-host-muted">床位状态（占用/空闲）与患者状态（风险等级）在卡片上分开标注</span>
         </div>
+      </div>
+      <div className="panel mb-3 px-4 py-2 text-[13px] leading-6">
+        <span className="font-semibold">
+          数据质量{overview.datasource.mode === "demo" ? "（DEMO 自检）" : ""}：
+        </span>
+        {qualityReport
+          ? <span>{qualityReport.label}
+            {qualityReport.issues.length
+              ? ` · ${qualityReport.issues.slice(0, 3).join("；")}`
+              : " · 逐项检查无异常提示"}
+            {qualityReport.state === "no_data" ? " · 无数据不造数" : ""}
+          </span>
+          : <span>数据质量报告暂不可用（未知，不按正常处理）</span>}
+        <span className="ml-4 font-semibold">联调状态：</span>
+        <span>
+          {buildIntegrationStatus({
+            mode: dataMode(),
+            clinicalConfigured: backendBaseUrl() !== null,
+            qualityConfigured: qualityConfigured(),
+            clinicalProbe: overview.datasource.state === "connected" ? "ok" : "unknown",
+            qualityProbe: "unknown",
+          }).map((item) => `${item.label}=${item.stateLabel}`).join(" · ")}
+        </span>
       </div>
       <OverviewBoard cards={cards} emptyBeds={stats.emptyBeds} />
     </div>

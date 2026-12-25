@@ -5,10 +5,13 @@
  * pending_review 不进正式分母、单独统计、不混入完成率。
  * - 候选/Bundle 判定认规则源，本文件不做临床判定；只按
  *   lib/icu05-denominator.ts 单一模块做口径区隔算术。
- * - 现行 quality 代码 CANDIDATE_ENGINE_MODE=active 使 pending_review
- *   实际计入其分母、分子为分母子集（K-01 本体待改）；dashboard 依据
- *   规则源返回的 candidate_mode 与分项计数区隔严格分母/完成数，
- *   分项不足无法区隔时抑制完成率并说明缺字段，禁止冒充。
+ * - 新透传契约（quality 线新增，人工排除后严格口径）：strictDenominator、
+ *   formalCompleted、formalIncomplete、pendingReview、notEvaluable、
+ *   dataMissing、rawDenominator、denominatorComplete、ruleVersion。
+ *   denominatorComplete=true 且分项齐全自洽时直接展示严格完成率，
+ *   不对上游二次计算临床判定；分项不全/不一致时抑制并说明。
+ * - 旧响应无透传字段时回退旧区隔逻辑：依据 candidate_mode 与分项计数
+ *   区隔严格分母/完成数，分项不足抑制完成率，禁止冒充。
  * - Java 移植版分叉（K-02）见差异表，患者级展示带规则版本不混算。
  * - quality API 未见鉴权（K-09）：只允许服务端转发（本文件仅在
  *   Server Component / Route Handler 中调用），浏览器不直连；
@@ -84,6 +87,13 @@ export interface QualitySummary {
   sourceCompleted: number | null;
   /** 规则源候选模式 active/shadow，未返回为 null */
   candidateMode: string | null;
+  /** 规则源原始分母（新透传 rawDenominator，人工排除后严格口径的原始基数）；未返回 null */
+  rawDenominator: number | null;
+  /**
+   * 新透传分项是否齐全（denominatorComplete）：true=可展示严格完成率；
+   * false=分项不全抑制；null=规则源未返回该字段（走旧区隔逻辑）。
+   */
+  denominatorComplete: boolean | null;
   /** 严格口径区隔依据 */
   denominatorBasis: string;
   /** 不纳入（not_candidate / 排除） */
@@ -106,9 +116,11 @@ export interface QualitySummary {
 
 export const K01_CONFLICT_NOTICE =
   "严格口径（已定）：pending_review（待人工审核）不进正式分母、单独统计、"
-  + "不混入完成率。icu-quality-dashboard 现行代码 CANDIDATE_ENGINE_MODE=active "
-  + "仍将 pending_review 计入其分母（summary.py _compute_icu05 / db.py，K-01 本体待改），"
-  + "本页依据规则源返回的分项计数区隔严格分母；分项不足时抑制完成率并说明缺字段。"
+  + "不混入完成率。规则源新透传分项（strictDenominator/formalCompleted/"
+  + "formalIncomplete/pendingReview/notEvaluable/dataMissing/rawDenominator/"
+  + "denominatorComplete/ruleVersion，人工排除后口径）齐全时本页直接展示严格完成率，"
+  + "不对上游二次计算临床判定；分项不全（denominatorComplete=false 或字段缺失）时"
+  + "抑制完成率并说明缺字段。旧响应无透传字段时按分项计数区隔、不足同样抑制。"
   + "Java 移植版分叉（K-02）见 docs/CLINICAL_RULES_UNIFICATION.md 差异表。";
 
 export function qualityConfigured(): boolean {
@@ -173,6 +185,19 @@ function pickStr(root: unknown, keys: string[], depth = 0): string | null {
   return null;
 }
 
+function pickBool(root: unknown, keys: string[], depth = 0): boolean | null {
+  const record = asRecord(root);
+  if (!record || depth > 3) return null;
+  for (const key of keys) {
+    if (typeof record[key] === "boolean") return record[key] as boolean;
+  }
+  for (const value of Object.values(record)) {
+    const found = pickBool(value, keys, depth + 1);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
 function pickArray(root: unknown, keys: string[]): Json[] {
   const record = asRecord(root);
   if (!record) return [];
@@ -218,8 +243,22 @@ export function mapQualitySummary(args: {
   const diag = (keys: string[]) =>
     pickNum(detailRoot, keys) ?? (icu05Row ? pickNum(icu05Row, keys) : null)
     ?? (indicatorsRoot ? pickNum(indicatorsRoot, keys) : null);
+  const diagBool = (keys: string[]) =>
+    pickBool(detailRoot, keys) ?? (icu05Row ? pickBool(icu05Row, keys) : null)
+    ?? (indicatorsRoot ? pickBool(indicatorsRoot, keys) : null);
 
-  const sourceDenominator = diag(["denominator", "formalDenominator", "denom", "den", "totalCases", "caseCount"]);
+  // 新透传契约（人工排除后严格口径）：任一标志字段出现即按新契约处理，
+  // 不与旧区隔混算；分项不全/不一致抑制完成率。
+  const denominatorComplete = diagBool(["denominatorComplete", "denominator_complete"]);
+  const strictDenominator = diag(["strictDenominator", "strict_denominator"]);
+  const formalCompleted = diag(["formalCompleted", "formal_completed"]);
+  const formalIncomplete = diag(["formalIncomplete", "formal_incomplete"]);
+  const rawDenominator = diag(["rawDenominator", "raw_denominator", "raw_den"]);
+  const hasPassthrough = denominatorComplete !== null
+    || strictDenominator !== null || formalCompleted !== null;
+
+  const sourceDenominator = rawDenominator
+    ?? diag(["denominator", "formalDenominator", "denom", "den", "totalCases", "caseCount"]);
   const sourceCompleted = diag(["numerator", "completed", "completedCount", "metCount", "passCount", "num"]);
   const pendingReview = diag(["pendingReview", "pending_review", "pendingReviewCount", "pending_review_count", "shadowPendingReview"]);
   const excluded = diag(["excluded", "excludedCount", "notCandidate", "not_candidate", "not_candidate_count", "exclusions"]);
@@ -291,18 +330,97 @@ export function mapQualitySummary(args: {
       : mode === "shadow" ? false : null,
     pendingCompleted,
   });
-  missingFields.push(...reconciled.missingFields);
-  if (mode === "active" && excludedDen !== 0 && confirmed === null) {
-    missingFields.push(
-      "人工排除后分项计数（pending/high/probable 为排除前计数，"
-      + "正式分母为排除后口径，无排除后分项无法精确区隔严格分母）",
-    );
+  // 新透传严格口径解析：只展示上游分项，不二次计算临床判定；
+  // 仅做自洽性校验（完成+未完成=严格分母），不一致抑制比率。
+  interface StrictResult {
+    denominator: number | null; completed: number | null;
+    incomplete: number | null; pendingReview: number | null;
+    notEvaluable: number | null; missingData: number | null;
+    rate: number | null; rateSuppressed: boolean; rateNote: string;
+    basis: string;
   }
-  if (notEvaluable === null) {
-    missingFields.push("不可评估数（规则源未单独返回 undetermined 分项）");
-  }
-  if (missingData === null) {
-    missingFields.push("数据缺失数（规则源未单独返回）");
+  let strict: StrictResult | null = null;
+  if (hasPassthrough) {
+    const counts: [string, number | null][] = [
+      ["strictDenominator", strictDenominator],
+      ["formalCompleted", formalCompleted],
+      ["formalIncomplete", formalIncomplete],
+      ["pendingReview", pendingReview],
+      ["notEvaluable", notEvaluable],
+      ["dataMissing", missingData],
+      ["rawDenominator", rawDenominator],
+    ];
+    const invalid = counts.filter(([, v]) =>
+      v !== null && (!Number.isInteger(v) || v < 0)).map(([k]) => k);
+    const absent = counts.filter(([, v]) => v === null).map(([k]) => k);
+    const basis = "规则源新透传严格口径（人工排除后）：pending_review 单独统计不进分母";
+    if (denominatorComplete !== true) {
+      missingFields.push(
+        "严格口径分项不全（denominatorComplete 未为 true"
+        + (absent.length ? `，缺 ${absent.join("/")}` : "") + "），抑制完成率",
+      );
+      strict = {
+        denominator: null, completed: null, incomplete: null,
+        pendingReview, notEvaluable, missingData,
+        rate: null, rateSuppressed: true,
+        rateNote: "完成率暂不展示：规则源严格口径分项不全（denominatorComplete≠true）",
+        basis,
+      };
+    } else if (absent.length || invalid.length) {
+      missingFields.push(
+        `透传分项与 denominatorComplete=true 不一致（缺 ${absent.join("/") || "无"}`
+        + `${invalid.length ? `；非法计数 ${invalid.join("/")}` : ""}），抑制完成率`,
+      );
+      strict = {
+        denominator: null, completed: null, incomplete: null,
+        pendingReview, notEvaluable, missingData,
+        rate: null, rateSuppressed: true,
+        rateNote: "完成率暂不展示：透传分项缺失/非法，与 denominatorComplete 不一致",
+        basis,
+      };
+    } else if (formalCompleted! + formalIncomplete! !== strictDenominator) {
+      missingFields.push(
+        "透传分项不一致：formalCompleted+formalIncomplete≠strictDenominator，抑制完成率",
+      );
+      strict = {
+        denominator: strictDenominator, completed: formalCompleted,
+        incomplete: formalIncomplete, pendingReview, notEvaluable, missingData,
+        rate: null, rateSuppressed: true,
+        rateNote: "完成率暂不展示：透传分项计数不一致，待规则源核对",
+        basis,
+      };
+    } else if (strictDenominator === 0) {
+      strict = {
+        denominator: 0, completed: formalCompleted,
+        incomplete: formalIncomplete, pendingReview, notEvaluable, missingData,
+        rate: null, rateSuppressed: false,
+        rateNote: "正式分母为 0，完成率不可评估（不等于质量达标）",
+        basis,
+      };
+    } else {
+      strict = {
+        denominator: strictDenominator, completed: formalCompleted,
+        incomplete: formalIncomplete, pendingReview, notEvaluable, missingData,
+        rate: Math.round((formalCompleted! / strictDenominator!) * 1000) / 10,
+        rateSuppressed: false,
+        rateNote: "严格口径：pending_review 不进正式分母、单独统计（规则源透传分项）",
+        basis,
+      };
+    }
+  } else {
+    missingFields.push(...reconciled.missingFields);
+    if (mode === "active" && excludedDen !== 0 && confirmed === null) {
+      missingFields.push(
+        "人工排除后分项计数（pending/high/probable 为排除前计数，"
+        + "正式分母为排除后口径，无排除后分项无法精确区隔严格分母）",
+      );
+    }
+    if (notEvaluable === null) {
+      missingFields.push("不可评估数（规则源未单独返回 undetermined 分项）");
+    }
+    if (missingData === null) {
+      missingFields.push("数据缺失数（规则源未单独返回）");
+    }
   }
   if (!ruleVersion) missingFields.push("规则版本（规则源未返回，版本不可追溯）");
 
@@ -370,21 +488,23 @@ export function mapQualitySummary(args: {
     source: "quality-dashboard",
     ruleVersion,
     periodLabel,
-    denominator: reconciled.denominator,
-    completed: reconciled.completed,
-    incomplete: reconciled.incomplete,
-    pendingReview: reconciled.pendingReview,
-    notEvaluable: reconciled.notEvaluable,
-    missingData: reconciled.missingData,
-    unknownCompletion: reconciled.unknownCompletion,
+    denominator: strict ? strict.denominator : reconciled.denominator,
+    completed: strict ? strict.completed : reconciled.completed,
+    incomplete: strict ? strict.incomplete : reconciled.incomplete,
+    pendingReview: strict ? strict.pendingReview : reconciled.pendingReview,
+    notEvaluable: strict ? strict.notEvaluable : reconciled.notEvaluable,
+    missingData: strict ? strict.missingData : reconciled.missingData,
+    unknownCompletion: strict ? null : reconciled.unknownCompletion,
     sourceDenominator,
-    sourceCompleted,
+    sourceCompleted: strict ? strict.completed : sourceCompleted,
     candidateMode,
-    denominatorBasis: reconciled.basis,
+    rawDenominator,
+    denominatorComplete,
+    denominatorBasis: strict ? strict.basis : reconciled.basis,
     excluded: reconciled.excluded,
-    rate: reconciled.rate,
-    rateSuppressed: reconciled.rateSuppressed,
-    rateNote: reconciled.rateNote,
+    rate: strict ? strict.rate : reconciled.rate,
+    rateSuppressed: strict ? strict.rateSuppressed : reconciled.rateSuppressed,
+    rateNote: strict ? strict.rateNote : reconciled.rateNote,
     patients,
     bundleItems,
     trend,
@@ -647,9 +767,11 @@ export function buildDemoQuality(
     notEvaluable: demoCounts.notEvaluable,
     missingData: demoCounts.missingData,
     unknownCompletion: demoCounts.unknownCompletion,
-    sourceDenominator: denominator,
+    sourceDenominator: denominator + pendingReview + excluded,
     sourceCompleted: completed,
     candidateMode: null,
+    rawDenominator: denominator + pendingReview + excluded,
+    denominatorComplete: true,
     denominatorBasis: "DEMO 派生按严格口径演示：confirmed 进分母，pending_review 单独统计",
     excluded,
     rate: currentRate,

@@ -7,7 +7,11 @@
  * - 未知参数编码、未知单位、质量作废、非法/未来时间、超出
  *   生理合理范围的值：剔除并计入 dataQuality，禁止静默当正常值；
  * - 单位换算集中在 convertUnit，未知单位不猜；
- * - 同一患者多次入科多 stay 并存，患者去重。
+ * - 同一患者多次入科多 stay 并存，患者去重；
+ * - 原始值/单位/时间原文与来源标识保留（rawValue/rawUnit/rawTime/
+ *   sourceSystem/sourceRecordId），标准化值并存；关联失败、冲突重复、
+ *   入库延迟分别计数（linkageFailures/conflictingDuplicates/
+ *   delayedObservations），缺失不伪装正常。
  */
 import type { ClinicalDataset } from "../clinical-engine";
 import {
@@ -104,18 +108,21 @@ export function convertUnit(
       "µmol/l": (v) => v / 17.1, "mmol/l": (v) => v / 0.0171,
     },
     lactate: { "mg/dl": (v) => v / 9.01 },
-    temp: { "°f": (v) => ((v - 32) * 5) / 9, "f": (v) => ((v - 32) * 5) / 9 },
+    temp: { "°f": (v) => ((v - 32) * 5) / 9, "f": (v) => ((v - 32) * 5) / 9,
+      "°c": (v) => v, "c": (v) => v, "℃": (v) => v },
     fio2: { "fraction": (v) => v * 100, "1": (v) => v * 100 },
     spo2: { "fraction": (v) => v * 100 },
-    urine: { "l/h": (v) => v * 1000, "ml/24h": (v) => v / 24 },
+    // URINE_OUTPUT 上游单位 ml 为小时尿量（Java HourlyUrineAssessment 按小时桶判定）
+    urine: { "l/h": (v) => v * 1000, "ml/24h": (v) => v / 24, "ml": (v) => v },
     pfRatio: { "kpa": (v) => v * 7.50062 },
     sbp: { "kpa": (v) => v * 7.50062 },
     dbp: { "kpa": (v) => v * 7.50062 },
     map: { "kpa": (v) => v * 7.50062 },
-    platelets: { "10^3/ul": (v) => v, "10^3/µl": (v) => v, "k/ul": (v) => v },
+    platelets: { "10^3/ul": (v) => v, "10^3/µl": (v) => v, "k/ul": (v) => v,
+      "10^9/l": (v) => v, "×10^9/l": (v) => v, "x10^9/l": (v) => v },
     hr: { "/min": (v) => v, "次/分": (v) => v },
     rr: { "次/分": (v) => v, "bpm": (v) => v },
-    gcs: { "分": (v) => v, "points": (v) => v },
+    gcs: { "分": (v) => v, "points": (v) => v, "score": (v) => v },
   };
   const convert = table[code]?.[unit];
   if (convert) return convert(value);
@@ -130,6 +137,8 @@ type QualityVerdict = "ok" | "suspect" | "drop";
 export function qualityOf(row: Json): QualityVerdict {
   // Java 后端 clinicalUse=context_only 的观测只作上下文，不参与评分
   if (String(row.clinicalUse ?? "") === "context_only") return "suspect";
+  // 住院归属待核对（encounterLinkStatus=unconfirmed）：关联不确定，不参与评分
+  if (String(row.encounterLinkStatus ?? "") === "unconfirmed") return "suspect";
   const raw = String(
     row.quality ?? row.qualityStatus ?? row.status ?? row.validity ?? "",
   ).trim().toLowerCase();
@@ -172,14 +181,29 @@ function finalizeObservations(
   const byKey = new Map<string, Observation>();
   for (const obs of raw) {
     const key = `${obs.stayId}|${obs.code}|${obs.time}`;
-    if (byKey.has(key)) quality.duplicateObservations++;
+    const prev = byKey.get(key);
+    if (prev) {
+      quality.duplicateObservations++;
+      // 同键数值冲突不得静默覆盖：计数并警告，仍取最后一条（上游修正语义待确认）
+      if (prev.value !== obs.value || prev.rawUnit !== obs.rawUnit) {
+        quality.conflictingDuplicates++;
+      }
+    }
     byKey.set(key, obs); // 重复观测取最后一条并计数
+  }
+  if (quality.conflictingDuplicates > 0) {
+    quality.warnings.push(
+      `同患者同指标同时刻数值冲突 ${quality.conflictingDuplicates} 条，已取最后一条，待上游核对`,
+    );
   }
   return [...byKey.values()].sort(
     (a, b) => a.stayId.localeCompare(b.stayId)
       || new Date(a.time).getTime() - new Date(b.time).getTime(),
   );
 }
+
+/** 入库延迟计数阈值（分钟）：超过计 delayedObservations，观测仍保留并标注 delayMinutes */
+export const DELAYED_INGEST_MINUTES = 360;
 
 function pushObservation(
   out: Observation[], quality: DataQuality, args: {
@@ -197,16 +221,37 @@ function pushObservation(
   if (rawValue === null) { quality.droppedInvalidValue++; return; }
   const verdict = qualityOf(args.row);
   if (verdict === "drop") { quality.droppedQuality++; return; }
-  const value = convertUnit(args.code, rawValue, str(args.unitRaw), quality);
+  const rawUnit = str(args.unitRaw);
+  const value = convertUnit(args.code, rawValue, rawUnit, quality);
   if (value === null) { quality.droppedUnknownUnit++; return; }
   const [lo, hi] = PLAUSIBLE[args.code];
   if (value < lo || value > hi) { quality.droppedInvalidValue++; return; }
   if (verdict === "suspect") quality.suspectQuality++;
+  if (args.row.simulated === true
+    && !quality.warnings.some((w) => w.includes("simulated"))) {
+    quality.warnings.push("上游观测标记 simulated=true（模拟数据），真实模式须核对数据源，禁止当真实患者数据");
+  }
+  // 溯源：原始值/单位/时间原文与来源标识保留，标准化值并存（缺失为 null，不编造）
+  const ingestTime = validTime(args.row.ingestTime)
+    ?? validTime(args.row.reportedAt) ?? validTime(args.row.sampledAt);
+  const delayMinutes = ingestTime
+    ? Math.round((new Date(ingestTime).getTime() - new Date(time).getTime()) / 60_000)
+    : null;
+  if (delayMinutes !== null && delayMinutes > DELAYED_INGEST_MINUTES) {
+    quality.delayedObservations++;
+  }
   out.push({
     stayId: args.stay.id, code: args.code,
     hour: hourForTime(args.stay.admitTime, time),
     time, value, unit: METRICS[args.code].unit, source: "real",
     quality: verdict,
+    rawValue, rawUnit,
+    rawTime: str(args.timeRaw),
+    sourceSystem: str(args.row.sourceSystem) ?? str(args.row.source_system),
+    sourceRecordId: str(args.row.sourceRecordId) ?? str(args.row.source_record_id),
+    sourceParameterCode: str(args.row.sourceParameterCode)
+      ?? str(args.row.parameterCode) ?? str(args.row.code),
+    ingestTime, delayMinutes,
   });
 }
 
@@ -293,7 +338,7 @@ export function mapClinicalDataset(
   const rawObs: Observation[] = [];
   for (const o of obsRows) {
     const stay = stayByKey.get(str(o.externalStayId) ?? "");
-    if (!stay) { quality.droppedInvalidValue++; continue; }
+    if (!stay) { quality.linkageFailures++; continue; }
     const codeRaw = str(o.code);
     pushObservation(rawObs, quality, {
       stay, code: codeRaw && codeRaw in METRICS ? codeRaw as MetricCode : null,
@@ -306,8 +351,9 @@ export function mapClinicalDataset(
     const stay = stayByKey.get(str(iv.externalStayId) ?? "");
     const type = str(iv.type) as InterventionType | null;
     const startTime = validTime(iv.startTime);
-    if (!stay || !type || !INTERVENTION_TYPES.includes(type) || !startTime) {
-      quality.warnings.push("干预记录标识/类型/开始时间非法，已剔除");
+    if (!stay) { quality.linkageFailures++; return; }
+    if (!type || !INTERVENTION_TYPES.includes(type) || !startTime) {
+      quality.warnings.push("干预记录类型/开始时间非法，已剔除");
       return;
     }
     const endTime = validTime(iv.endTime);
@@ -387,6 +433,8 @@ export function mapPatientCardDashboard(
         diagnosis: str(p.clinicalDiagnosis) ?? str(p.admissionDiagnosis) ?? "",
         mrn: str(p.mrn),
         bedDoctor: str(p.bedDoctor),
+        // patient_card Patient.medicalGroup（大交班分组）；缺失为 null 不默认分组
+        medicalGroup: str(p.medicalGroup),
         cardTags: tags,
       });
     }
@@ -499,7 +547,7 @@ export function mapSepsisJavaDataset(
   const rawObs: Observation[] = [];
   for (const [externalPatientId, body] of observationsByPatient) {
     const stay = currentStayByPatient.get(externalPatientId);
-    if (!stay) continue;
+    if (!stay) { quality.linkageFailures++; continue; }
     const items = asArray((unwrapEnvelope(body) as Json)?.items ?? [], "clinical-data.items");
     for (const o of items) {
       pushObservation(rawObs, quality, {

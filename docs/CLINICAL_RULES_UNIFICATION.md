@@ -92,6 +92,15 @@ quality 全历史对账；对账前保持本地口径标注，不冒充正式规
 
 ## 真实数据接口映射清单（只列可证实内容）
 
+逐字段映射（来源系统/集合接口/字段名/类型/单位/时间字段/关联键/
+空值含义/是否已在代码使用）、数据质量机制与逐域联调状态见
+`docs/REAL_DATA_MAPPING.md`（与 `lib/integration-status.ts` 注册表一致）。
+quality 新透传契约（strictDenominator/formalCompleted/formalIncomplete/
+pendingReview/notEvaluable/dataMissing/rawDenominator/
+denominatorComplete/ruleVersion，人工排除后严格口径）dashboard 已对齐：
+分项齐全展示严格完成率，分项不全/不一致抑制，分母 0 不可评估，
+pending 单列，不对上游二次计算临床判定。
+
 | 数据 | 来源（已核实） | 关联键 | 单位/时间 | 缺失/异常/延迟/重复策略 |
 |---|---|---|---|---|
 | 患者基本信息 | Java `GET /api/v1/patients`（无年龄性别诊断住院号责任医生） | patientId/encounterId | admittedAt 可 null | 缺失显示未知；入科未知不参与时间轴 |
