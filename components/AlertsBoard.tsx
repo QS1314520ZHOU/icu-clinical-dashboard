@@ -14,6 +14,8 @@ import {
   type Alert, type AlertStatus, type RiskLevel,
 } from "@/lib/types";
 import { formatDateTime } from "./clinical-panels";
+import { useHostAuthorization } from "./HostBridge";
+import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import {
   ALERT_TYPE_LABEL, LIFECYCLE_FILTERS, STATUS_TO_LIFECYCLE,
   alertSourceLabel, dispositionReason, escalationHint,
@@ -36,6 +38,7 @@ export default function AlertsBoard({
   /** 截面时间（演示锚点截面/真实当前时间），待升级派生以此为 now */
   asOfTime?: string | null;
 }) {
+  const { grantToken } = useHostAuthorization();
   const [alerts, setAlerts] = useState<Alert[]>(initial);
   const [lifecycle, setLifecycle] = useState<LifecycleFilter>("all");
   const [level, setLevel] = useState<string>("all");
@@ -116,7 +119,10 @@ export default function AlertsBoard({
     try {
       const res = await fetch(`/api/alerts/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(grantToken ? { [HOST_GRANT_HEADER]: grantToken } : {}),
+        },
         body: JSON.stringify({ status, reason }),
       });
       if (!res.ok) {

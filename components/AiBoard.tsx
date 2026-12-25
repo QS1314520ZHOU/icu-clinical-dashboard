@@ -15,6 +15,8 @@ import {
   AI_QUERY_ENTRIES, buildAgentContext, buildAiSections,
   type AiWorkspaceInput,
 } from "@/lib/ai-workspace";
+import { useHostAuthorization } from "./HostBridge";
+import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 
 const PRESET_QUESTIONS = [
   "请结合当前数据概述该患者主要风险与待复核事项",
@@ -32,6 +34,7 @@ interface AskState {
 
 export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode, agent } = bundle;
+  const { grantToken } = useHostAuthorization();
   const [question, setQuestion] = useState(PRESET_QUESTIONS[0]);
   const [ask, setAsk] = useState<AskState>({ status: "idle" });
   // 切患者必须清掉上一位患者的问答，防跨患者残留误读
@@ -96,7 +99,10 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
     try {
       const res = await fetch("/api/agent", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(grantToken ? { [HOST_GRANT_HEADER]: grantToken } : {}),
+        },
         body: JSON.stringify({
           patientId: patient.id,
           question: question.trim(),

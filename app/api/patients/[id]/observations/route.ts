@@ -19,7 +19,7 @@ export async function GET(
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return badRequest("患者 id 不合法");
   const query = request.nextUrl.searchParams;
   const unknown = unknownParams(query,
-    ["code", "from", "to", "granularity", "fromTime", "toTime", "page", "size"]);
+    ["code", "from", "to", "granularity", "fromTime", "toTime", "page", "size", "stay"]);
   if (unknown) return badRequest(`未知参数：${unknown}`);
   const page = parsePage(query.get("page"), 0);
   const size = parsePage(query.get("size"), 500);
@@ -47,15 +47,19 @@ export async function GET(
     if (fromTime && toTime && fromTime > toTime) {
       return badRequest("fromTime 不能晚于 toTime");
     }
+    const stayId = query.get("stay") ?? undefined;
+    if (stayId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(stayId)) {
+      return badRequest("stay 不合法");
+    }
     const observations = await adapter.getObservations(id, {
-      code, from, to: Math.min(to, maxHour), granularity,
+      code, from, to: Math.min(to, maxHour), granularity, stayId,
       fromTime: fromTime ?? undefined, toTime: toTime ?? undefined,
     });
     if (!observations) return NextResponse.json({ error: "患者不存在", code: "not_found" }, { status: 404 });
     const sorted = [...observations].sort((a, b) =>
       a.hour - b.hour || a.code.localeCompare(b.code));
     return NextResponse.json({
-      patientId: id, count: Math.min(size, Math.max(0, sorted.length - page * size)),
+      patientId: id, stayId: stayId ?? null, count: Math.min(size, Math.max(0, sorted.length - page * size)),
       total: sorted.length, page, size, granularity,
       observations: sorted.slice(page * size, page * size + size),
       datasource: await adapter.status(),

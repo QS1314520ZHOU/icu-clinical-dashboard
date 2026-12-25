@@ -240,3 +240,24 @@ describe("并发请求结果一致", () => {
     }
   });
 });
+
+describe("历史 stay API 参数", () => {
+  it("详情/评分/观测按 stay 切换，无效 stay 404", async () => {
+    const { GET: detailGET } = await import("@/app/api/patients/[id]/route");
+    const { GET: scoresGET } = await import("@/app/api/patients/[id]/scores/route");
+    const { GET: obsGET } = await import("@/app/api/patients/[id]/observations/route");
+    const params = Promise.resolve({ id: "p04" });
+    const detail = await detailGET(req("/api/patients/p04?stay=s04-h1"), { params });
+    expect(detail.status).toBe(200);
+    expect((await detail.json()).stay.id).toBe("s04-h1");
+    const scores = await scoresGET(req("/api/patients/p04/scores?stay=s04-h1"), { params });
+    expect(scores.status).toBe(200);
+    expect((await scores.json()).stayId).toBe("s04-h1");
+    const obs = await obsGET(req("/api/patients/p04/observations?stay=s04-h1&code=hr"), { params });
+    expect(obs.status).toBe(200);
+    const obsBody = await obs.json();
+    expect(obsBody.observations.every((o: { stayId: string }) => o.stayId === "s04-h1")).toBe(true);
+    const bad = await detailGET(req("/api/patients/p04?stay=s01"), { params });
+    expect(bad.status).toBe(404);
+  });
+});
