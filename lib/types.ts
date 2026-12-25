@@ -53,8 +53,8 @@ export interface CardTag {
 export interface Patient {
   id: string;
   name: string;
-  age: number;
-  sex: "男" | "女";
+  age: number | null;
+  sex: "男" | "女" | "未知";
   diagnosis: string;
   /** 诊疗号（真实模式适配器映射；演示模式无此字段不显示） */
   mrn?: string | null;
@@ -176,4 +176,6 @@ export interface Alert {
   escalatedHour?: number | null;
   episodeHour?: number | null;
   history?: AlertHistoryEntry[];
+  /** 后端乐观锁版本（Java 后端预警回写 expectedVersion） */
+  version?: number;
 }

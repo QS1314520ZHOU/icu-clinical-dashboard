@@ -194,3 +194,133 @@ export function mapPatientCardDashboard(body: unknown, totalBeds?: number): Clin
     anchorTime: null, vasoKnown: false, ventilationKnown: false,
   };
 }
+
+/**
+ * icu-sepsis-intelligence Java 后端映射（/api/v1，Envelope 信封）。
+ * 患者视图只有 label/bed/department/admittedAt（脱敏），年龄性别诊断
+ * 不编造；观测 parameterCode 按后端 ClinicalRules/PatientContextBuilder
+ * 的编码表映射，肌酐/胆红素做 μmol/L → mg/dL 单位换算。
+ */
+export function unwrapEnvelope(body: unknown): unknown {
+  const root = body as Json;
+  if (root && typeof root === "object" && "data" in root && "code" in root) {
+    if (root.code !== "OK") throw new Error(`后端返回错误：${String(root.message ?? root.code)}`);
+    return root.data;
+  }
+  return body;
+}
+
+const PARAMETER_CODE_MAP: Record<string, MetricCode> = {
+  HR: "hr", SBP: "sbp", SBP_IBP: "sbp", SBP_NIBP: "sbp",
+  MAP: "map", MAP_IBP: "map", MAP_NIBP: "map",
+  RR: "rr", SPO2: "spo2", TEMP: "temp", GCS: "gcs",
+  LACTATE: "lactate", CREA: "creatinine", TBIL: "bilirubin",
+  PLT: "platelets", PF_RATIO: "pfRatio", URINE_OUTPUT: "urine", FIO2: "fio2",
+};
+
+export function mapSepsisJavaDataset(
+  patientItems: unknown,
+  observationsByPatient: Map<string, unknown>,
+): ClinicalDataset {
+  const rows = asArray(patientItems, "patients.items");
+  const mappings = buildIdentityMappings(rows.map((p) => ({
+    externalPatientId: String(p.id ?? ""),
+    externalStayId: str(p.encounterId),
+    bed: String(p.bed ?? ""),
+  })));
+  const byExt = new Map(mappings.map((m) => [m.externalPatientId, m]));
+
+  const patients = rows.map((p) => {
+    const mapping = byExt.get(String(p.id ?? ""))!;
+    return {
+      id: mapping.patientId,
+      name: str(p.label) ?? "未命名",
+      age: num(p.age) === null ? null : Math.round(num(p.age)!),
+      sex: (str(p.sex) ?? str(p.gender)) ? sexOf(p.sex ?? p.gender) : "未知" as const,
+      diagnosis: str(p.diagnosis) ?? "",
+      mrn: str(p.mrn),
+      bedDoctor: str(p.bedDoctor),
+    };
+  });
+  const stays = rows.map((p) => {
+    const mapping = byExt.get(String(p.id ?? ""))!;
+    const admitted = str(p.admittedAt);
+    return {
+      id: mapping.stayId, patientId: mapping.patientId,
+      bed: String(p.bed ?? ""),
+      admitTime: admitted && !Number.isNaN(new Date(admitted).getTime())
+        ? new Date(admitted).toISOString() : new Date(0).toISOString(),
+      archetype: "real",
+    };
+  });
+  const admitByStay = new Map(stays.map((s) => [s.id, new Date(s.admitTime).getTime()]));
+
+  const observations: Observation[] = [];
+  for (const [externalPatientId, body] of observationsByPatient) {
+    const mapping = byExt.get(externalPatientId);
+    if (!mapping) continue;
+    const items = asArray((unwrapEnvelope(body) as Json)?.items ?? [], "clinical-data.items");
+    for (const o of items) {
+      const code = PARAMETER_CODE_MAP[String(o.parameterCode ?? "")];
+      const time = str(o.eventTime);
+      let value = num(o.value);
+      if (!code || !time || value === null) continue;
+      const unit = str(o.unit) ?? "";
+      if (code === "creatinine" && /mol\/L/i.test(unit) && !/mmol/i.test(unit)) value = value / 88.4;
+      if (code === "bilirubin" && /mol\/L/i.test(unit) && !/mmol/i.test(unit)) value = value / 17.1;
+      observations.push({
+        stayId: mapping.stayId, code,
+        hour: Math.max(0, Math.floor(
+          (new Date(time).getTime() - (admitByStay.get(mapping.stayId) ?? 0)) / 3600_000,
+        )),
+        time: new Date(time).toISOString(), value,
+        unit: METRICS[code].unit, source: "real",
+      });
+    }
+  }
+
+  return {
+    patients, stays, observations, interventions: [],
+    totalBeds: stays.length, anchorTime: null,
+    // Java 后端观测不含血管活性药剂量/呼吸支持干预记录，按未知处理
+    vasoKnown: false, ventilationKnown: false,
+  };
+}
+
+export function mapSepsisJavaAlerts(body: unknown): import("../types").Alert[] {
+  const data = unwrapEnvelope(body) as Json;
+  const rows = asArray(data?.items ?? [], "alerts.items");
+  const statusMap: Record<string, import("../types").AlertStatus> = {
+    pending: "pending", deferred: "pending", acknowledged: "acknowledged",
+    confirmed: "resolved", rejected: "ignored", closed: "resolved",
+  };
+  return rows.map((a) => {
+    const severity = String(a.severity ?? "").toLowerCase();
+    const level = severity.includes("high") || severity.includes("critical")
+      ? "high" as const : severity.includes("warn") || severity.includes("medium")
+        ? "warn" as const : "watch" as const;
+    const created = str(a.createdAt) ?? new Date(0).toISOString();
+    return {
+      id: String(a.id ?? ""),
+      stayId: String(a.encounterId ?? ""),
+      patientId: `ext-${String(a.patientId ?? "")}`,
+      bed: String(a.bed ?? ""),
+      patientName: String(a.patientLabel ?? ""),
+      type: String(a.kind ?? "").toLowerCase().includes("qsofa") ? "qsofa" as const : "sepsis" as const,
+      level,
+      title: String(a.reason ?? a.kind ?? "预警"),
+      hour: 0, time: created,
+      status: statusMap[String(a.status ?? "pending")] ?? "pending",
+      handledBy: str(a.reviewedBy),
+      handledAt: str(a.reviewedAt) ?? str(a.acknowledgedAt),
+      version: num(a.version) ?? undefined,
+      history: [],
+      evidence: {
+        reason: String(a.reason ?? ""),
+        baselineSofa: null, currentSofa: null, sofaDelta: null,
+        suspectedInfectionHour: null, lactate: null, map: null, urine: null,
+        qsofa: null, window: "Java 后端预警", missing: [],
+      },
+    };
+  });
+}

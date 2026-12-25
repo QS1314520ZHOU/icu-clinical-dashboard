@@ -36,7 +36,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
         <Link href="/" className="text-[13px] font-semibold text-host-blue hover:underline">← 床位总览</Link>
         <span className="text-[18px] font-bold tabular-nums">{stay.bed}</span>
         <span className="text-[17px] font-semibold">{patient.name}</span>
-        <span className="text-host-muted tabular-nums">{patient.age}岁 · {patient.sex}</span>
+        <span className="text-host-muted tabular-nums">{patient.age === null ? "年龄未知" : `${patient.age}岁`} · {patient.sex}</span>
         <span>{patient.diagnosis}</span>
         <RiskBadge level={snapshot.risk} />
         <span className="ml-auto text-[13px] text-host-muted">

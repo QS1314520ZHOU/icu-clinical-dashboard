@@ -17,7 +17,7 @@ import {
   type Granularity,
 } from "../repository";
 import type { Alert, AlertStatus } from "../types";
-import { mapClinicalDataset, mapPatientCardDashboard } from "./mapping";
+import { mapClinicalDataset, mapPatientCardDashboard, mapSepsisJavaAlerts, mapSepsisJavaDataset, unwrapEnvelope } from "./mapping";
 
 export interface OverviewResult extends ReturnType<typeof getOverview> {
   maxHour: number;
@@ -113,6 +113,24 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     }
     const kind = (process.env.CLINICAL_API_KIND ?? "clinical").trim();
     let engine: ClinicalEngine;
+    if (kind === "sepsis-java") {
+      // icu-sepsis-intelligence Java 后端 /api/v1（Envelope 信封）
+      const patientsBody = await this.request("/api/v1/patients?size=100");
+      const items = ((unwrapEnvelope(patientsBody) as { items?: unknown[] })?.items ?? []) as { id?: string }[];
+      const obsByPatient = new Map<string, unknown>();
+      await Promise.all(items.slice(0, 100).map(async (item) => {
+        const id = String(item.id ?? "");
+        if (!id) return;
+        obsByPatient.set(id, await this.request(
+          `/api/v1/patients/${encodeURIComponent(id)}/clinical-data?hours=48`,
+        ));
+      }));
+      engine = new ClinicalEngine(mapSepsisJavaDataset(items, obsByPatient));
+      const alertsBody = await this.request("/api/v1/alerts?scope=department&size=100");
+      const alerts = mapSepsisJavaAlerts(alertsBody);
+      this.engineCache = { engine, alerts, at: Date.now() };
+      return this.engineCache;
+    }
     if (kind === "patient-card") {
       if (!this.deptCode) {
         throw new DatasourceUnavailableError(realDatasourceStatus(
@@ -188,6 +206,33 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
 
   async updateAlertStatus(id: string, status: AlertStatus, actor: string): Promise<Alert | null> {
     // 回写后端持久化，失败抛错不假装成功；不写本地文件冒充真实处置
+    const kind = (process.env.CLINICAL_API_KIND ?? "clinical").trim();
+    if (kind === "sepsis-java") {
+      // Java 后端预警复核：POST /api/v1/alerts/{id}/review（DOCTOR 角色、
+      // Idempotency-Key、expectedVersion 乐观锁）
+      const action = status === "acknowledged" ? "acknowledge"
+        : status === "ignored" ? "false_positive"
+          : status === "resolved" ? "confirm" : null;
+      if (!action) {
+        throw new DatasourceUnavailableError(realDatasourceStatus(
+          "unavailable", "Java 后端预警不支持重开为未处理",
+        ));
+      }
+      const { alerts } = await this.loadEngine();
+      const current = alerts.find((a) => a.id === id);
+      if (!current) return null;
+      const body = await this.request(`/api/v1/alerts/${encodeURIComponent(id)}/review`, {
+        method: "POST",
+        headers: { "Idempotency-Key": `dashboard-${id}-${status}-${Date.now()}` },
+        body: JSON.stringify({
+          action, reason: `仪表盘处置：${status}（${actor}）`,
+          expectedVersion: current.version ?? 0,
+        }),
+      });
+      this.engineCache = null;
+      const mapped = mapSepsisJavaAlerts({ code: "OK", data: { items: [unwrapEnvelope(body)] } });
+      return mapped[0] ?? null;
+    }
     const body = await this.request(`/api/clinical/alerts/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify({ status, handledBy: actor }),

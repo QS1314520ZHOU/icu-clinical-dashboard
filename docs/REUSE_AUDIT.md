@@ -1,0 +1,101 @@
+# 复用审计（第二轮）
+
+对照五仓库只读审计：icu-sepsis-intelligence、icu-alert-system、
+icu-survey-form、surgery-mobile、patient_card。未修改、未运行对照仓库代码。
+路径均为各仓库相对路径；未读到的标注「未核实」，不得据此决策。
+本文不含任何真实环境地址、账号或密码。
+
+## 结论先行
+
+1. **真实后端首选 icu-sepsis-intelligence Java 服务**：已有患者列表、
+   时序观测、预警列表/复核、脓毒症评估、AI 问答、模型状态接口，
+   且有角色鉴权。本轮适配器 `CLINICAL_API_KIND=sepsis-java` 已按其
+   `/api/v1` 形状实现映射与契约测试（fixture，非真实联调）。
+2. **patient_card 提供真实卡片字段与卡片骨架**：总览卡片已适配其骨架；
+   适配器 `patient-card` 模式可接其卡片接口（无时序，评分不完整）。
+3. **icu-alert-system Python 预警引擎规模大但与 Java 后端功能重叠**，
+   且本轮未核实其部署与鉴权，不作为首选后端；评分/扫描器逻辑仅参考。
+4. survey-form 指标明细适合未来科室质控页服务端转发（其服务无鉴权，
+   不可浏览器直连）；surgery-mobile 的处置闭环与轮询协议已移植模式。
+
+## 1. icu-sepsis-intelligence（Angular + Spring Boot Java）
+
+Java 根：`backend/src/main/java/org/icu/sepsis/`。
+
+| 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
+| --- | --- | --- | --- | --- |
+| `api/ApiController.java` | `GET /api/v1/patients?search&page&size`、`GET /api/v1/patients/{id}` | 在科患者列表/详情（脱敏 label/bed/department/admittedAt） | 直接调用 | 适配器已映射；年龄/性别/诊断视图未提供，不编造 |
+| 同上 | `GET /api/v1/patients/{id}/clinical-data?hours=`（别名 trends） | 时序观测 items（parameterCode/value/unit/eventTime/qualityStatus） | 直接调用 | 适配器按 parameterCode 映射指标、肌酐/胆红素单位换算 |
+| 同上 | `GET /api/v1/alerts?status&scope=department`、`GET /api/v1/alerts/{id}`、`GET /api/v1/alerts/{id}/history` | 持久化预警列表与历史 | 直接调用 | scope=department 覆盖全科；适配器已映射 |
+| 同上 | `POST /api/v1/alerts/{id}/review`（DOCTOR 角色、Idempotency-Key、expectedVersion） | 预警复核回写（acknowledge/confirm/false_positive 等动作，见 `application/WorkflowService.reviewAlert`） | 直接调用 | 适配器处置回写已按此实现；重开为未处理后端不支持，明确报错 |
+| 同上 | `GET /api/v1/patients/{id}/sepsis-assessment`、`GET .../icu05-bundle` | 脓毒症评估与 ICU-05 Bundle 时间线（只读、非诊断） | 直接调用（下一步） | 本轮未接，详情页可下轮接入，避免与本系统规则重复判定口径冲突，需先定谁为准 |
+| 同上 | `GET /api/v1/models/status`、`GET /api/v1/overview`、`GET /api/v1/me` | 模型状态、总览、当前用户角色 | 直接调用（下一步） | 模型未就绪时不得包装规则为模型；me 可做鉴权探活 |
+| `ai/AiController.java` | `GET /api/v1/ai/status`、`POST /api/v1/patients/{id}/ai/ask`、`POST .../ai/brief`、`GET/POST /api/v1/alerts/{id}/ai` | 临床 AI 问答/摘要/预警解释 | 直接调用（下一步） | 本轮 AgentClient 接口层已备；接此接口时改 AgentClient 实现即可，界面不显示假结果 |
+| `ai/AiAssistService.java` | `status()`、`ask(Patient,String,List,String)`、`brief(...)`、`explainAlert(...)` | AI 服务实现（知识库引用、隐私守卫在同包 AiPrivacyGuard/CitationEvidenceGuard） | 仅参考 | Java 内部类，Next.js 经 HTTP 调用，不移植 |
+| `alerting/ScreeningAlertService.java`、`alerting/WardPriorityService.java` + `WardPriorityController.java` | `GET /api/v1/quality/ward-priority`、`GET /api/v1/quality/alert-reviews` | 筛查预警生成、病区优先级排序 | 直接调用（下一步）/仅参考 | 总览排序可与 ward-priority 对齐；生成逻辑在后端，不在前端重复 |
+| `deterioration/DeteriorationService.java`、`DataQualityService.java`、`HourlyUrineAssessment.java` | `deterioration/DepartmentScreeningController.java`：`GET /api/v1/department-screening/patients`、`GET .../patients/{id}/deterioration` | 恶化评估、数据质量（时效/单位/范围检查）、逐小时尿量 | 直接调用（下一步）/移植口径 | 时效与单位口径已借鉴到本系统 STALE_HOURS 与单位换算 |
+| `integration/ClinicalDataProvider.java` | `observations(patientId, encounterId, from, asOf)` | 时序数据提供者接口；实现有 MongoClinicalDataProvider、SmartCareClinicalDataProvider、SmartCareSourceReader、ResearchSourceReader | 仅参考 | 后端内部抽象；真实数据源已在后端收口，前端不直连 Mongo |
+| `domain/ClinicalRules.java`、`sepsis/SepsisClinicalRules.java`、`sepsis/SepsisAssessmentService.java` | 临床规则与脓毒症评估 | 规则口径 | 仅参考/对齐 | 与本系统规则并存时须定单一权威，避免双判定；见架构文档 |
+| `prediction/RiskModelProvider.java`、`UnavailableRiskModelProvider.java` | 模型提供者接口与未就绪实现 | 动态预测接入点 | 仅参考 | 模型未就绪明确不可用，本系统趋势规则不冒充模型 |
+| `api/Views.java`、`api/Envelope.java`、`api/Requests.java` | 视图字段、信封 `{code,message,data}`、Review 请求 | 契约形状 | 直接调用依据 | 适配器 unwrapEnvelope 与字段映射按此实现 |
+
+未核实：部署地址与网络可达性、token 获取方式（宿主嵌入/登录）、
+患者视图之外的年龄性别诊断字段、血管活性药剂量与呼吸支持干预的
+时序接口（观测 parameterCode 未见剂量类编码，适配器按未知处理）。
+
+## 2. patient_card（Spring Boot + Angular + 静态大屏）
+
+| 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
+| --- | --- | --- | --- | --- |
+| `frontend/src/app/patient-card/patient-card.component.html/.css/.ts` | 卡片骨架：card-top 床号/姓名/入科天数、头像+性别徽章+年龄、详情列表、底部标签行（新/术/VTE/管/疮/养/转）、空床形态 | 总览卡片信息层级 | **已适配** | 本轮 OverviewBoard 按此骨架重做，生命体征只突出异常 |
+| `backend/src/main/resources/static/assets/*.png` | 年龄段头像（young/adult/elderly 等 × 男女） | 头像资源 | **已复制缩放副本** | 来源为用户自有仓库 patient_card assets，本地副本在 `public/avatars/`（160px），不外链；许可随该仓库，商用前需确认素材来源 |
+| `controller/PatientController.java` | `GET /api/patients/dashboard/{deptCode}` | 科室在科患者卡片（SmartCare patient 集合，status=admitted，风险/支持/液体 enrich） | 直接调用 | 适配器 patient-card 模式已映射；含诊疗号/责任医生/标签，无时序 |
+| 同上 | `GET /api/patients/config-beds/{deptCode}`、`GET /api/patients/by-dept/{deptCode}` | 床位配置（空床判定）、按科室患者 | 直接调用（下一步） | 空床床号可由此精确显示，本轮先按总床位-占用显示空床卡 |
+| `controller/OverviewController.java` | `GET /api/v1/icu-overview?deptCode=`、`GET .../context/{deptCode}`、`GET .../snapshots/{id}/metrics/{key}/items`、`GET .../patients/{id}/handover` | 科室概览快照、指标下钻、交班详情 | 直接调用（下一步） | 快照口径与本系统总览重叠，接入前定单一数据源；鉴权为联调项（代码注释自认） |
+| `service/PatientRiskService.java`、`CardDetailService.java`、`CardFluidService.java`、`CardSupportService.java`、`VteAssessmentService.java`、`AdmissionTypeFlags.java` | 风险标签、卡片详情、液体、器官支持、VTE、新/术/转标记 | 标签计算 | 仅参考（后端已算） | 前端只展示标签，不重复计算 |
+| `model/overview/OverviewPatient.java` 等 | OverviewPatient/BedSlot/MetricValue/TubeChip/IsolationTag 字段（含 sofa/apacheII/vasoactive/ventilator 等） | 概览患者字段 | 映射参考 | 字段丰富但属大屏快照模型，与本系统时序模型不同构 |
+| `model/patient/Patient.java` | id/hisPid/patientId/mrn/hisBed/bedDoctor/clinicalDiagnosis/icuAdmissionTime 等 | 身份与卡片字段 | 映射依据 | 电话/身份证等隐私字段默认不展示、不映射 |
+| `handover/HandoverController.java` | `GET /api/handover/snapshot`、`POST /api/handover/generate`、`POST /api/handover/trends` | 交班快照/生成/趋势 | 仅参考 | 交班业务与监护仪表盘相邻，本轮不接 |
+
+未核实：部署与鉴权、score/deviceBind 集合的完整字段与时序可用性、
+静态大屏与 Angular 版字段差异细节。配置含真实环境信息，未抄录。
+
+## 3. icu-alert-system（Vue + Python，只读代码）
+
+| 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
+| --- | --- | --- | --- | --- |
+| `backend/app/clinical_core/scoring/calculators/sofa.py`、`qsofa.py`、`sofa2.py`、`missing_policy.py` | SOFA/qSOFA 计算与缺失策略 | 评分口径对照 | 仅参考 | 与本系统及 Java 后端三处评分并存，须定单一权威；不移植 Python 逻辑进 Next.js |
+| `backend/app/alert_engine/`（大量 scanner/predictor） | 预警扫描器与预测器 | 预警规则思路 | 仅参考 | 规模大、与 Java 筛查预警重叠；部署/鉴权/数据口径未核实，不作为后端首选 |
+| `backend/app/data_adapters/`、`monitoring/`、`models/` | 数据适配、监护、模型 | 适配思路 | 仅参考 | 未逐项核实接口形状，不得据此决策 |
+| `backend/app/routers/admin.py` 等 | `/api/admin/*` 运行时配置、规则校准、模型统计 | 运营配置 | 不复用 | 与仪表盘展示无关 |
+
+未核实：全部 HTTP 接口清单、鉴权、预警持久化与处置回写、模型服务
+可用性。本轮不依赖该仓库。
+
+## 4. icu-survey-form（Spring Boot + Angular）
+
+| 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
+| --- | --- | --- | --- | --- |
+| `backend/src/main/java/com/icu/survey/web/SurveyController.java` | `GET /api/survey-form/indicator/{code}/detail`、`PUT .../algorithm`、`POST .../confirm` | 质控指标下钻、算法参数、病人清单确认 | 直接调用（服务端转发，下一步质控页） | 服务无鉴权，浏览器不可直连；参数未驱动检索、科室未过滤等缺陷须知（见审计记录） |
+| `service/IndicatorDetailService.java` | `loadPatients/apacheHighPatients` | SmartCare patient+score 队列口径、mrn 去重 | 移植口径 | 患者标识关系 patient._id ↔ score.pid 的证据 |
+| `service/IndicatorSummaryRepository.java` | SmartCare icu_monthly_summary/department 读取 | 预聚合指标口径 | 移植口径 | 质控页直连时须同口径 |
+
+## 5. surgery-mobile（Angular + Spring Boot）
+
+| 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
+| --- | --- | --- | --- | --- |
+| `service/StaffExtrasService.java` | `claimNotification/transferNotification/processNotification` | 认领/转交/处理 CAS 状态机、幂等、审计 | 移植模式 | 预警处置闭环参考；本轮演示落盘+审计已按此思路 |
+| `service/RealtimeEventService.java` + `web-staff/src/app/core/realtime.service.ts` | `GET /api/staff/events?since=` + 前端轮询基线/退避/角标 | 增量轮询协议 | 移植模式（下一步） | 预警实时提示可套此协议，无 WebSocket 依赖 |
+| `service/StaffService.java`、`security/SessionExpiry.java` | opaque token 会话、过期 fail-closed | 鉴权传递模式 | 移植模式 | RBAC 缺失自认，岗位分级须自建 |
+| `config/ReadOnlyMongoTemplate.java` | 源库只读、自有库写入隔离 | 数据边界 | 移植模式 | 真实接入时临床源库只读、处置写自有库 |
+| 平台适配（Wecom/Dingtalk/Wechat） | 免登+绑定票据+推送骨架 | 外推通道 | 暂缓 | 未真实联调，需院方参数 |
+
+## 落到本轮的决策
+
+- 适配器三种真实模式：`sepsis-java`（首选）、`patient-card`（卡片字段）、
+  `clinical`（本系统数据集契约，待后端补齐时用）。
+- 评分权威：演示/回放由本系统引擎算；真实模式接入 Java 后端后，
+  脓毒症评估与预警生成逐步以 Java 后端为准，前端规则只做展示与回放，
+  迁移路径见架构文档。
+- 不重复开发：AI 问答、指标明细、交班、质控问题单均调用/移植已有实现，
+  本轮只做接口层与禁用状态。

@@ -18,7 +18,7 @@ export interface OverviewCard {
   patientId: string;
   bed: string;
   name: string;
-  age: number;
+  age: number | null;
   sex: string;
   diagnosis: string;
   losDays: number;
@@ -39,9 +39,9 @@ export interface OverviewCard {
 const VITAL_CODES: MetricCode[] = ["hr", "map", "rr", "spo2", "temp", "lactate"];
 const RANK: Record<RiskLevel, number> = { high: 3, warn: 2, watch: 1, stable: 0 };
 
-function avatarSrc(age: number, sex: string): string {
+function avatarSrc(age: number | null, sex: string): string {
   const suffix = sex === "男" ? "man" : "woman";
-  const group = age <= 24 ? "young" : age < 60 ? "adult" : "elderly";
+  const group = age === null ? "adult" : age <= 24 ? "young" : age < 60 ? "adult" : "elderly";
   return `/avatars/${group}-${suffix}.png`;
 }
 
@@ -136,7 +136,7 @@ export default function OverviewBoard({
                 }`}>
                   {card.sex}
                 </span>
-                <span className="text-[13px] font-semibold tabular-nums">{card.age}岁</span>
+                <span className="text-[13px] font-semibold tabular-nums">{card.age === null ? "年龄未知" : `${card.age}岁`}</span>
               </div>
 
               <div className="min-w-0 flex-1 text-[13px] leading-6">

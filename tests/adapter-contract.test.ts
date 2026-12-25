@@ -148,3 +148,34 @@ describe("临床 AI Agent 接口层", () => {
       .rejects.toThrow(AgentNotConfiguredError);
   });
 });
+
+describe("sepsis-java 映射契约（fixture，非联调）", () => {
+  it("Envelope 患者/观测/预警映射与单位换算", async () => {
+    const { mapSepsisJavaDataset, mapSepsisJavaAlerts } = await import("@/lib/adapters/mapping");
+    const dataset = mapSepsisJavaDataset(
+      [{ id: "jp1", encounterId: "je1", label: "样例", bed: "ICU-03", admittedAt: "2026-01-01T00:00:00Z" }],
+      new Map([["jp1", {
+        code: "OK",
+        data: { items: [
+          { parameterCode: "HR", value: 118, unit: "bpm", eventTime: "2026-01-01T02:00:00Z" },
+          { parameterCode: "CREA", value: 176.8, unit: "μmol/L", eventTime: "2026-01-01T02:00:00Z" },
+          { parameterCode: "MAP_IBP", value: 63, unit: "mmHg", eventTime: "2026-01-01T02:00:00Z" },
+        ] },
+      }]]),
+    );
+    expect(dataset.patients[0].age).toBeNull();
+    expect(dataset.observations.map((o) => o.code)).toEqual(["hr", "creatinine", "map"]);
+    expect(dataset.observations[1].value).toBeCloseTo(2.0, 5);
+    expect(dataset.vasoKnown).toBe(false);
+
+    const alerts = mapSepsisJavaAlerts({
+      code: "OK",
+      data: { items: [{
+        id: "ja1", patientId: "jp1", encounterId: "je1", bed: "ICU-03",
+        patientLabel: "样例", kind: "sepsis", severity: "high", status: "pending",
+        reason: "样例预警", version: 3, createdAt: "2026-01-01T03:00:00Z",
+      }] },
+    });
+    expect(alerts[0]).toMatchObject({ id: "ja1", level: "high", status: "pending", version: 3 });
+  });
+});
