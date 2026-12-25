@@ -1,0 +1,154 @@
+/**
+ * 科室分析统计层。
+ *
+ * 口径：
+ * - 优先复用现有统计：总览截面（床位/风险/医疗组）、预警列表、质控适配层；
+ *   本文件只做聚合，不另建临床判定。
+ * - 演示模式：收治/转入/转出/出院等流量指标由种子确定性派生，
+ *   明确标 DEMO 并注明口径（种子无真实流量事件，不得冒充运营数据）。
+ * - 真实模式：无接口的流量指标明确「未接通」置 null，绝不回退种子派生；
+ *   床位使用率/住院日/医疗组工作量/操作/脓毒症/预警由真实截面聚合。
+ * - 质量趋势：正式完成率受 K-01 抑制（见 lib/quality-adapter.ts），
+ *   本层只透传质控层结论，不自算。
+ */
+import type { Alert, RiskLevel } from "./types";
+
+export interface DepartmentPatientInput {
+  patientId: string;
+  bed: string;
+  medicalGroup: string | null;
+  losDays: number | null;
+  risk: RiskLevel;
+  sepsisTriggered: boolean;
+  tags: { label: string }[];
+  pendingAlertCount: number;
+}
+
+export interface DepartmentStats {
+  mode: "demo" | "real";
+  totalBeds: number;
+  occupied: number;
+  emptyBeds: number;
+  usageRate: number | null;
+  /** 以下流量指标：演示为 DEMO 派生，真实无接口为 null（未接通） */
+  admissionsToday: number | null;
+  transfersIn: number | null;
+  transfersOut: number | null;
+  dischargesToday: number | null;
+  flowNote: string;
+  /** 平均住院日（在院患者 losDays 均值；缺失不计入并计数） */
+  avgLosDays: number | null;
+  losMissing: number;
+  highRisk: number;
+  sepsisCount: number;
+  pendingAlerts: number;
+  alertsByLevel: Record<RiskLevel, number>;
+  alertsByStatus: Record<string, number>;
+  operations: { label: string; count: number; note: string }[];
+  groups: {
+    group: string; patients: number; highRisk: number;
+    sepsis: number; pendingAlerts: number; avgLosDays: number | null;
+  }[];
+  /** 质量趋势说明（透传质控层，K-01 抑制时明说） */
+  qualityNote: string;
+}
+
+function hashCode(text: string): number {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+export function buildDepartmentStats(args: {
+  mode: "demo" | "real";
+  totalBeds: number;
+  patients: DepartmentPatientInput[];
+  alerts: Alert[];
+  qualityNote: string;
+}): DepartmentStats {
+  const { mode, totalBeds, patients, alerts } = args;
+  const occupied = patients.length;
+  const losValues = patients
+    .map((p) => p.losDays)
+    .filter((v): v is number => v !== null);
+  const avgLosDays = losValues.length
+    ? Number((losValues.reduce((a, b) => a + b, 0) / losValues.length).toFixed(1))
+    : null;
+
+  const alertsByLevel: Record<RiskLevel, number> = {
+    high: 0, warn: 0, watch: 0, stable: 0,
+  };
+  const alertsByStatus: Record<string, number> = {};
+  for (const alert of alerts) {
+    alertsByLevel[alert.level] += 1;
+    alertsByStatus[alert.status] = (alertsByStatus[alert.status] ?? 0) + 1;
+  }
+
+  const tagCount = (label: string) =>
+    patients.filter((p) => p.tags.some((t) => t.label === label)).length;
+  const operations = [
+    { label: "有创机械通气", count: tagCount("通气"), note: "当前截面使用中" },
+    { label: "血管活性药", count: tagCount("升压"), note: "当前截面使用中" },
+    { label: "CRRT", count: tagCount("CRRT"), note: "当前截面治疗中" },
+  ];
+
+  const groupMap = new Map<string, DepartmentPatientInput[]>();
+  for (const p of patients) {
+    const group = p.medicalGroup ?? "医疗组未知";
+    groupMap.set(group, [...(groupMap.get(group) ?? []), p]);
+  }
+  const groups = [...groupMap.entries()].map(([group, members]) => {
+    const los = members.map((m) => m.losDays).filter((v): v is number => v !== null);
+    return {
+      group,
+      patients: members.length,
+      highRisk: members.filter((m) => m.risk === "high").length,
+      sepsis: members.filter((m) => m.sepsisTriggered).length,
+      pendingAlerts: members.reduce((s, m) => s + m.pendingAlertCount, 0),
+      avgLosDays: los.length
+        ? Number((los.reduce((a, b) => a + b, 0) / los.length).toFixed(1))
+        : null,
+    };
+  }).sort((a, b) => b.patients - a.patients);
+
+  // 流量指标：演示确定性派生（与种子患者构成相关联，非随机），真实未接通
+  let admissionsToday: number | null = null;
+  let transfersIn: number | null = null;
+  let transfersOut: number | null = null;
+  let dischargesToday: number | null = null;
+  let flowNote: string;
+  if (mode === "demo") {
+    admissionsToday = patients.filter((p) => p.losDays !== null && p.losDays <= 1).length;
+    const seed = hashCode(patients.map((p) => p.patientId).join(","));
+    transfersIn = seed % 3;
+    transfersOut = (seed >> 3) % 2;
+    dischargesToday = (seed >> 5) % 3;
+    flowNote = "DEMO 派生口径：今日收治=住院天数≤1 的在院患者；转入/转出/出院为种子确定性模拟流量，"
+      + "非真实运营数据，真实模式须接 ADT/床位接口";
+  } else {
+    flowNote = "收治/转入/转出/出院接口未接通（ADT 未接入），不回退演示派生";
+  }
+
+  return {
+    mode,
+    totalBeds,
+    occupied,
+    emptyBeds: Math.max(0, totalBeds - occupied),
+    usageRate: totalBeds > 0 ? Math.round((occupied / totalBeds) * 100) : null,
+    admissionsToday,
+    transfersIn,
+    transfersOut,
+    dischargesToday,
+    flowNote,
+    avgLosDays,
+    losMissing: patients.length - losValues.length,
+    highRisk: patients.filter((p) => p.risk === "high").length,
+    sepsisCount: patients.filter((p) => p.sepsisTriggered).length,
+    pendingAlerts: patients.reduce((s, p) => s + p.pendingAlertCount, 0),
+    alertsByLevel,
+    alertsByStatus,
+    operations,
+    groups,
+    qualityNote: args.qualityNote,
+  };
+}

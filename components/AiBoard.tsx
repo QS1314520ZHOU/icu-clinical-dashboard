@@ -1,0 +1,238 @@
+"use client";
+
+/**
+ * AI 工作台：规则摘要（确定性生成，标注「规则生成，待人工审核」）
+ * 与 LLM 问答（既有 AgentClient 适配层）严格分开。
+ * LLM 未配置明确未配置；已配置调用失败明确报错，不编造、不自动医嘱。
+ */
+import Link from "next/link";
+import { useState } from "react";
+import {
+  PatientPicker, formatDateTime, hourFormatter, type TimeCtx,
+} from "./clinical-panels";
+import type { SelectedBundle } from "@/lib/platform-data";
+import {
+  AI_QUERY_ENTRIES, buildAgentContext, buildAiSections,
+  type AiWorkspaceInput,
+} from "@/lib/ai-workspace";
+
+const PRESET_QUESTIONS = [
+  "请结合当前数据概述该患者主要风险与待复核事项",
+  "该患者近 24 小时有哪些值得关注的变化？",
+  "脓毒症评估的证据与缺失项有哪些？",
+];
+
+interface AskState {
+  status: "idle" | "loading" | "done" | "error";
+  answer?: string;
+  citations?: string[];
+  model?: string;
+  error?: string;
+}
+
+export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
+  const { overview, detail, workspace, mode, agent } = bundle;
+  const [question, setQuestion] = useState(PRESET_QUESTIONS[0]);
+  const [ask, setAsk] = useState<AskState>({ status: "idle" });
+  if (!detail || !workspace) {
+    return <div className="panel px-4 py-10 text-center text-host-muted">暂无在院患者数据</div>;
+  }
+  const demo = mode === "demo";
+  const { patient, snapshot } = detail;
+  const ctx: TimeCtx = { mode, snapshotHour: snapshot.hour, snapshotTime: snapshot.time };
+  const fmtHour = hourFormatter(ctx);
+
+  const input: AiWorkspaceInput = {
+    mode,
+    patientName: patient.name,
+    bed: detail.stay.bed,
+    age: patient.age,
+    sex: patient.sex,
+    diagnosis: patient.diagnosis,
+    medicalGroup: patient.medicalGroup ?? null,
+    snapshotHour: snapshot.hour,
+    snapshotTime: snapshot.time,
+    formatHour: fmtHour,
+    latest: snapshot.latest,
+    series: detail.series,
+    sofa: snapshot.sofa,
+    qsofa: snapshot.qsofa,
+    sepsis: snapshot.sepsis,
+    infectionPaired: snapshot.infectionPaired,
+    suspectedInfectionHour: snapshot.suspectedInfectionHour,
+    earlyWarning: snapshot.earlyWarning,
+    risk: snapshot.risk,
+    riskReasons: snapshot.riskDetail.reasons,
+    labs: workspace.labs,
+    medications: workspace.medications,
+    alerts: detail.alerts.map((a) => ({
+      title: a.title, level: a.level, status: a.status,
+      time: a.time, evidenceReason: a.evidence.reason,
+    })),
+    backendAssessment: detail.backendAssessment
+      ? {
+        sepsis: detail.backendAssessment.sepsis,
+        ruleVersion: detail.backendAssessment.ruleVersion,
+        assessedAt: detail.backendAssessment.assessedAt,
+        evidence: detail.backendAssessment.evidence,
+      }
+      : null,
+    unavailable: workspace.unavailable,
+  };
+  const sections = buildAiSections(input);
+
+  async function submitAsk() {
+    if (!question.trim()) return;
+    setAsk({ status: "loading" });
+    try {
+      const res = await fetch("/api/agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patientId: patient.id,
+          question: question.trim(),
+          context: buildAgentContext(input),
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(body?.error ?? `AI 服务请求失败（${res.status}）`);
+      }
+      setAsk({
+        status: "done",
+        answer: body.answer,
+        citations: Array.isArray(body.citations) ? body.citations : [],
+        model: body.model ?? "unknown",
+      });
+    } catch (error) {
+      setAsk({
+        status: "error",
+        error: error instanceof Error ? error.message : "AI 调用失败",
+      });
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="panel px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-[18px] font-bold">AI 工作台{demo ? "（DEMO）" : ""}</h1>
+          <span className="text-[13px] text-host-muted">
+            规则摘要与 LLM 问答分开标注 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
+          </span>
+          <span className={`border px-1.5 py-px text-[12px] font-semibold ${
+            agent.configured
+              ? "border-[#c4e2d0] bg-[#e9f5ee] text-risk-stable"
+              : "border-[#f0dcbb] bg-[#fdf3e3] text-risk-warn"
+          }`}>
+            {agent.label}
+          </span>
+        </div>
+        <div className="pt-3">
+          <PatientPicker
+            basePath="/ai"
+            patients={overview.items.map((i) => ({
+              id: i.patient.id, bed: i.stay.bed, name: i.patient.name, risk: i.snapshot.risk,
+            }))}
+            selectedId={patient.id}
+          />
+        </div>
+        <p className="pt-3 text-[13px] leading-6 text-host-muted">
+          当前患者上下文：{detail.stay.bed} {patient.name}，{patient.diagnosis || "诊断未知"}。
+          下方摘要为确定性规则生成（非 LLM），每项标注「规则生成，待人工审核」并引用数据时间与来源；
+          AI 仅辅助整理与检索，医疗判断由医护负责，不自动生成医嘱。
+        </p>
+        <div className="flex flex-wrap gap-1.5 pt-2">
+          {AI_QUERY_ENTRIES.map((entry) => (
+            <Link key={entry.label} href={entry.href(patient.id)} title={entry.note}
+              className="chip-btn">
+              {entry.label}
+            </Link>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        {sections.map((section) => (
+          <section key={section.code} className="panel">
+            <h2 className="panel-title">
+              {section.title}
+              <span className="ml-2 border border-[#d7e5f7] bg-[#f4f8ff] px-1.5 py-px text-[12px] font-semibold text-host-blue">
+                {section.provenance}
+              </span>
+            </h2>
+            <div className="space-y-1 px-4 py-3 text-[13px] leading-6">
+              {section.lines.map((line, idx) => <p key={idx}>{line}</p>)}
+              {section.citations.map((citation) => (
+                <p key={citation} className="text-[12.5px] text-host-muted">引用：{citation}</p>
+              ))}
+              {section.missing.length > 0 && (
+                <p className="text-[12.5px] font-semibold text-risk-warn">
+                  缺失/未接入：{section.missing.join("；")}（不编造、不补值）
+                </p>
+              )}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      <section className="panel">
+        <h2 className="panel-title">LLM 问答（与上方规则摘要分开）</h2>
+        <div className="px-4 py-3">
+          {!agent.configured ? (
+            <div className="border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]">
+              <strong>临床 AI Agent 未配置</strong>（AGENT_API_BASE_URL 未设置），LLM 问答不可用，
+              不生成假结果。上方规则摘要可用；配置后经既有 AgentClient 适配层调用，
+              失败将明确报错。
+            </div>
+          ) : (
+            <p className="text-[13px] text-host-muted">
+              已配置 Agent 服务；提问将携带当前患者结构化上下文摘要（不含密钥），
+              回答须人工审核，不自动生成医嘱。
+            </p>
+          )}
+          <div className="flex flex-wrap gap-1.5 pt-3">
+            {PRESET_QUESTIONS.map((preset) => (
+              <button key={preset} type="button" className="chip-btn"
+                onClick={() => setQuestion(preset)}>
+                {preset}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-start gap-2 pt-3">
+            <textarea
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              rows={3}
+              className="min-w-[320px] flex-1 border border-[#b9cde8] bg-white px-2 py-1.5 text-[13px] leading-6"
+              aria-label="向临床 AI Agent 提问"
+              placeholder="输入问题（围绕当前患者上下文）"
+            />
+            <button type="button" className="btn" disabled={ask.status === "loading" || !question.trim()}
+              onClick={submitAsk}>
+              {ask.status === "loading" ? "调用中…" : "提问"}
+            </button>
+          </div>
+          {ask.status === "error" && (
+            <div className="mt-3 border border-[#f3c2c2] bg-[#fdecec] px-3 py-2 text-[13px] font-semibold text-risk-high">
+              AI 调用失败：{ask.error}（未生成替代答案，请稍后重试或使用上方规则摘要）
+            </div>
+          )}
+          {ask.status === "done" && (
+            <div className="mt-3 border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2 text-[13px] leading-6">
+              <div className="font-semibold">
+                LLM 回答（模型 {ask.model}，待人工审核）
+              </div>
+              <p className="whitespace-pre-wrap pt-1">{ask.answer}</p>
+              {ask.citations && ask.citations.length > 0 && (
+                <p className="pt-1 text-[12.5px] text-host-muted">
+                  引用来源：{ask.citations.join("、")}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
