@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
+import { datasourceStatus } from "@/lib/datasource";
 
 export const metadata: Metadata = {
-  title: "ICU 临床监护仪表盘（演示）",
+  title: "ICU 临床监护仪表盘",
   description: "多床位风险总览、SOFA/qSOFA 评分、脓毒症预警与时间回放演示",
 };
 
@@ -14,6 +15,12 @@ const NAV = [
 ];
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const ds = datasourceStatus();
+  const badgeClass = ds.state === "demo"
+    ? "border-[#f0dcbb] bg-[#fdf3e3] text-risk-warn"
+    : ds.state === "connected"
+      ? "border-[#c4e2d0] bg-[#e9f5ee] text-risk-stable"
+      : "border-[#f3c2c2] bg-[#fdecec] text-risk-high";
   return (
     <html lang="zh-CN">
       <body className="font-sans">
@@ -22,8 +29,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <div className="flex items-center gap-6">
               <div className="py-3 text-[17px] font-bold text-host-blue">
                 ICU 临床监护
-                <span className="ml-2 border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px align-middle text-[12px] font-semibold text-risk-warn">
-                  演示数据
+                <span
+                  title={ds.detail}
+                  className={`ml-2 border px-1.5 py-px align-middle text-[12px] font-semibold ${badgeClass}`}
+                >
+                  {ds.label}
                 </span>
               </div>
               <nav className="flex items-stretch">
@@ -39,13 +49,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </nav>
             </div>
             <div className="hidden items-center text-[13px] text-host-muted md:flex">
-              重症医学科 · 12 床在院
+              重症医学科
             </div>
           </div>
         </header>
         <main className="mx-auto max-w-[1440px] px-4 py-4">{children}</main>
         <footer className="mx-auto max-w-[1440px] px-4 pb-6 text-[12px] text-host-muted">
-          本系统为演示项目，数据为模拟生成，评分与预警仅供教学演示，不得用于临床决策。
+          评分与预警为规则评估（非机器学习模型），演示数据为模拟生成；真实模式须经医院接口联调后方可临床使用。
         </footer>
       </body>
     </html>

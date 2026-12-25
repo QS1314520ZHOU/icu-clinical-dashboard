@@ -1,49 +1,59 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOverview, LATEST_HOUR } from "@/lib/repository";
-import { METRICS } from "@/lib/types";
+import { getAdapter } from "@/lib/adapters";
+import { badRequest, handleAdapterError, parseHour } from "@/lib/api-helpers";
+import { METRICS, type RiskLevel } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+
+const RISKS: RiskLevel[] = ["high", "warn", "watch", "stable"];
+const SORTS = ["risk", "sofa", "bed"];
 
 /** GET /api/patients?risk=high&sort=risk|sofa|bed&hour=47 */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const hour = Math.max(0, Math.min(LATEST_HOUR, Number(params.get("hour") ?? LATEST_HOUR) || 0));
   const risk = params.get("risk");
   const sort = params.get("sort") ?? "risk";
+  if (risk && !RISKS.includes(risk as RiskLevel)) {
+    return badRequest(`risk 必须是 ${RISKS.join(" / ")} 之一`);
+  }
+  if (!SORTS.includes(sort)) return badRequest(`sort 必须是 ${SORTS.join(" / ")} 之一`);
 
-  const overview = getOverview(hour);
-  let items = overview.items;
-  if (risk) items = items.filter((i) => i.snapshot.risk === risk);
-  if (sort === "sofa") items = [...items].sort((a, b) => b.snapshot.sofa.total - a.snapshot.sofa.total);
-  if (sort === "bed") items = [...items].sort((a, b) => a.stay.bed.localeCompare(b.stay.bed));
+  try {
+    const adapter = getAdapter();
+    const maxHour = await adapter.maxHour();
+    const hour = parseHour(params.get("hour"), maxHour);
+    if (hour === null) return badRequest("hour 必须是非负整数");
+    const overview = await adapter.getOverview(Math.min(hour, maxHour));
+    let items = overview.items;
+    if (risk) items = items.filter((i) => i.snapshot.risk === risk);
+    if (sort === "sofa") items = [...items].sort((a, b) => b.snapshot.sofa.total - a.snapshot.sofa.total);
+    if (sort === "bed") items = [...items].sort((a, b) => a.stay.bed.localeCompare(b.stay.bed));
 
-  return NextResponse.json({
-    hour: overview.hour,
-    time: overview.time,
-    totalBeds: overview.totalBeds,
-    occupied: overview.occupied,
-    highRisk: overview.highRisk,
-    pendingAlerts: overview.pendingAlerts,
-    dataSource: "seed（模拟演示数据）",
-    units: Object.fromEntries(Object.values(METRICS).map((m) => [m.code, m.unit])),
-    patients: items.map((item) => ({
-      id: item.patient.id,
-      name: item.patient.name,
-      age: item.patient.age,
-      sex: item.patient.sex,
-      diagnosis: item.patient.diagnosis,
-      bed: item.stay.bed,
-      losDays: item.losDays,
-      risk: item.snapshot.risk,
-      sofa: item.snapshot.sofa.total,
-      sofaComplete: item.snapshot.sofa.complete,
-      qsofa: item.snapshot.qsofa.total,
-      sepsisTriggered: item.snapshot.sepsis.triggered,
-      vitals: item.snapshot.latest,
-      window: item.snapshot.window,
-      latestAlert: item.latestAlert
-        ? { id: item.latestAlert.id, title: item.latestAlert.title, level: item.latestAlert.level, hour: item.latestAlert.hour }
-        : null,
-    })),
-  });
+    return NextResponse.json({
+      hour: overview.hour, maxHour, time: overview.time,
+      totalBeds: overview.totalBeds, occupied: overview.occupied,
+      highRisk: overview.highRisk, pendingAlerts: overview.pendingAlerts,
+      datasource: overview.datasource,
+      units: Object.fromEntries(Object.values(METRICS).map((m) => [m.code, m.unit])),
+      patients: items.map((item) => ({
+        id: item.patient.id, name: item.patient.name, age: item.patient.age,
+        sex: item.patient.sex, diagnosis: item.patient.diagnosis,
+        mrn: item.patient.mrn ?? null, bedDoctor: item.patient.bedDoctor ?? null,
+        bed: item.stay.bed, admitTime: item.stay.admitTime, losDays: item.losDays,
+        tags: item.tags,
+        risk: item.snapshot.risk, riskUncertain: item.snapshot.riskDetail.uncertain,
+        sofa: item.snapshot.sofa.total, sofaComplete: item.snapshot.sofa.complete,
+        qsofa: item.snapshot.qsofa.total,
+        sepsisTriggered: item.snapshot.sepsis.triggered,
+        earlyWarning: item.snapshot.earlyWarning,
+        staleMetrics: item.snapshot.staleMetrics,
+        vitals: item.snapshot.latest, window: item.snapshot.window,
+        latestAlert: item.latestAlert
+          ? { id: item.latestAlert.id, title: item.latestAlert.title, level: item.latestAlert.level, hour: item.latestAlert.hour }
+          : null,
+      })),
+    });
+  } catch (error) {
+    return handleAdapterError(error);
+  }
 }

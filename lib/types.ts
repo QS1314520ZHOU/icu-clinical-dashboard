@@ -44,12 +44,24 @@ export const METRICS: Record<MetricCode, MetricMeta> = {
   fio2: { code: "fio2", label: "FiO₂", unit: "%", ref: [21, 60], decimals: 0 },
 };
 
+export interface CardTag {
+  label: string;
+  level: "info" | "low" | "medium" | "high" | "unknown";
+  tooltip: string;
+}
+
 export interface Patient {
   id: string;
   name: string;
   age: number;
   sex: "男" | "女";
   diagnosis: string;
+  /** 诊疗号（真实模式适配器映射；演示模式无此字段不显示） */
+  mrn?: string | null;
+  /** 责任医生（真实模式映射；无则不显示） */
+  bedDoctor?: string | null;
+  /** 卡片底部风险标签（patient_card 骨架：新/术/VTE/管/疮/养/转等） */
+  cardTags?: CardTag[];
 }
 
 export interface IcuStay {
@@ -70,12 +82,15 @@ export interface Observation {
   time: string;
   value: number;
   unit: string;
-  source: "seed" | "mimic";
+  source: "seed" | "mimic" | "real" | "fixture";
 }
 
 export type InterventionType =
   | "ventilation" // 有创机械通气
   | "norepinephrine" // 去甲肾上腺素 µg/kg/min
+  | "epinephrine" // 肾上腺素 µg/kg/min
+  | "dopamine" // 多巴胺 µg/kg/min
+  | "dobutamine" // 多巴酚丁胺 µg/kg/min
   | "antibiotic" // 抗生素（疑似感染事件）
   | "culture" // 血培养（疑似感染事件）
   | "fluid" // 液体复苏
@@ -111,6 +126,17 @@ export const ALERT_STATUS_LABEL: Record<AlertStatus, string> = {
   resolved: "已处置",
 };
 
+export interface AlertHistoryEntry {
+  hour: number;
+  time: string;
+  kind: "triggered" | "escalated" | "status";
+  level: RiskLevel;
+  reason: string;
+  fromStatus?: AlertStatus;
+  toStatus?: AlertStatus;
+  actor?: string;
+}
+
 export interface AlertEvidence {
   reason: string;
   baselineSofa: number | null;
@@ -123,6 +149,10 @@ export interface AlertEvidence {
   qsofa: number | null;
   window: string;
   missing: string[];
+  /** 疑似感染是否培养-抗生素配对（未配对为弱证据，不触发脓毒症预警） */
+  infectionPaired?: boolean;
+  baselineComplete?: boolean;
+  urineCoverageHours?: number;
 }
 
 export interface Alert {
@@ -140,4 +170,10 @@ export interface Alert {
   handledBy: string | null;
   handledAt: string | null;
   evidence: AlertEvidence;
+  /** 首次触发小时（= hour，保留字段便于审计） */
+  firstHour?: number;
+  /** 最近一次等级升级小时，无升级为 null */
+  escalatedHour?: number | null;
+  episodeHour?: number | null;
+  history?: AlertHistoryEntry[];
 }

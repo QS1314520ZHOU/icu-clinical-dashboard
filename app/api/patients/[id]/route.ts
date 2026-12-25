@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getPatientDetail, LATEST_HOUR } from "@/lib/repository";
+import { getAdapter } from "@/lib/adapters";
+import { badRequest, handleAdapterError, parseHour } from "@/lib/api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -9,17 +10,19 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const hour = Math.max(
-    0,
-    Math.min(LATEST_HOUR, Number(request.nextUrl.searchParams.get("hour") ?? LATEST_HOUR) || 0),
-  );
-  const detail = getPatientDetail(id, hour);
-  if (!detail) return NextResponse.json({ error: "患者不存在" }, { status: 404 });
-  return NextResponse.json({
-    patient: detail.patient,
-    stay: detail.stay,
-    snapshot: detail.snapshot,
-    interventions: detail.interventions,
-    alerts: detail.alerts,
-  });
+  try {
+    const adapter = getAdapter();
+    const maxHour = await adapter.maxHour();
+    const hour = parseHour(request.nextUrl.searchParams.get("hour"), maxHour);
+    if (hour === null) return badRequest("hour 必须是非负整数");
+    const detail = await adapter.getPatientDetail(id, Math.min(hour, maxHour));
+    if (!detail) return NextResponse.json({ error: "患者不存在" }, { status: 404 });
+    return NextResponse.json({
+      patient: detail.patient, stay: detail.stay, snapshot: detail.snapshot,
+      interventions: detail.interventions, alerts: detail.alerts,
+      datasource: await adapter.status(),
+    });
+  } catch (error) {
+    return handleAdapterError(error);
+  }
 }

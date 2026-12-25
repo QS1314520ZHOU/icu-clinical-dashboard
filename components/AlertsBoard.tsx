@@ -44,7 +44,10 @@ export default function AlertsBoard({ initial }: { initial: Alert[] }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      if (!res.ok) throw new Error(`请求失败（${res.status}）`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error ?? `请求失败（${res.status}）`);
+      }
       const updated: Alert = await res.json();
       setAlerts((prev) => prev.map((a) => (a.id === id ? updated : a)));
     } catch (e) {
@@ -70,7 +73,7 @@ export default function AlertsBoard({ initial }: { initial: Alert[] }) {
         </label>
         <span className="text-[13px] text-host-muted">
           共 {alerts.length} 条，未处理 <strong className={pending ? "text-risk-high" : ""}>{pending}</strong> 条
-          （演示模式状态保存在内存，重启重置）
+          （演示模式处置落盘保存，重启恢复；真实模式回写后端）
         </span>
         {error && <span className="text-[13px] font-semibold text-risk-high">{error}</span>}
       </div>

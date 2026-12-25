@@ -1,5 +1,5 @@
 // ICU 临床监护仪表盘 — PostgreSQL schema
-// 演示模式不依赖数据库（lib/repository.ts 读种子数据）；
+// 演示模式不依赖数据库（种子数据 + data/alerts.json 预警落盘）；真实模式经适配器对接 Java 后端，
 // 接 Postgres 时：cp .env.example .env 填写 DATABASE_URL → npm run db:migrate
 // 再用 Prisma 实现 repository 接口即可，页面与 API 不变。
 
@@ -18,7 +18,10 @@ model Patient {
   age       Int
   sex       String
   diagnosis String
+  mrn       String? // 诊疗号（真实模式映射）
+  bedDoctor String?   @map("bed_doctor")
   stays     IcuStay[]
+  identity  IdentityMapping?
 
   @@map("patients")
 }
@@ -49,7 +52,7 @@ model Observation {
   time   DateTime
   value  Float
   unit   String
-  source String   @default("seed") // seed | mimic | device
+  source String   @default("seed") // seed | mimic | real | fixture
 
   @@index([stayId, time])
   @@index([code, time])
@@ -60,7 +63,7 @@ model Intervention {
   id        String    @id
   stayId    String    @map("stay_id")
   stay      IcuStay   @relation(fields: [stayId], references: [id])
-  type      String // ventilation | norepinephrine | antibiotic | culture | fluid | rrt
+  type      String // ventilation | norepinephrine | epinephrine | dopamine | dobutamine | antibiotic | culture | fluid | rrt
   label     String
   startHour Int       @map("start_hour")
   endHour   Int?      @map("end_hour")
@@ -99,9 +102,39 @@ model Alert {
   status     String    @default("pending") // pending | acknowledged | ignored | resolved
   handledBy  String?   @map("handled_by")
   handledAt  DateTime? @map("handled_at")
+  firstHour  Int?      @map("first_hour") // 首次触发小时
+  escalatedHour Int?   @map("escalated_hour") // 最近升级小时
+  episodeHour Int?     @map("episode_hour") // 疑似感染 episode 小时
   evidence   Json // 触发证据快照：基线/当前 SOFA、乳酸、MAP、尿量、缺失项、时间窗
+  history    Json      @default("[]") // 触发/升级/处置历史
+  audits     AlertAudit[]
 
   @@index([status, level])
   @@index([stayId, hour])
   @@map("alerts")
+}
+
+model AlertAudit {
+  id         BigInt   @id @default(autoincrement())
+  alertId    String   @map("alert_id")
+  alert      Alert    @relation(fields: [alertId], references: [id])
+  actor      String
+  fromStatus String   @map("from_status")
+  toStatus   String   @map("to_status")
+  at         DateTime @default(now())
+
+  @@index([alertId, at])
+  @@map("alert_audits")
+}
+
+model IdentityMapping {
+  patientId         String  @id @map("patient_id")
+  patient           Patient @relation(fields: [patientId], references: [id])
+  stayId            String  @unique @map("stay_id")
+  externalPatientId String  @unique @map("external_patient_id")
+  externalStayId    String? @unique @map("external_stay_id")
+  mrn               String?
+  bed               String
+
+  @@map("identity_mappings")
 }

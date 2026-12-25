@@ -22,11 +22,16 @@ export default function ReplayBoard() {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [data, setData] = useState<ReplayData | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async (h: number) => {
     const res = await fetch(`/api/replay?hour=${h}`);
-    if (res.ok) setData(await res.json());
+    if (res.ok) { setData(await res.json()); setError(null); }
+    else {
+      const body = await res.json().catch(() => null);
+      setError(body?.error ?? `数据不可用（${res.status}）`);
+    }
   }, []);
 
   useEffect(() => { void load(hour); }, [hour, load]);
@@ -35,7 +40,7 @@ export default function ReplayBoard() {
     if (!playing) return;
     timer.current = setInterval(() => {
       setHour((h) => {
-        if (h >= 47) {
+        if (h >= (data?.maxHour ?? 47)) {
           setPlaying(false);
           return h;
         }
@@ -47,6 +52,9 @@ export default function ReplayBoard() {
 
   const maxHour = data?.maxHour ?? 47;
 
+  if (error && !data) {
+    return <div className="panel px-4 py-10 text-center text-risk-high">{error}</div>;
+  }
   return (
     <div>
       <section className="panel mb-3 px-4 py-3">

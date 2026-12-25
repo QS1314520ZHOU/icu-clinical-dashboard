@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { updateAlertStatus } from "@/lib/repository";
+import { getAdapter } from "@/lib/adapters";
+import { handleAdapterError } from "@/lib/api-helpers";
 import type { AlertStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 const VALID: AlertStatus[] = ["pending", "acknowledged", "ignored", "resolved"];
 
-/** PATCH /api/alerts/[id]  body: { status, handledBy? } */
+/** PATCH /api/alerts/[id]  body: { status, handledBy? } — 真实模式回写后端，失败 503 */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -24,7 +25,13 @@ export async function PATCH(
       { status: 400 },
     );
   }
-  const alert = updateAlertStatus(id, body.status as AlertStatus, body.handledBy);
-  if (!alert) return NextResponse.json({ error: "预警不存在" }, { status: 404 });
-  return NextResponse.json(alert);
+  try {
+    const alert = await getAdapter().updateAlertStatus(
+      id, body.status as AlertStatus, body.handledBy?.trim() || "演示用户",
+    );
+    if (!alert) return NextResponse.json({ error: "预警不存在" }, { status: 404 });
+    return NextResponse.json(alert);
+  } catch (error) {
+    return handleAdapterError(error);
+  }
 }

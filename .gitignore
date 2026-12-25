@@ -6,4 +6,6 @@ out/
 *.tsbuildinfo
 next-env.d.ts
 data/imported.json
+data/alerts.json
+data/test-alerts.json
 .DS_Store

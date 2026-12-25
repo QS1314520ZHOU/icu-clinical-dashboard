@@ -2,7 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import RiskBadge from "@/components/RiskBadge";
 import TrendChart from "@/components/TrendChart";
-import { getPatientDetail, LATEST_HOUR } from "@/lib/repository";
+import { getAdapter } from "@/lib/adapters";
+import { DatasourceUnavailableError } from "@/lib/datasource";
+import { agentStatus } from "@/lib/agent";
+import DataUnavailable from "@/components/DataUnavailable";
 import { ALERT_STATUS_LABEL, METRICS, type MetricCode } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +15,18 @@ const LAB_CHARTS: MetricCode[] = ["lactate", "creatinine", "platelets", "pfRatio
 
 export default async function PatientPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const detail = getPatientDetail(id);
+  let detail;
+  let maxHour = 47;
+  try {
+    const adapter = getAdapter();
+    maxHour = await adapter.maxHour();
+    detail = await adapter.getPatientDetail(id);
+  } catch (error) {
+    if (error instanceof DatasourceUnavailableError) {
+      return <DataUnavailable status={error.status} />;
+    }
+    throw error;
+  }
   if (!detail) notFound();
   const { patient, stay, snapshot } = detail;
 
@@ -39,7 +53,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
           <h2 className="panel-title">生命体征趋势（48 小时）</h2>
           <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
             {VITAL_CHARTS.map((code) => (
-              <TrendChart key={code} code={code} points={detail.series[code] ?? []} maxHour={LATEST_HOUR} />
+              <TrendChart key={code} code={code} points={detail.series[code] ?? []} maxHour={maxHour} />
             ))}
           </div>
         </section>
@@ -76,7 +90,8 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
             </table>
             {!snapshot.sofa.complete && (
               <p className="border-t border-[#f0dcbb] bg-[#fdf3e3] px-4 py-2 text-[13px] text-[#92580a]">
-                {snapshot.sofa.missingOrgans.join("、")}数据缺失，未计分且不默认正常，总分为下限。
+                {[...snapshot.sofa.missingOrgans, ...snapshot.sofa.partialOrgans.map((o) => `${o}不完整`)].join("、")}
+                数据缺失/不完整，未计分或只计下限，不默认正常，总分为下限。
               </p>
             )}
             <div className="px-4 py-2.5">
@@ -120,10 +135,37 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
       </div>
 
       <section className="panel">
+        <h2 className="panel-title">
+          早期预警（趋势规则）
+          <span className="ml-auto text-[12px] font-normal text-host-muted">
+            {snapshot.earlyWarning.disclaimer} · {agentStatus().label}
+          </span>
+        </h2>
+        {snapshot.earlyWarning.signals.length === 0 ? (
+          <p className="px-4 py-3 text-[13px] text-host-muted">暂无趋势预警信号</p>
+        ) : (
+          <ul className="divide-y divide-[#e3ecf8]">
+            {snapshot.earlyWarning.signals.map((signal) => (
+              <li key={signal.code} className="flex flex-wrap items-baseline gap-3 px-4 py-2 text-[13px]">
+                <RiskBadge level={signal.level} />
+                <span className="font-semibold">{signal.label}</span>
+                <span className="tabular-nums text-host-muted">{signal.evidence}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {snapshot.staleMetrics.length > 0 && (
+          <p className="border-t border-[#f0dcbb] bg-[#fdf3e3] px-4 py-2 text-[13px] text-[#92580a]">
+            以下指标观测已过期，按缺失处理：{snapshot.staleMetrics.map((c) => METRICS[c].label).join("、")}
+          </p>
+        )}
+      </section>
+
+      <section className="panel">
         <h2 className="panel-title">检验与器官指标趋势</h2>
         <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2 xl:grid-cols-3">
           {LAB_CHARTS.map((code) => (
-            <TrendChart key={code} code={code} points={detail.series[code] ?? []} maxHour={LATEST_HOUR} />
+            <TrendChart key={code} code={code} points={detail.series[code] ?? []} maxHour={maxHour} />
           ))}
         </div>
       </section>
@@ -191,7 +233,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
           )}
           <div className="border-t border-[#e3ecf8] px-4 py-2.5 text-[13px] text-host-muted">
             当前乳酸 {snapshot.latest.lactate?.toFixed(1) ?? "缺失"} {METRICS.lactate.unit} ·
-            24h 尿量 {snapshot.urine24h === null ? "缺失" : `${Math.round(snapshot.urine24h)} mL`} ·
+            24h 尿量 {snapshot.urine24h === null ? "缺失" : `${Math.round(snapshot.urine24h)} mL（覆盖 ${snapshot.urineCoverageHours}/${snapshot.urineExpectedHours}h，不外推）`} ·
             脓毒症判定：{snapshot.sepsis.triggered ? "已触发" : "未触发"}（{snapshot.sepsis.reasons.join("；")}）
           </div>
         </section>

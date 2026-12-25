@@ -58,36 +58,39 @@ describe("SOFA 凝血/肝/中枢项", () => {
 
 describe("SOFA 心血管项", () => {
   it("MAP 与升压药剂量", () => {
-    expect(cardiovascularScore(70, 0, 0).score).toBe(0);
-    expect(cardiovascularScore(69, 0, 0).score).toBe(1);
-    expect(cardiovascularScore(80, 0, 5).score).toBe(2);
-    expect(cardiovascularScore(80, 0, 5.1).score).toBe(3);
-    expect(cardiovascularScore(80, 0, 15.1).score).toBe(4);
-    expect(cardiovascularScore(80, 0.1, 0).score).toBe(3);
-    expect(cardiovascularScore(80, 0.11, 0).score).toBe(4);
+    const none = { norepinephrine: 0, epinephrine: 0, dopamine: 0, dobutamine: 0 };
+    expect(cardiovascularScore(70, none).score).toBe(0);
+    expect(cardiovascularScore(69, none).score).toBe(1);
+    expect(cardiovascularScore(80, { ...none, dopamine: 5 }).score).toBe(2);
+    expect(cardiovascularScore(80, { ...none, dobutamine: 3 }).score).toBe(2);
+    expect(cardiovascularScore(80, { ...none, dopamine: 5.1 }).score).toBe(3);
+    expect(cardiovascularScore(80, { ...none, dopamine: 15.1 }).score).toBe(4);
+    expect(cardiovascularScore(80, { ...none, norepinephrine: 0.1 }).score).toBe(3);
+    expect(cardiovascularScore(80, { ...none, epinephrine: 0.11 }).score).toBe(4);
   });
   it("MAP 缺失且未用药时不计分，用药时可计分", () => {
-    expect(cardiovascularScore(null, 0, 0).score).toBeNull();
-    expect(cardiovascularScore(null, 0.05, 0).score).toBe(3);
+    const none = { norepinephrine: 0, epinephrine: 0, dopamine: 0, dobutamine: 0 };
+    expect(cardiovascularScore(null, none).score).toBeNull();
+    expect(cardiovascularScore(null, { ...none, norepinephrine: 0.05 }).score).toBe(3);
   });
 });
 
 describe("SOFA 肾项", () => {
   it("肌酐边界", () => {
-    expect(renalScore(1.19, 1000).score).toBe(0);
-    expect(renalScore(1.2, 1000).score).toBe(1);
-    expect(renalScore(2.0, 1000).score).toBe(2);
-    expect(renalScore(3.5, 1000).score).toBe(3);
-    expect(renalScore(5.0, 1000).score).toBe(4);
+    expect(renalScore(1.19, { totalMl: 1000, coverageHours: 24, expectedHours: 24 }).score).toBe(0);
+    expect(renalScore(1.2, { totalMl: 1000, coverageHours: 24, expectedHours: 24 }).score).toBe(1);
+    expect(renalScore(2.0, { totalMl: 1000, coverageHours: 24, expectedHours: 24 }).score).toBe(2);
+    expect(renalScore(3.5, { totalMl: 1000, coverageHours: 24, expectedHours: 24 }).score).toBe(3);
+    expect(renalScore(5.0, { totalMl: 1000, coverageHours: 24, expectedHours: 24 }).score).toBe(4);
   });
   it("尿量可抬高得分", () => {
-    expect(renalScore(1.0, 499).score).toBe(3);
-    expect(renalScore(1.0, 199).score).toBe(4);
-    expect(renalScore(1.0, 500).score).toBe(0);
+    expect(renalScore(1.0, { totalMl: 499, coverageHours: 24, expectedHours: 24 }).score).toBe(3);
+    expect(renalScore(1.0, { totalMl: 199, coverageHours: 24, expectedHours: 24 }).score).toBe(4);
+    expect(renalScore(1.0, { totalMl: 500, coverageHours: 24, expectedHours: 24 }).score).toBe(0);
   });
   it("肌酐与尿量都缺失才不计分，单缺失仍计分并注明", () => {
     expect(renalScore(null, null).score).toBeNull();
-    const sub = renalScore(null, 300);
+    const sub = renalScore(null, { totalMl: 300, coverageHours: 24, expectedHours: 24 });
     expect(sub.score).toBe(3);
     expect(sub.basis).toContain("肌酐缺失");
   });
@@ -95,8 +98,8 @@ describe("SOFA 肾项", () => {
 
 const NORMAL: SofaInputs = {
   pfRatio: 450, respiratorySupport: false, platelets: 250, bilirubin: 0.6,
-  map: 85, vasopressorDose: 0, dopamineDose: 0, gcs: 15,
-  creatinine: 0.8, urine24h: 1500,
+  map: 85, norepinephrineDose: 0, epinephrineDose: 0, dopamineDose: 0, dobutamineDose: 0,
+  gcs: 15, creatinine: 0.8, urine: { totalMl: 1500, coverageHours: 24, expectedHours: 24 },
 };
 
 describe("SOFA 总分与缺失处理", () => {
@@ -108,8 +111,8 @@ describe("SOFA 总分与缺失处理", () => {
   it("多器官衰竭累加", () => {
     const result = computeSofa({
       pfRatio: 90, respiratorySupport: true, platelets: 30, bilirubin: 7,
-      map: 60, vasopressorDose: 0.2, dopamineDose: 0, gcs: 7,
-      creatinine: 4.2, urine24h: 150,
+      map: 60, norepinephrineDose: 0.2, epinephrineDose: 0, dopamineDose: 0, dobutamineDose: 0,
+      gcs: 7, creatinine: 4.2, urine: { totalMl: 150, coverageHours: 24, expectedHours: 24 },
     });
     expect(result.subScores.map((s) => s.score)).toEqual([4, 3, 3, 4, 3, 4]);
     expect(result.total).toBe(21);

@@ -1,10 +1,20 @@
 import OverviewBoard, { type OverviewCard } from "@/components/OverviewBoard";
-import { getOverview } from "@/lib/repository";
+import DataUnavailable from "@/components/DataUnavailable";
+import { getAdapter } from "@/lib/adapters";
+import { DatasourceUnavailableError } from "@/lib/datasource";
 
 export const dynamic = "force-dynamic";
 
-export default function OverviewPage() {
-  const overview = getOverview();
+export default async function OverviewPage() {
+  let overview;
+  try {
+    overview = await getAdapter().getOverview();
+  } catch (error) {
+    if (error instanceof DatasourceUnavailableError) {
+      return <DataUnavailable status={error.status} />;
+    }
+    throw error;
+  }
   const cards: OverviewCard[] = overview.items.map((item) => ({
     patientId: item.patient.id,
     bed: item.stay.bed,
@@ -13,7 +23,12 @@ export default function OverviewPage() {
     sex: item.patient.sex,
     diagnosis: item.patient.diagnosis,
     losDays: item.losDays,
+    admitTime: item.stay.admitTime,
+    mrn: item.patient.mrn ?? null,
+    bedDoctor: item.patient.bedDoctor ?? null,
+    tags: item.tags,
     risk: item.snapshot.risk,
+    riskUncertain: item.snapshot.riskDetail.uncertain,
     sofa: item.snapshot.sofa.total,
     sofaComplete: item.snapshot.sofa.complete,
     qsofa: item.snapshot.qsofa.total,
@@ -46,10 +61,10 @@ export default function OverviewPage() {
           </div>
         ))}
         <div className="ml-auto px-5 py-3 text-[13px] text-host-muted">
-          数据截至入科后第 {overview.hour} 小时 · 按风险排序，先看最危险的患者
+          {overview.datasource.label} · 数据截至入科后第 {overview.hour} 小时 · 按风险排序
         </div>
       </div>
-      <OverviewBoard cards={cards} />
+      <OverviewBoard cards={cards} emptyBeds={Math.max(0, overview.totalBeds - overview.occupied)} />
     </div>
   );
 }
