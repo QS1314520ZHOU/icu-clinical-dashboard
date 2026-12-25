@@ -1,0 +1,107 @@
+// ICU 临床监护仪表盘 — PostgreSQL schema
+// 演示模式不依赖数据库（lib/repository.ts 读种子数据）；
+// 接 Postgres 时：cp .env.example .env 填写 DATABASE_URL → npm run db:migrate
+// 再用 Prisma 实现 repository 接口即可，页面与 API 不变。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Patient {
+  id        String    @id
+  name      String
+  age       Int
+  sex       String
+  diagnosis String
+  stays     IcuStay[]
+
+  @@map("patients")
+}
+
+model IcuStay {
+  id            String         @id
+  patientId     String         @map("patient_id")
+  patient       Patient        @relation(fields: [patientId], references: [id])
+  bed           String
+  admitTime     DateTime       @map("admit_time")
+  dischargeTime DateTime?      @map("discharge_time")
+  archetype     String?
+  observations  Observation[]
+  interventions Intervention[]
+  scores        Score[]
+  alerts        Alert[]
+
+  @@index([patientId])
+  @@map("icu_stays")
+}
+
+model Observation {
+  id     BigInt   @id @default(autoincrement())
+  stayId String   @map("stay_id")
+  stay   IcuStay  @relation(fields: [stayId], references: [id])
+  code   String // 指标代码：hr/sbp/map/rr/spo2/temp/gcs/lactate/creatinine/bilirubin/platelets/pfRatio/urine/fio2
+  hour   Int // 入科后第几小时
+  time   DateTime
+  value  Float
+  unit   String
+  source String   @default("seed") // seed | mimic | device
+
+  @@index([stayId, time])
+  @@index([code, time])
+  @@map("observations")
+}
+
+model Intervention {
+  id        String    @id
+  stayId    String    @map("stay_id")
+  stay      IcuStay   @relation(fields: [stayId], references: [id])
+  type      String // ventilation | norepinephrine | antibiotic | culture | fluid | rrt
+  label     String
+  startHour Int       @map("start_hour")
+  endHour   Int?      @map("end_hour")
+  dose      Float?
+  doseUnit  String?   @map("dose_unit")
+  note      String    @default("")
+
+  @@index([stayId, startHour])
+  @@map("interventions")
+}
+
+model Score {
+  id         BigInt   @id @default(autoincrement())
+  stayId     String   @map("stay_id")
+  stay       IcuStay  @relation(fields: [stayId], references: [id])
+  type       String // sofa | qsofa
+  total      Int
+  complete   Boolean  @default(true) // false = 有子项缺失，total 为下限
+  subScores  Json     @map("sub_scores") // 子项得分与依据快照
+  window     String // 计算时间窗描述
+  computedAt DateTime @map("computed_at")
+
+  @@index([stayId, computedAt])
+  @@map("scores")
+}
+
+model Alert {
+  id         String    @id
+  stayId     String    @map("stay_id")
+  stay       IcuStay   @relation(fields: [stayId], references: [id])
+  type       String // sepsis | qsofa
+  level      String // high | warn | watch | stable
+  title      String
+  hour       Int
+  time       DateTime
+  status     String    @default("pending") // pending | acknowledged | ignored | resolved
+  handledBy  String?   @map("handled_by")
+  handledAt  DateTime? @map("handled_at")
+  evidence   Json // 触发证据快照：基线/当前 SOFA、乳酸、MAP、尿量、缺失项、时间窗
+
+  @@index([status, level])
+  @@index([stayId, hour])
+  @@map("alerts")
+}

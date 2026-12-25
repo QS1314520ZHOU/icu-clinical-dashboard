@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background: #eef2f8;
+  color: #1f2a3a;
+  font-size: 14px;
+}
+
+.panel {
+  background: #fff;
+  border: 1px solid #d3e0f0;
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 10px 14px;
+  border-bottom: 1px solid #d3e0f0;
+}
+.panel-title::before {
+  content: "";
+  width: 3px;
+  height: 15px;
+  background: #1e6fd9;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.data-table th {
+  background: #c9dbfa;
+  color: #1f2a3a;
+  font-weight: 600;
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid #b3c9ef;
+  white-space: nowrap;
+}
+.data-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid #e3ecf8;
+  vertical-align: top;
+}
+.data-table tbody tr:nth-child(even) {
+  background: #f4f8ff;
+}
+
+.btn {
+  display: inline-block;
+  border: 1px solid #1e6fd9;
+  background: #1e6fd9;
+  color: #fff;
+  font-size: 13px;
+  padding: 4px 14px;
+  cursor: pointer;
+  line-height: 1.6;
+}
+.btn:hover { background: #1558b0; }
+.btn-ghost {
+  background: #fff;
+  color: #1e6fd9;
+}
+.btn-ghost:hover { background: #e8f1fd; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+
+select, input[type="range"] {
+  accent-color: #1e6fd9;
+}
+select {
+  border: 1px solid #b9cde8;
+  background: #fff;
+  font-size: 13px;
+  padding: 4px 6px;
+}
+
+details.explain summary {
+  cursor: pointer;
+  color: #1e6fd9;
+  font-size: 13px;
+}

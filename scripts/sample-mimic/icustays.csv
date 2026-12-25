@@ -1,0 +1,3 @@
+subject_id,hadm_id,stay_id,intime,outtime,first_careunit
+10001,20001,30001,2150-01-01 08:00:00,2150-01-04 10:00:00,Medical Intensive Care Unit (MICU)
+10002,20002,30002,2150-01-01 09:00:00,2150-01-03 12:00:00,Medical Intensive Care Unit (MICU)
