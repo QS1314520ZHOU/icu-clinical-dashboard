@@ -156,13 +156,8 @@ export default function AlertsBoard({
             </button>
           ))}
         </div>
-        <p className="pt-2 text-[12.5px] leading-5 text-host-muted">
-          状态映射：待签收=pending、已签收/处理中=acknowledged（后端无独立处理中状态，两者同源）、
-          已解除=resolved（Java confirmed/closed）、已关闭=ignored（Java rejected）；
-          待升级为派生提示（pending + 高风险超 1h/警告超 4h 未签收），非后端状态。
-          {mode === "demo"
-            ? "演示模式处置落盘保存，重启恢复。"
-            : "真实模式处置回写 Java 后端为权威，失败明确报错。"}
+        <p className="pt-2 text-[12.5px] text-host-muted">
+          {mode === "demo" ? "演示处置落盘，重启恢复" : "处置回写后端，失败报错"}
         </p>
         <div className="flex flex-wrap items-center gap-3 pt-2">
           <label className="text-[13px] text-host-muted">
@@ -210,15 +205,9 @@ export default function AlertsBoard({
           </span>
           {error && <span className="text-[13px] font-semibold text-risk-high">{error}</span>}
         </div>
-        {initialPatientId && patientId === initialPatientId && (
-          <p className="pt-2 text-[12.5px] text-host-muted">
-            已按深链定位患者（patientId={initialPatientId}）
-            {initialAlertId ? `，预警 ${initialAlertId} 已高亮` : ""}；清除筛选可看全科。
-          </p>
-        )}
         {deepLinkMissing && (
           <p className="pt-2 text-[12.5px] font-semibold text-risk-warn">
-            深链预警 {initialAlertId} 不在当前预警列表中（可能已解除/超出截面/不存在），未伪造定位。
+            预警 {initialAlertId} 不在当前列表
           </p>
         )}
       </div>
@@ -295,9 +284,6 @@ export default function AlertsBoard({
                         {STATUS_TO_LIFECYCLE[alert.status]}
                       </span>
                       <span className="block text-[12px] text-host-muted">
-                        {ALERT_STATUS_LABEL[alert.status]}（{alert.status}）
-                      </span>
-                      <span className="block text-[12px] text-host-muted">
                         签收/处置人：{alert.handledBy ?? "未签收"}
                         {alert.handledAt
                           ? ` · ${formatDateTime(alert.handledAt)}`
@@ -335,7 +321,7 @@ export default function AlertsBoard({
                           <strong>解除/处置原因：</strong>{dispositionReason(alert)}
                         </div>
                         <div>
-                          <strong>待升级派生：</strong>{hint.reason}
+                          <strong>待升级：</strong>{hint.reason}
                         </div>
                         <div className="pt-1 font-semibold">处置/升级/审计记录</div>
                         {(alert.history?.length ?? 0) > 0 ? (
@@ -352,7 +338,7 @@ export default function AlertsBoard({
                                   : entry.kind === "escalated" ? "等级升级" : "状态处置"}
                                 （{RISK_LABEL[entry.level]}）
                                 {entry.fromStatus && entry.toStatus
-                                  ? ` ${entry.fromStatus} → ${entry.toStatus}` : ""}
+                                  ? ` ${ALERT_STATUS_LABEL[entry.fromStatus]} → ${ALERT_STATUS_LABEL[entry.toStatus]}` : ""}
                                 {entry.actor ? `，操作者 ${entry.actor}` : ""}
                                 ：{entry.reason || "无原因记录"}
                               </li>
@@ -360,7 +346,7 @@ export default function AlertsBoard({
                           </ol>
                         ) : (
                           <p className="text-host-muted">
-                            无审计记录（后端未返回 history，不编造处置过程）
+                            无审计记录
                           </p>
                         )}
                       </td>

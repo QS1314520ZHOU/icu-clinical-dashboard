@@ -35,12 +35,9 @@ export default function DepartmentBoard({
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">科室分析{demo ? "（DEMO）" : ""}</h1>
-          <span className="text-[13px] text-host-muted">
-            重症医学科 · 复用总览截面、预警与质控适配层聚合，不另建判定
-          </span>
           {demo && (
             <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
-              演示数据（流量指标为 DEMO 派生）
+              流量 DEMO 派生
             </span>
           )}
           <Link href="/quality" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
@@ -56,7 +53,7 @@ export default function DepartmentBoard({
           {stat("总床位", String(stats.totalBeds))}
           {stat("在院", String(stats.occupied))}
           {stat("空床", String(stats.emptyBeds),
-            demo ? "总床位−在院推算（空床床号未接 config-beds）" : "总床位−在院推算")}
+            "推算")}
           {stat("床位使用率", stats.usageRate === null ? "未知" : `${stats.usageRate}%`)}
           {stat("今日收治", flowValue(stats.admissionsToday), demo ? "DEMO 派生" : "ADT 未接通")}
           {stat("转入", flowValue(stats.transfersIn), demo ? "DEMO 模拟" : "ADT 未接通")}
@@ -66,10 +63,10 @@ export default function DepartmentBoard({
         <div className="grid grid-cols-2 gap-2 px-4 pb-3 md:grid-cols-4">
           {stat("平均住院日",
             stats.avgLosDays === null ? "未知" : `${stats.avgLosDays} 天`,
-            stats.losMissing ? `${stats.losMissing} 人入科时间未知，未计入` : "在院患者均值")}
+            stats.losMissing ? `${stats.losMissing} 人未计入（入科时间未知）` : undefined)}
           {stat("高风险患者", String(stats.highRisk), undefined, stats.highRisk > 0)}
           {stat("脓毒症人数", String(stats.sepsisCount),
-            demo ? "本地规则触发（DEMO）" : "本地规则参考，正式判定认后端",
+            demo ? "规则触发 · DEMO" : "非正式判定",
             stats.sepsisCount > 0)}
           {stat("待签收预警", String(stats.pendingAlerts), undefined, stats.pendingAlerts > 0)}
         </div>
@@ -109,7 +106,7 @@ export default function DepartmentBoard({
         </section>
 
         <section className="panel">
-          <h2 className="panel-title">主要操作与支持治疗（当前截面）</h2>
+          <h2 className="panel-title">主要操作与支持治疗</h2>
           <div className="grid grid-cols-3 gap-2 px-4 py-3">
             {stats.operations.map((op) => (
               <div key={op.label} className="border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2 text-center">
@@ -119,10 +116,9 @@ export default function DepartmentBoard({
               </div>
             ))}
           </div>
-          <p className="px-4 pb-3 text-[12.5px] text-host-muted">
-            CRRT/通气/升压药人数由总览截面干预标签聚合；
-            {demo ? "演示种子干预记录。" : "真实模式以适配层干预记录为准，未映射时可能低估。"}
-          </p>
+          {!demo && (
+            <p className="px-4 pb-3 text-[12.5px] text-host-muted">未映射时可能低估</p>
+          )}
         </section>
       </div>
 
@@ -174,7 +170,7 @@ export default function DepartmentBoard({
                     </div>
                     <span className="w-44 shrink-0 tabular-nums">
                       {point.completed === null || point.denominator === null
-                        ? "未知（未返回）"
+                        ? "未知"
                         : `完成 ${point.completed} / 分母 ${point.denominator}`}
                       {point.rate !== null ? ` · ${point.rate}%（DEMO）` : ""}
                     </span>

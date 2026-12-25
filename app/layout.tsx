@@ -47,7 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </header>
         <main className="mx-auto max-w-[1440px] px-4 py-4">{children}</main>
         <footer className="mx-auto max-w-[1440px] px-4 pb-6 text-[12px] text-host-muted">
-          评分与预警为规则评估（非机器学习模型），演示数据为模拟生成；数据库为 MongoDB（演示/真实分库），真实模式须经医院接口联调后方可临床使用。
+          规则评估（非模型）· 演示数据模拟生成
         </footer>
       </body>
     </html>

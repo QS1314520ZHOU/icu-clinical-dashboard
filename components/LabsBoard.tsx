@@ -95,7 +95,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
             <input type="checkbox" checked={onlyAbnormal}
               disabled={category === "培养" || category === "影像"}
               onChange={(e) => setOnlyAbnormal(e.target.checked)} />
-            只看异常{(category === "培养" || category === "影像") ? "（培养/影像不适用）" : ""}
+            只看异常
           </label>
         </div>
 
@@ -107,7 +107,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
               <LabTable items={visibleItems} ctx={ctx}
                 selectedCode={selected?.code} onSelect={setCode} />
               {onlyAbnormal && visibleItems.length === 0 && (
-                <p className="pt-2 text-[13px] text-host-muted">该分类最新值无异常（缺失项不算正常，取消筛选查看）</p>
+                <p className="pt-2 text-[13px] text-host-muted">该分类无异常（缺失不算正常）</p>
               )}
             </div>
             {selected && (
@@ -133,14 +133,6 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
                       formatHour={fmtHour}
                     />
                   )}
-                  {selected.link && (
-                    <p className="pt-1 text-[12.5px] text-host-muted">
-                      关联：{selected.link}，见
-                      <Link href={`/organ?patient=${encodeURIComponent(patient.id)}`} className="mx-1 font-semibold text-host-blue hover:underline">器官评估</Link>
-                      与
-                      <Link href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="mx-1 font-semibold text-host-blue hover:underline">脓毒症专科</Link>
-                    </p>
-                  )}
                 </div>
               </div>
             )}
@@ -149,7 +141,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
       </section>
 
       <section className="panel">
-        <h2 className="panel-title">全部异常指标（最新值）</h2>
+        <h2 className="panel-title">全部异常指标</h2>
         <div className="px-4 py-3">
           <LabTable
             items={workspace.labs.filter((l) => {

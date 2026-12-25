@@ -44,9 +44,9 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">多器官评估{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            SOFA 六系统 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
-            {" · "}缺失不计分、不算正常，总分不完整时为下限
-            {demo ? "" : " · 本地规则参考，正式判定认 Java 后端"}
+            截面 {formatDateTime(overview.asOf ?? overview.time)}
+            {" · "}缺失不计分、不算正常
+            {demo ? "" : " · 本地规则参考"}
           </span>
           <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=organ`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
@@ -64,7 +64,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
       </div>
 
       <section className="panel">
-        <h2 className="panel-title">全科器官评分一览</h2>
+        <h2 className="panel-title">全科评分</h2>
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
@@ -112,7 +112,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
 
       <section className="panel">
         <h2 className="panel-title">
-          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 六系统构成
+          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 器官构成
           <span className="ml-auto text-[12px] font-normal text-host-muted">
             评估时间 {formatDateTime(snapshot.asOf ?? snapshot.time)} · {snapshot.window}
           </span>
@@ -124,7 +124,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
 
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <section className="panel">
-          <h2 className="panel-title">SOFA 趋势与历史评分</h2>
+          <h2 className="panel-title">SOFA 历史评分</h2>
           <div className="px-4 py-3">
             <SeriesChart label="SOFA 总分" unit="分" decimals={0} refRange={[0, 2]}
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
@@ -160,7 +160,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
           </div>
         </section>
         <section className="panel">
-          <h2 className="panel-title">构成指标最新值</h2>
+          <h2 className="panel-title">构成指标</h2>
           <div className="px-4 py-3">
             <LabTable items={organLabs} ctx={ctx} />
             <div className="grid grid-cols-1 gap-x-6 gap-y-4 pt-3 md:grid-cols-2">
@@ -171,8 +171,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
               ))}
             </div>
             <p className="pt-2 text-[12.5px] text-host-muted">
-              心血管项由 MAP 与血管活性药剂量逐小时配对，呼吸项由 PaO₂/FiO₂ 与呼吸支持同时刻配对，
-              肾项取肌酐与 24h 尿量较高分（尿量覆盖 {snapshot.urineCoverageHours}/{snapshot.urineExpectedHours}h，不外推）。
+              24h 尿量覆盖 {snapshot.urineCoverageHours}/{snapshot.urineExpectedHours}h。
             </p>
           </div>
         </section>

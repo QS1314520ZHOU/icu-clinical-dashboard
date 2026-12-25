@@ -110,7 +110,7 @@ export function LabTable({
 }) {
   const fmtHour = hourFormatter(ctx);
   if (!items.length) {
-    return <p className="px-4 py-4 text-[13px] text-host-muted">该分类无数据（未接入/缺失，不补值）</p>;
+    return <p className="px-4 py-4 text-[13px] text-host-muted">该分类无数据（未接入/缺失）</p>;
   }
   return (
     <div className="overflow-x-auto">
@@ -157,7 +157,7 @@ export function LabTable({
                 </td>
                 <td className="tabular-nums">{latest ? fmtHour(latest.hour) : "未知"}</td>
                 <td className="text-host-muted">{item.source}</td>
-                <td className="text-host-muted">{item.link ?? "暂无关联"}</td>
+                <td className="text-host-muted">{item.link ?? "—"}</td>
               </tr>
             );
           })}
@@ -173,8 +173,8 @@ export function ExamList({ exams, ctx }: { exams: ExamResult[]; ctx: TimeCtx }) 
     return (
       <p className="px-4 py-4 text-[13px] text-host-muted">
         {ctx.mode === "real"
-          ? "检查/培养结果接口未接入或暂无记录，不编造结果。"
-          : "暂无检查/培养记录（演示数据）。"}
+          ? "检查/培养接口未接入或暂无记录。"
+          : "暂无检查/培养记录（DEMO）。"}
       </p>
     );
   }
@@ -210,7 +210,7 @@ export function MedTable({
 }: { medications: Medication[]; ctx: TimeCtx; latestHour: number }) {
   const fmtHour = hourFormatter(ctx);
   if (!medications.length) {
-    return <p className="px-4 py-4 text-[13px] text-host-muted">无用药记录（接口未接入或未记录，不编造）</p>;
+    return <p className="px-4 py-4 text-[13px] text-host-muted">无用药记录（接口未接入或未记录）</p>;
   }
   return (
     <div className="overflow-x-auto">
@@ -269,7 +269,7 @@ export function FluidPanel({
         {stat("24h 入量", totals.intake24)}
         {stat("24h 出量", totals.output24)}
         {stat("24h 平衡", totals.balance24)}
-        {stat(`24h 尿量（覆盖 ${totals.coverageHours}h，不外推）`, totals.urine24)}
+        {stat(`24h 尿量（覆盖 ${totals.coverageHours}h）`, totals.urine24)}
       </div>
       <div className="overflow-x-auto px-4 py-3">
         <table className="data-table">
@@ -314,10 +314,10 @@ export function FluidPanel({
 }
 
 const ORGAN_SOURCE: Record<SubScore["organ"], string> = {
-  respiratory: "PaO₂/FiO₂ + 呼吸支持（同时刻配对）",
+  respiratory: "PaO₂/FiO₂ + 呼吸支持",
   coagulation: "血小板",
   liver: "总胆红素",
-  cardiovascular: "MAP + 血管活性药剂量（逐小时配对）",
+  cardiovascular: "MAP + 血管活性药剂量",
   cns: "GCS",
   renal: "肌酐与 24h 尿量取较高分",
 };
@@ -353,13 +353,11 @@ export function OrganCards({ subScores }: { subScores: SubScore[] }) {
           <div className="text-[12px] leading-5 text-host-muted">
             构成：{ORGAN_SOURCE[sub.organ]} · 阈值：{sub.threshold}
           </div>
-          <div className="text-[12px] font-semibold">
-            {sub.missing
-              ? <span className="text-risk-warn">数据缺失，未计分（不算正常）</span>
-              : sub.partial
-                ? <span className="text-risk-warn">数据不完整，得分为下限</span>
-                : <span className="text-risk-stable">数据完整</span>}
-          </div>
+          {(sub.missing || sub.partial) && (
+            <div className="text-[12px] font-semibold text-risk-warn">
+              {sub.missing ? "数据缺失，未计分（不算正常）" : "数据不完整，得分为下限"}
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -374,7 +372,7 @@ export function InterventionTimeline({
     .filter((i) => !types || types.includes(i.type))
     .sort((a, b) => a.startHour - b.startHour);
   if (!list.length) {
-    return <p className="px-4 py-4 text-[13px] text-host-muted">窗内无记录事件</p>;
+    return <p className="px-4 py-4 text-[13px] text-host-muted">窗内无事件</p>;
   }
   return (
     <ol className="relative ml-4 border-l-2 border-[#c9dbfa] py-1">

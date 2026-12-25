@@ -163,7 +163,7 @@ export function checkAnomalies(observations: Observation[]): DataQualityCheck {
     "anomaly", "异常值（超参考范围）", abnormal.length, latest.length,
     latest.length === 0 ? "无可用观测，无法检查"
       : abnormal.length
-        ? `${abnormal.length} 项最新值超出参考范围（仅数据提示，临床判断由医护负责）`
+        ? `${abnormal.length} 项超出参考范围`
         : "最新值均在参考范围内",
   );
 }
@@ -266,7 +266,7 @@ export function buildDataQualityReport(input: DataQualityInput): DataQualityRepo
   let label: string;
   if (input.mode === "demo") {
     state = "demo";
-    label = "演示数据质量自检（DEMO，非真实患者数据）";
+    label = "演示数据质量自检（DEMO）";
   } else if (current.length === 0) {
     state = "no_data";
     label = "真实模式无在科患者数据（不造数、不回退演示）";

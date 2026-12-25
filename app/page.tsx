@@ -3,9 +3,6 @@ import DataUnavailable from "@/components/DataUnavailable";
 import { getAdapter } from "@/lib/adapters";
 import { DatasourceUnavailableError } from "@/lib/datasource";
 import { computeOverviewStats } from "@/lib/workspace-data";
-import { backendBaseUrl, dataMode } from "@/lib/datasource";
-import { buildIntegrationStatus } from "@/lib/integration-status";
-import { qualityConfigured } from "@/lib/quality-adapter";
 import type { DataQualityReport } from "@/lib/data-quality";
 
 export const dynamic = "force-dynamic";
@@ -96,11 +93,13 @@ export default async function OverviewPage() {
                 ? ` · 数据截面 ${new Date(overview.asOf).toLocaleString("zh-CN", { hour12: false })}`
                 : ` · 数据截至入科后第 ${overview.hour} 小时`}
             </div>
-            <div>
-              器官异常 = 任一器官子分 ≥2
-              {stats.sofaIncomplete > 0 ? ` · SOFA 不完整 ${stats.sofaIncomplete} 人（缺失不算正常）` : ""}
-              {overview.modelStatus && !overview.modelStatus.available ? " · 模型未启用" : ""}
-            </div>
+            {(stats.sofaIncomplete > 0 || (overview.modelStatus && !overview.modelStatus.available)) && (
+              <div>
+                {stats.sofaIncomplete > 0 ? `SOFA 不完整 ${stats.sofaIncomplete} 人` : ""}
+                {stats.sofaIncomplete > 0 && overview.modelStatus && !overview.modelStatus.available ? " · " : ""}
+                {overview.modelStatus && !overview.modelStatus.available ? "模型未启用" : ""}
+              </div>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-[#e3ecf8] bg-[#f7fafd] px-4 py-2 text-[13px]">
@@ -113,31 +112,19 @@ export default async function OverviewPage() {
               )}
             </span>
           ))}
-          <span className="ml-auto text-host-muted">床位状态（占用/空闲）与患者状态（风险等级）在卡片上分开标注</span>
         </div>
       </div>
       <div className="panel mb-3 px-4 py-2 text-[13px] leading-6">
         <span className="font-semibold">
-          数据质量{overview.datasource.mode === "demo" ? "（DEMO 自检）" : ""}：
+          数据质量{overview.datasource.mode === "demo" ? "（DEMO）" : ""}：
         </span>
         {qualityReport
           ? <span>{qualityReport.label}
             {qualityReport.issues.length
               ? ` · ${qualityReport.issues.slice(0, 3).join("；")}`
-              : " · 逐项检查无异常提示"}
-            {qualityReport.state === "no_data" ? " · 无数据不造数" : ""}
+              : " · 无异常"}
           </span>
-          : <span>数据质量报告暂不可用（未知，不按正常处理）</span>}
-        <span className="ml-4 font-semibold">联调状态：</span>
-        <span>
-          {buildIntegrationStatus({
-            mode: dataMode(),
-            clinicalConfigured: backendBaseUrl() !== null,
-            qualityConfigured: qualityConfigured(),
-            clinicalProbe: overview.datasource.state === "connected" ? "ok" : "unknown",
-            qualityProbe: "unknown",
-          }).map((item) => `${item.label}=${item.stateLabel}`).join(" · ")}
-        </span>
+          : <span>未知（暂不可用）</span>}
       </div>
       <OverviewBoard cards={cards} emptyBeds={stats.emptyBeds} />
     </div>

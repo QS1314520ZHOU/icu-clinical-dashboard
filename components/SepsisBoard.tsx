@@ -89,7 +89,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
           <h1 className="text-[18px] font-bold">脓毒症专科{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             规则筛查状态，非 Sepsis-3 诊断 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
-            {demo ? "" : " · 列表为本地规则参考，正式判定认 Java 后端（选中患者见下方后端评估）"}
+            {demo ? "" : " · 列表为本地规则参考，正式判定认 Java 后端"}
           </span>
           <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=sepsis`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
@@ -173,7 +173,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
 
       <section className="panel">
         <h2 className="panel-title">
-          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 单患者评估
+          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 评估
           <span className="ml-2"><SepsisStatusBadge status={selectedStatus.status} /></span>
         </h2>
         <div className="space-y-1.5 px-4 py-3 text-[13px] leading-6">
@@ -201,12 +201,11 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
             </div>
           ) : (
             <p className="text-host-muted">
-              {demo ? "演示模式：本地规则筛查，结论需床旁复核。" : "后端评估未返回，正式判定数据不足，不用本地规则冒充。"}
+              {demo ? "本地规则筛查，需床旁复核。" : "后端评估未返回，数据不足。"}
             </p>
           )}
           <p className="text-host-muted">
-            AI：{agent.configured ? "已配置（见 AI 工作台）" : "未配置"}；
-            规则筛查与 AI 严格分开，AI 不参与触发判定。
+            AI：{agent.configured ? "已配置" : "未配置"}，不参与判定。
           </p>
         </div>
       </section>
@@ -258,16 +257,16 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
           </div>
         </section>
         <section className="panel">
-          <h2 className="panel-title">待复核项（规则提示）</h2>
+          <h2 className="panel-title">待复核项</h2>
           {reviewItems.length === 0
-            ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无规则提示的待复核项</p>
+            ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无待复核项</p>
             : (
               <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">
                 {reviewItems.map((item) => <li key={item}>{item}</li>)}
               </ul>
             )}
           <p className="border-t border-[#e3ecf8] px-4 py-2 text-[12px] text-host-muted">
-            复核提示为本地规则生成，非 ICU-05 正式判定（正式口径见质控页，后端为准）。
+            本地规则提示，非 ICU-05 正式判定。
           </p>
         </section>
       </div>

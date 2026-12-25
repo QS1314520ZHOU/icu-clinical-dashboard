@@ -116,13 +116,7 @@ export interface QualitySummary {
 }
 
 export const K01_CONFLICT_NOTICE =
-  "严格口径（已定）：pending_review（待人工审核）不进正式分母、单独统计、"
-  + "不混入完成率。规则源新透传分项（strictDenominator/formalCompleted/"
-  + "formalIncomplete/pendingReview/notEvaluable/dataMissing/rawDenominator/"
-  + "denominatorComplete/ruleVersion，人工排除后口径）齐全时本页直接展示严格完成率，"
-  + "不对上游二次计算临床判定；分项不全（denominatorComplete=false 或字段缺失）时"
-  + "抑制完成率并说明缺字段。旧响应无透传字段时按分项计数区隔、不足同样抑制。"
-  + "Java 移植版分叉（K-02）见 docs/CLINICAL_RULES_UNIFICATION.md 差异表。";
+  "严格口径：pending_review 不进正式分母，单独统计；分项不全时不展示完成率。";
 
 export function qualityConfigured(): boolean {
   return Boolean(process.env.QUALITY_API_BASE_URL?.trim());
@@ -719,7 +713,7 @@ export function buildDemoQuality(
       label: def.label,
       completed: applicable.filter(Boolean).length,
       applicable: applicable.length,
-      note: "DEMO 派生，仅 confirmed 患者",
+      note: "DEMO 派生",
     };
   });
 
@@ -779,7 +773,7 @@ export function buildDemoQuality(
     excluded,
     rate: currentRate,
     rateSuppressed: false,
-    rateNote: "演示数据，非正式统计；演示分母按严格口径（pending_review 不进分母），与现行 quality 代码 active 模式不同",
+    rateNote: "演示数据，非正式统计；pending_review 不进分母",
     patients,
     bundleItems,
     trend,

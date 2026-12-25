@@ -154,7 +154,7 @@ export default function TimelineBoard({
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">时间轴回放{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            统一事件时间轴 · {demo ? "演示相对小时" : "真实绝对时间（asOf 截面）"}
+            {demo ? "演示相对小时" : "真实绝对时间"}
             {" · "}截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
           <Link href="/replay" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
@@ -214,7 +214,7 @@ export default function TimelineBoard({
             清除范围
           </button>
           <span className="text-host-muted">
-            {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 事件 {visible.length} 条（筛选后）/ 共 {events.length} 条
+            {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 事件 {visible.length} / 共 {events.length} 条
           </span>
         </div>
         <div className="flex flex-wrap gap-1.5 pt-3">
@@ -265,10 +265,10 @@ export default function TimelineBoard({
             </select>
           </label>
           <span className="text-[15px] font-bold tabular-nums">
-            游标 {fmtHour(cursor)}{demo ? `（第 ${Math.round(cursor)} 小时）` : ""}
+            游标 {fmtHour(cursor)}
           </span>
           <span className="text-[13px] text-host-muted">
-            游标前事件 {eventsAtCursor} 条 · 截面只用游标前数据，不用未来数据
+            游标前事件 {eventsAtCursor} 条
           </span>
         </div>
         <input type="range" min={0} max={maxHour} step={1} value={cursor}
@@ -293,7 +293,7 @@ export default function TimelineBoard({
             { label: "乳酸", value: vitalAt("lactate"), danger: false },
           ].map((cell) => (
             <div key={cell.label} className="border border-[#d3e0f0] bg-[#f7fafd] px-2 py-2">
-              <dt className="text-[12px] text-host-muted">{cell.label}（游标截面）</dt>
+              <dt className="text-[12px] text-host-muted">{cell.label}</dt>
               <dd className={`text-[16px] font-bold tabular-nums ${cell.danger ? "text-risk-high" : ""}`}>
                 {cell.value}
               </dd>
@@ -309,10 +309,10 @@ export default function TimelineBoard({
       </section>
 
       <section className="panel">
-        <h2 className="panel-title">统一时间轴（原始时间与来源保留）</h2>
+        <h2 className="panel-title">事件时间轴</h2>
         {visible.length === 0 ? (
           <p className="px-4 py-10 text-center text-host-muted">
-            该范围/筛选下暂无事件（缺失不编造）
+            该范围/筛选下暂无事件
           </p>
         ) : (
           <ol className="relative ml-4 border-l-2 border-[#c9dbfa] py-2">

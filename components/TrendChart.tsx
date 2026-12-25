@@ -18,7 +18,7 @@ export default function TrendChart({ code, points, maxHour, height = 120 }: Prop
   if (points.length === 0) {
     return (
       <div className="flex items-center justify-center border border-dashed border-host-border bg-host-row text-[13px] text-host-muted" style={{ height }}>
-        {meta.label} 无数据（缺失，未补值）
+        {meta.label} 无数据（缺失）
       </div>
     );
   }
@@ -61,7 +61,7 @@ export default function TrendChart({ code, points, maxHour, height = 120 }: Prop
         </span>
         <span className={`text-[15px] font-semibold tabular-nums ${isAbnormal(latest.value) ? "text-risk-warn" : "text-host-text"}`}>
           {fmt(latest.value)}
-          {isAbnormal(latest.value) && <span className="ml-1 text-[12px]">{latest.value > (meta.ref?.[1] ?? 0) ? "↑ 异常" : "↓ 异常"}</span>}
+          {isAbnormal(latest.value) && <span className="ml-1 text-[12px]">{latest.value > (meta.ref?.[1] ?? 0) ? "↑" : "↓"}</span>}
         </span>
       </figcaption>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label={`${meta.label}趋势图`}>

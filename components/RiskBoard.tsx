@@ -88,7 +88,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">风险预测{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            七任务趋势规则信号（非机器学习模型，不输出预测概率）· 截面 {formatDateTime(overview.asOf ?? overview.time)}
+            截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
           <Link href={`/patients/${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
@@ -101,10 +101,10 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
         }`}>
           {modelAvailable ? (
             <>
-              后端模型状态：{modelStatus?.label}
+              模型状态：{modelStatus?.label}
               {modelStatus?.version ? `（版本 ${modelStatus.version}）` : ""}
               {modelStatus?.detail ? `；${modelStatus.detail}` : ""}
-              。单患者模型预测结果接口尚未接入本页，下方仍为趋势规则信号，不冒充模型输出。
+              。单患者预测接口未接入，下方为趋势规则信号。
             </>
           ) : (
             <>
@@ -112,12 +112,12 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
               {demo
                 ? "演示模式无 ML 模型；"
                 : `后端 models/status：${modelStatus ? `${modelStatus.label}${modelStatus.detail ? `（${modelStatus.detail}）` : ""}` : "未返回模型状态"}；`}
-              下方为确定性趋势规则信号（等级 + 证据链），非 ML 预测，不含概率与固定分数。
+              下方为趋势规则信号，非 ML 预测。
             </>
           )}
           <span className="block">
-            模型名/版本：{modelStatus?.version ?? "未知（未启用）"} · 预测时间：{modelAvailable ? "单患者预测接口未接入" : "无（模型未启用）"}
-            · 规则评估时间：{formatDateTime(snapshot.time)}
+            模型版本：{modelStatus?.version ?? "未知"} · 预测时间：{modelAvailable ? "接口未接入" : "无"}
+            · 规则评估：{formatDateTime(snapshot.time)}
           </span>
         </div>
         <div className="pt-3">
@@ -151,9 +151,6 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
               </button>
             );
           })}
-          {taskFilter !== "all" && (
-            <span className="text-[12.5px] text-host-muted">筛选：该任务关注以上患者</span>
-          )}
         </div>
         <div className="overflow-x-auto px-0 py-3">
           <table className="data-table">
@@ -217,7 +214,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
               <span className="text-[15px] font-semibold">{current.label}</span>
               <TaskLevelBadge level={current.level} />
               <span className="text-host-muted">
-                模型目标窗口 {current.modelWindow}{modelAvailable ? "" : "（模型未启用）"}· 趋势规则窗 {current.trendWindow}
+                模型目标窗口 {current.modelWindow} · 趋势规则窗 {current.trendWindow}
               </span>
             </div>
             <dl className="mt-2 grid grid-cols-2 gap-2">
@@ -233,11 +230,11 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
                 </dd>
                 <dd className="text-[12.5px] text-host-muted">
                   {current.completeness.missing.length
-                    ? `缺失：${current.completeness.missing.join("、")}` : "所需输入齐全"}
+                    ? `缺失：${current.completeness.missing.join("、")}` : "无缺失"}
                 </dd>
               </div>
             </dl>
-            <h3 className="pt-3 font-semibold">影响因素（规则证据）</h3>
+            <h3 className="pt-3 font-semibold">影响因素</h3>
             <ul className="list-disc pl-5">
               {current.factors.map((factor, idx) => (
                 <li key={idx}>
@@ -254,14 +251,15 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
             </ul>
             <h3 className="pt-3 font-semibold">相关数据</h3>
             <p>{current.relatedData.join("；")}。</p>
-            <p className="pt-2 text-[12.5px] text-host-muted">
-              趋势规则评估，非机器学习模型；等级为当前趋势信号分层，不是未来事件概率。
-              {demo ? "演示数据为模拟生成。" : "真实模式正式临床判定认 Java 后端，本页规则仅作趋势参考。"}
-            </p>
+            {!demo && (
+              <p className="pt-2 text-[12.5px] text-host-muted">
+                正式临床判定以 Java 后端为准，本页为趋势参考。
+              </p>
+            )}
           </div>
           <div className="space-y-4">
             <div>
-              <h3 className="pb-1 text-[13px] font-semibold">趋势信号历史：SOFA / qSOFA 变化曲线</h3>
+              <h3 className="pb-1 text-[13px] font-semibold">SOFA / qSOFA 趋势</h3>
               <MultiSeriesChart
                 formatHour={fmtHour}
                 series={[

@@ -41,7 +41,7 @@ export default function SeriesChart({
         className="flex items-center justify-center border border-dashed border-host-border bg-host-row px-3 text-center text-[13px] text-host-muted"
         style={{ height }}
       >
-        {label} 无数据（缺失/未接入，未补值）
+        {label} 无数据（缺失/未接入）
       </div>
     );
   }
@@ -82,7 +82,7 @@ export default function SeriesChart({
         <span className={`text-[15px] font-semibold tabular-nums ${latestAbnormal ? "text-risk-warn" : ""}`}>
           {fmt(latest.value)}
           {latestAbnormal && refRange && (
-            <span className="ml-1 text-[12px]">{latest.value > refRange[1] ? "↑ 异常" : "↓ 异常"}</span>
+            <span className="ml-1 text-[12px]">{latest.value > refRange[1] ? "↑" : "↓"}</span>
           )}
         </span>
         <span className="ml-auto text-[12px] text-host-muted">
@@ -184,11 +184,11 @@ export function MultiSeriesChart({ series, formatHour, height = 150 }: {
           return (
             <span key={s.label}>
               <span className="mr-1 inline-block h-[3px] w-4 align-middle" style={{ background: colors[i % colors.length] }} />
-              {s.label} 最新 {last.value.toFixed(s.decimals)} {s.unit}
+              {s.label} {last.value.toFixed(s.decimals)} {s.unit}
             </span>
           );
         })}
-        <span className="text-host-muted">纵轴为参考上限百分比（归一化，仅比方向）</span>
+        <span className="text-host-muted">纵轴：参考上限 %</span>
       </figcaption>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="联合趋势图">
         <line x1={padL} x2={width - padR} y1={y(100)} y2={y(100)} stroke="#d97706" strokeDasharray="4 3" />

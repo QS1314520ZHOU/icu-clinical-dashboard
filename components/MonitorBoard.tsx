@@ -90,7 +90,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
           <h1 className="text-[18px] font-bold">多参数监护{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 更新时间 {formatDateTime(snapshot.asOf ?? snapshot.time)}
-            {" · "}来源 {demo ? "模拟种子 + DEMO 监护参数" : "真实适配层观测（设备参数未接入）"}
+            {" · "}来源 {demo ? "DEMO 种子观测" : "适配层观测（设备参数未接入）"}
           </span>
           <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=monitor`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
@@ -127,8 +127,8 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
                 <span className="ml-1 text-[11px] font-normal text-host-muted">{param.unit}</span>
               </div>
               <div className="text-[11.5px] leading-4 text-host-muted">
-                {!latest ? "无观测，不补值"
-                  : abnormal ? <span className="font-semibold text-risk-warn">异常 · </span> : "正常 · "}
+                {!latest ? "无观测"
+                  : abnormal ? <span className="font-semibold text-risk-warn">异常 · </span> : ""}
                 {latest ? `${fmtHour(latest.hour)} 更新${stale ? "（已过期）" : ""}` : ""}
               </div>
             </div>
@@ -145,7 +145,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
 
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
         <section className="panel xl:col-span-2">
-          <h2 className="panel-title">趋势同屏（近 {range} 小时）</h2>
+          <h2 className="panel-title">趋势（近 {range}h）</h2>
           <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
             {params.map((param) => (
               <SeriesChart
@@ -159,9 +159,9 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
           </div>
         </section>
         <section className="panel">
-          <h2 className="panel-title">异常事件标记（近 {range} 小时）</h2>
+          <h2 className="panel-title">异常事件（近 {range}h）</h2>
           {events.length === 0
-            ? <p className="px-4 py-3 text-[13px] text-host-muted">范围内无由正常转异常的事件</p>
+            ? <p className="px-4 py-3 text-[13px] text-host-muted">无异常事件</p>
             : (
               <ul className="divide-y divide-[#e3ecf8]">
                 {events.length > 30 && (
@@ -180,7 +180,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
               </ul>
             )}
           <p className="border-t border-[#e3ecf8] px-4 py-2 text-[12px] text-host-muted">
-            只标记由正常转异常的时刻；缺失时段断线，不插值补齐。
+            仅标记正常转异常时刻，缺失断线。
           </p>
         </section>
       </div>

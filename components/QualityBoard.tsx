@@ -63,7 +63,7 @@ export default function QualityBoard({
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">ICU-05 质控{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            感染性休克 Bundle 完成情况 · 正式统计唯一规则源 icu-quality-dashboard（服务端转发，浏览器不直连）
+            感染性休克 Bundle · 规则源 icu-quality-dashboard
           </span>
           {demo && (
             <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
@@ -76,8 +76,8 @@ export default function QualityBoard({
         </div>
         {summary && (
           <p className="pt-2 text-[13px] text-host-muted">
-            数据来源：{summary.source === "demo" ? "DEMO 派生（种子患者）" : "icu-quality-dashboard 规则源接口"}
-            {" · "}规则版本：{summary.ruleVersion ?? "未知（规则源未返回）"}
+            数据来源：{summary.source === "demo" ? "DEMO 派生" : "icu-quality-dashboard"}
+            {" · "}规则版本：{summary.ruleVersion ?? "未知"}
             {" · "}统计周期：{summary.periodLabel}
           </p>
         )}
@@ -88,44 +88,43 @@ export default function QualityBoard({
           <div className="text-[16px] font-bold text-risk-high">质控规则源未接通</div>
           <p className="pt-2 text-[13px] leading-6 text-host-muted">
             {unavailableReason ?? "真实模式未配置 QUALITY_API_BASE_URL，ICU-05 正式统计未接通。"}
-            不回退演示数据、不在前端重算分母。配置 QUALITY_API_BASE_URL 后由服务端转发
-            （quality API 未见鉴权，禁止浏览器直连，见 backlog K-09）。
+            不回退演示数据。配置 QUALITY_API_BASE_URL 后由服务端转发。
           </p>
         </section>
       ) : (
         <>
           <section className="panel">
             <h2 className="panel-title">
-              {demo ? "演示质控汇总（非正式统计）" : "严格口径汇总（pending_review 不进分母）"}
+              {demo ? "演示质控汇总" : "严格口径汇总（pending_review 不进分母）"}
             </h2>
             <div className="grid grid-cols-2 gap-2 px-4 py-3 md:grid-cols-3 xl:grid-cols-6">
               {stat(demo ? "演示分母" : "正式分母（严格口径）", numText(summary.denominator),
-                demo ? "confirmed 患者（DEMO）" : summary.denominatorBasis)}
+                demo ? "已确认纳入" : summary.denominatorBasis)}
               {stat("正式完成", numText(summary.completed))}
               {stat("正式未完成", numText(summary.incomplete))}
               {stat("完成率",
                 summary.rateSuppressed ? "暂不展示" : summary.rate === null ? "不可评估" : `${summary.rate}%`,
                 summary.rateNote, summary.rateSuppressed)}
               {stat("待人工审核", numText(summary.pendingReview),
-                "pending_review 单独统计，不进正式分母", (summary.pendingReview ?? 0) > 0)}
+                "单独统计，不进分母", (summary.pendingReview ?? 0) > 0)}
               {stat("不可评估", numText(summary.notEvaluable),
-                "undetermined 等，不等于正常")}
+                "不等于正常")}
               {stat("数据缺失", numText(summary.missingData),
                 "单独统计，不判阴性")}
               {stat("不纳入", numText(summary.excluded))}
               {!demo && stat("规则源原始分母", numText(summary.rawDenominator ?? summary.sourceDenominator),
                 summary.denominatorComplete === true
-                  ? "透传分项齐全（denominatorComplete=true，人工排除后严格口径）"
+                  ? "分项齐全，严格口径"
                   : summary.denominatorComplete === false
-                    ? "透传分项不全（denominatorComplete=false），完成率抑制"
+                    ? "分项不全，完成率抑制"
                     : summary.candidateMode
-                      ? `candidate_mode=${summary.candidateMode}`
-                        + (summary.candidateMode === "active" ? "（含 pending_review）" : "")
-                      : "透传完整性/模式未返回")}
+                      ? `模式 ${summary.candidateMode}`
+                        + (summary.candidateMode === "active" ? "（含待人工审核）" : "")
+                      : "完整性/模式未返回")}
             </div>
             {summary.missingFields.length > 0 && (
               <p className="px-4 pb-3 text-[12.5px] font-semibold text-risk-warn">
-                规则源未返回字段：{summary.missingFields.join("；")}（前端不推算、不重算分母）
+                规则源未返回字段：{summary.missingFields.join("；")}
               </p>
             )}
           </section>
@@ -143,7 +142,7 @@ export default function QualityBoard({
                           <td className="font-semibold">{item.label}</td>
                           <td className="tabular-nums">
                             {item.completed === null || item.applicable === null
-                              ? "未知（未返回）" : `${item.completed} / ${item.applicable}`}
+                              ? "未知" : `${item.completed} / ${item.applicable}`}
                           </td>
                           <td className="text-host-muted">{item.note ?? "暂无说明"}</td>
                         </tr>
@@ -152,12 +151,12 @@ export default function QualityBoard({
                   </table>
                 </div>
               ) : (
-                <p className="px-4 py-4 text-[13px] text-host-muted">Bundle 分项未返回，不编造。</p>
+                <p className="px-4 py-4 text-[13px] text-host-muted">Bundle 分项未返回</p>
               )}
             </section>
 
             <section className="panel">
-              <h2 className="panel-title">时间趋势{demo ? "（DEMO 模拟）" : "（严格口径分项不足时不展示比率）"}</h2>
+              <h2 className="panel-title">时间趋势{demo ? "（DEMO）" : ""}</h2>
               {summary.trend.length ? (
                 <div className="space-y-1.5 px-4 py-3 text-[13px]">
                   {summary.trend.map((point) => (
@@ -171,7 +170,7 @@ export default function QualityBoard({
                       </div>
                       <span className="w-44 shrink-0 tabular-nums">
                         {point.completed === null || point.denominator === null
-                          ? "未知（未返回）"
+                          ? "未知"
                           : `完成 ${point.completed} / 分母 ${point.denominator}`}
                         {point.rate !== null ? ` · ${point.rate}%（DEMO）` : ""}
                       </span>
@@ -179,12 +178,12 @@ export default function QualityBoard({
                   ))}
                   {!demo && (
                     <p className="pt-1 text-[12.5px] text-host-muted">
-                      趋势只展示规则源返回计数；比率口径含 pending_review 时按严格口径不展示。
+                      比率含待人工审核时不展示。
                     </p>
                   )}
                 </div>
               ) : (
-                <p className="px-4 py-4 text-[13px] text-host-muted">时间趋势未返回，不编造。</p>
+                <p className="px-4 py-4 text-[13px] text-host-muted">时间趋势未返回</p>
               )}
             </section>
           </div>
@@ -212,7 +211,7 @@ export default function QualityBoard({
                   </table>
                 </div>
               ) : (
-                <p className="px-4 py-4 text-[13px] text-host-muted">医疗组对比未返回，不编造。</p>
+                <p className="px-4 py-4 text-[13px] text-host-muted">医疗组对比未返回</p>
               )}
             </section>
 
@@ -224,14 +223,14 @@ export default function QualityBoard({
                 </ul>
               ) : (
                 <p className="px-4 py-4 text-[13px] text-host-muted">
-                  暂无问题记录（无记录不等于无问题，待复核与未完成项见上方汇总）。
+                  暂无问题记录（不等于无问题）
                 </p>
               )}
             </section>
           </div>
 
           <section className="panel">
-            <h2 className="panel-title">患者明细{demo ? "（DEMO 派生）" : "（规则源返回）"}</h2>
+            <h2 className="panel-title">患者明细{demo ? "（DEMO）" : ""}</h2>
             <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
               {["all", "confirmed", "high_probability", "probable", "pending_review", "not_candidate", "undetermined"].map((value) => (
                 <button key={value} type="button"

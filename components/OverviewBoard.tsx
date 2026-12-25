@@ -71,9 +71,9 @@ const TAG_STYLE: Record<CardTag["level"], string> = {
 };
 
 function formatAdmit(iso: string | null): string {
-  if (!iso) return "入科时间未知（数据异常）";
+  if (!iso) return "未知";
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "入科时间未知（数据异常）";
+  if (Number.isNaN(d.getTime())) return "未知";
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
@@ -301,9 +301,7 @@ export default function OverviewBoard({
           <article key={`empty-${i}`} className="panel flex min-h-[180px] flex-col bg-[#f4f6f9]">
             <div className="flex items-center justify-between border-b border-[#e3ecf8] px-3 py-2 text-[16px] font-bold text-host-muted">
               <span>空床</span>
-              <span className="border border-[#d7d5d2] bg-[#f0efed] px-1.5 text-[12px] font-semibold leading-5">
-                床位状态：空闲
-              </span>
+              <span className="border border-[#d7d5d2] bg-[#f0efed] px-1.5 text-[12px] font-semibold leading-5">空闲</span>
             </div>
             <div className="flex flex-1 items-center justify-center text-[22px] font-bold text-[#b6c2d4]">
               空床
@@ -312,7 +310,7 @@ export default function OverviewBoard({
         ))}
       </div>
       {visible.length === 0 && (
-        <div className="panel px-4 py-10 text-center text-host-muted">当前筛选/检索条件下暂无患者；若未筛选仍为空，请核查数据源是否已接入在科患者</div>
+        <div className="panel px-4 py-10 text-center text-host-muted">暂无患者</div>
       )}
     </div>
   );

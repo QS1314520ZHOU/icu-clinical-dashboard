@@ -110,9 +110,9 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
       }
       setAsk({
         status: "done",
-        answer: typeof body?.answer === "string" ? body.answer : "（服务未返回回答内容）",
+        answer: typeof body?.answer === "string" ? body.answer : "服务未返回回答内容",
         citations: Array.isArray(body.citations) ? body.citations : [],
-        model: body.model ?? "unknown",
+        model: body.model ?? "未知",
       });
     } catch (error) {
       if (seq !== askSeq.current) return;
@@ -129,7 +129,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">AI 工作台{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            规则摘要与 LLM 问答分开标注 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
+            截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
           <span className={`border px-1.5 py-px text-[12px] font-semibold ${
             agent.configured
@@ -149,9 +149,8 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
           />
         </div>
         <p className="pt-3 text-[13px] leading-6 text-host-muted">
-          当前患者上下文：{detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"}，{patient.diagnosis || "诊断未知"}。
-          下方摘要为确定性规则生成（非 LLM），每项标注「规则生成，待人工审核」并引用数据时间与来源；
-          AI 仅辅助整理与检索，医疗判断由医护负责，不自动生成医嘱。
+          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · {patient.diagnosis || "诊断未知"}。
+          规则摘要待人工审核；AI 仅辅助整理，医疗判断由医护负责，不自动生成医嘱。
         </p>
         <div className="flex flex-wrap gap-1.5 pt-2">
           {AI_QUERY_ENTRIES.map((entry) => (
@@ -179,7 +178,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
               ))}
               {section.missing.length > 0 && (
                 <p className="text-[12.5px] font-semibold text-risk-warn">
-                  缺失/未接入：{section.missing.join("；")}（不编造、不补值）
+                  缺失/未接入：{section.missing.join("；")}
                 </p>
               )}
             </div>
@@ -188,18 +187,16 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
       </div>
 
       <section className="panel">
-        <h2 className="panel-title">LLM 问答（与上方规则摘要分开）</h2>
+        <h2 className="panel-title">LLM 问答</h2>
         <div className="px-4 py-3">
           {!agent.configured ? (
             <div className="border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]">
-              <strong>临床 AI Agent 未配置</strong>（AGENT_API_BASE_URL 未设置），LLM 问答不可用，
-              不生成假结果。上方规则摘要可用；配置后经既有 AgentClient 适配层调用，
-              失败将明确报错。
+              <strong>临床 AI Agent 未配置</strong>（AGENT_API_BASE_URL 未设置），LLM 问答不可用。
+              上方规则摘要可用。
             </div>
           ) : (
             <p className="text-[13px] text-host-muted">
-              已配置 Agent 服务；提问将携带当前患者结构化上下文摘要（不含密钥），
-              回答须人工审核，不自动生成医嘱。
+              提问携带当前患者上下文摘要；回答待人工审核，不自动生成医嘱。
             </p>
           )}
           <div className="flex flex-wrap gap-1.5 pt-3">
@@ -218,7 +215,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
               disabled={!agent.configured}
               className="min-w-[min(320px,100%)] flex-1 border border-[#b9cde8] bg-white px-2 py-1.5 text-[13px] leading-6 disabled:bg-[#f2f6fb]"
               aria-label="向临床 AI Agent 提问"
-              placeholder="输入问题（围绕当前患者上下文）"
+              placeholder="输入问题"
             />
             <button type="button" className="btn" disabled={!agent.configured || ask.status === "loading" || !question.trim()}
               onClick={submitAsk}>
@@ -227,7 +224,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
           </div>
           {ask.status === "error" && (
             <div className="mt-3 border border-[#f3c2c2] bg-[#fdecec] px-3 py-2 text-[13px] font-semibold text-risk-high">
-              AI 调用失败：{ask.error}（未生成替代答案，请稍后重试或使用上方规则摘要）
+              AI 调用失败：{ask.error}（请重试或使用上方规则摘要）
             </div>
           )}
           {ask.status === "done" && (

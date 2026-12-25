@@ -147,11 +147,11 @@ export default function PatientWorkspace({
           <span>住院号：{patient.admissionNo ?? patient.mrn ?? "未知"}</span>
           <span>医疗组：{patient.medicalGroup ?? "未知"}</span>
           <span>责任医生：{patient.bedDoctor ?? "未知"}</span>
-          <span>入科：{stay.admitTime ? formatDateTime(stay.admitTime) : "入科时间未知（数据异常）"}</span>
+          <span>入科：{stay.admitTime ? formatDateTime(stay.admitTime) : "入科时间未知"}</span>
           <span>评分窗：{snapshot.window}</span>
         </div>
         <div className="mt-2 border-t border-[#e3ecf8] pt-2 text-[12.5px] text-host-muted">
-          <span className="font-semibold">入科记录（stay）：</span>
+          <span className="font-semibold">入科记录：</span>
           {detail.stays.map((s) => (
             <span key={s.id} className="ml-3 tabular-nums">
               {s.id === stay.id ? "本次" : "历史"} {s.bed || "床位未知"} ·
@@ -167,7 +167,7 @@ export default function PatientWorkspace({
             </span>
           ))}
           {detail.stays.length === 1 && workspace.priorStays.length === 0 && (
-            <span className="ml-3">无其他入科记录（多次入科时按 stay 分开，不串数据）</span>
+            <span className="ml-3">无其他入科记录</span>
           )}
         </div>
       </div>
@@ -222,7 +222,7 @@ export default function PatientWorkspace({
       case "labs": return labsTab();
       case "exams": return (
         <section className="panel">
-          <h2 className="panel-title">检查结果{demo ? "（DEMO 派生）" : ""}</h2>
+          <h2 className="panel-title">检查结果{demo ? "（DEMO）" : ""}</h2>
           <div className="flex flex-wrap gap-1.5 px-4 pt-3">
             {["全部", "培养", "影像", "心电", "超声"].map((f) => (
               <button key={f} type="button" className={`chip-btn ${examFilter === f ? "active" : ""}`}
@@ -241,7 +241,7 @@ export default function PatientWorkspace({
       );
       case "fluids": return (
         <section className="panel">
-          <h2 className="panel-title">出入量{demo ? "（DEMO 派生，尿量为种子观测）" : "（仅尿量接入）"}</h2>
+          <h2 className="panel-title">出入量{demo ? "（DEMO）" : "（仅尿量接入）"}</h2>
           <FluidPanel workspace={workspace} ctx={ctx} />
         </section>
       );
@@ -270,7 +270,7 @@ export default function PatientWorkspace({
         {detail.backendAssessment && (
           <section className="panel">
             <h2 className="panel-title">
-              Java 后端评估（权威）
+              Java 后端评估
               <span className="ml-auto text-[12px] font-normal text-host-muted">
                 规则 {detail.backendAssessment.ruleVersion ?? "未知"} · 评估时间{" "}
                 {formatDateTime(detail.backendAssessment.assessedAt)}
@@ -291,13 +291,13 @@ export default function PatientWorkspace({
                   {detail.backendAssessment.evidence.map((e, i) => <li key={i}>{e}</li>)}
                 </ul>
               )}
-              <p className="text-host-muted">本地 SOFA/趋势规则仅作参考，真实模式正式判定只认后端评估。</p>
+              <p className="text-host-muted">本地规则仅作参考。</p>
             </div>
           </section>
         )}
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
           <section className="panel xl:col-span-2">
-            <h2 className="panel-title">关键指标（截面最新值）</h2>
+            <h2 className="panel-title">关键指标</h2>
             <div className="grid grid-cols-2 gap-2 px-4 py-3 sm:grid-cols-3 lg:grid-cols-5">
               {VITAL_CODES.concat(["lactate"]).map((code) => {
                 const value = snapshot.latest[code];
@@ -338,13 +338,13 @@ export default function PatientWorkspace({
                   {snapshot.riskDetail.reasons.map((r) => <li key={r}>{r}</li>)}
                 </ul>
                 <div>24h 尿量 {snapshot.urine24h === null ? "缺失"
-                  : `${Math.round(snapshot.urine24h)} mL（覆盖 ${snapshot.urineCoverageHours}/${snapshot.urineExpectedHours}h，不外推）`}</div>
+                  : `${Math.round(snapshot.urine24h)} mL（覆盖 ${snapshot.urineCoverageHours}/${snapshot.urineExpectedHours}h）`}</div>
               </div>
             </section>
             <section className="panel">
               <h2 className="panel-title">待复核项</h2>
               {reviewItems.length === 0
-                ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无规则提示的待复核项</p>
+                ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无待复核项</p>
                 : <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">
                     {reviewItems.map((item) => <li key={item}>{item}</li>)}
                   </ul>}
@@ -395,7 +395,7 @@ export default function PatientWorkspace({
     return (
       <section className="panel">
         <h2 className="panel-title">
-          检验结果{demo ? "（扩展指标 DEMO 派生）" : "（适配层已有指标）"}
+          检验结果{demo ? "（DEMO）" : "（适配层）"}
           <Link href={`/labs?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             检验检查页 →
           </Link>
@@ -458,7 +458,7 @@ export default function PatientWorkspace({
           <MedTable medications={vasoMeds} ctx={ctx} latestHour={snapshot.hour} />
           {vasoMeds.length === 0 && (
             <p className="px-4 pb-3 text-[13px] text-host-muted">
-              {demo ? "当前未使用血管活性药（种子干预记录）" : "适配层无血管活性药记录；用药未知与未用严格区分，以后端为准"}
+              {demo ? "当前未使用血管活性药（DEMO）" : "适配层无记录，用药状态未知"}
             </p>
           )}
         </section>
@@ -524,12 +524,12 @@ export default function PatientWorkspace({
           {!snapshot.sofa.complete && (
             <p className="border-t border-[#f0dcbb] bg-[#fdf3e3] px-4 py-2 text-[13px] text-[#92580a]">
               {[...snapshot.sofa.missingOrgans, ...snapshot.sofa.partialOrgans.map((o) => `${o}不完整`)].join("、")}
-              数据缺失/不完整，未计分或只计下限，不默认正常，总分为下限。
+              缺失/不完整，总分为下限。
             </p>
           )}
         </section>
         <section className="panel">
-          <h2 className="panel-title">SOFA 动态与器官历史评分</h2>
+          <h2 className="panel-title">SOFA 历史评分</h2>
           <div className="px-4 py-3">
             <SeriesChart label="SOFA 总分" unit="分" decimals={0} refRange={[0, 2]}
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
@@ -592,8 +592,8 @@ export default function PatientWorkspace({
             </div>
             <p className="text-host-muted">
               {detail.backendAssessment
-                ? "真实模式正式判定只认 Java 后端评估，本地规则仅作参考。"
-                : "演示模式为本地规则筛查；不标注 Sepsis-3 诊断，结论需床旁复核。"}
+                ? "本地规则仅作参考。"
+                : "本地规则筛查，需床旁复核。"}
             </p>
           </div>
         </section>
@@ -627,7 +627,7 @@ export default function PatientWorkspace({
           <h2 className="panel-title">器官功能障碍（子分 ≥2）与待复核项</h2>
           <div className="px-4 py-3 text-[13px] leading-6">
             {snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).length === 0
-              ? <div className="text-host-muted">暂无子分 ≥2 的器官（缺失项不算正常，见器官评估）</div>
+              ? <div className="text-host-muted">暂无子分 ≥2 的器官（缺失不算正常）</div>
               : snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).map((s) => (
                   <div key={s.organ}><strong>{s.label}</strong> {s.score} 分 · {s.basis}</div>
                 ))}
@@ -658,11 +658,8 @@ export default function PatientWorkspace({
               机器学习模型：
               <strong>{model?.available ? `已启用（${model.label}）` : "未启用"}</strong>
               {model?.detail ? <span className="ml-2 text-host-muted">{model.detail}</span> : null}
-              {!model && <span className="ml-2 text-host-muted">演示模式无模型服务，不输出预测概率</span>}
+              {!model && <span className="ml-2 text-host-muted">不输出预测概率</span>}
             </div>
-            <p className="text-host-muted">
-              以下为确定性趋势规则信号（非模型预测），不得包装成机器学习结果。
-            </p>
           </div>
         </section>
         <section className="panel">
@@ -805,8 +802,7 @@ export default function PatientWorkspace({
               <span className="ml-2 text-host-muted">{agent.label}</span></div>
             {!agent.configured && (
               <p className="text-host-muted">
-                未配置 AGENT_API_BASE_URL 时不生成假 AI 结果；以下为确定性规则摘要，
-                与 AI 输出严格分开。医疗判断由医护负责，AI 仅辅助整理与检索。
+                不生成 AI 结果。以下为规则摘要；医疗判断由医护负责。
               </p>
             )}
           </div>

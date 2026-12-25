@@ -43,7 +43,7 @@ export default function ReplayBoard() {
         setError(body?.error ?? `数据不可用（${res.status}）`);
       }
     } catch {
-      if (seq === requestSeq.current) setError("回放数据请求失败（网络异常，保留上一截面）");
+      if (seq === requestSeq.current) setError("回放请求失败（保留上一截面）");
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
@@ -72,7 +72,7 @@ export default function ReplayBoard() {
       <div className="panel px-4 py-10 text-center">
         <p className="font-semibold text-risk-high">{error}</p>
         <p className="pt-2 text-[13px] text-host-muted">
-          真实模式须选择上方绝对时间截面（asOf）；演示模式按相对小时回放并标 DEMO。
+          真实模式请选择绝对截面；演示为相对小时（DEMO）
         </p>
         <label className="mt-3 inline-block text-[13px] text-host-muted">
           绝对截面
@@ -112,13 +112,13 @@ export default function ReplayBoard() {
             {loading ? " · 加载中…" : ""}
           </span>
           <label className="text-[13px] text-host-muted">
-            真实模式绝对截面
+            绝对截面
             <input type="datetime-local" className="ml-2" value={asOf}
               onChange={(e) => { setPlaying(false); setAsOf(e.target.value); }} />
           </label>
           {asOf && (
             <button type="button" className="btn btn-ghost" onClick={() => setAsOf("")}>
-              回到演示相对小时
+              回到演示
             </button>
           )}
           {data && (
@@ -139,7 +139,7 @@ export default function ReplayBoard() {
         </div>
         {data && data.alerts.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2 border-t border-[#e3ecf8] pt-3">
-            <span className="text-[13px] text-host-muted">跳到预警时刻：</span>
+            <span className="text-[13px] text-host-muted">预警时刻：</span>
             {data.alerts.map((alert) => (
               <button
                 key={alert.id}
@@ -155,7 +155,7 @@ export default function ReplayBoard() {
 
       {error && data && (
         <div className="panel mb-3 border-[#f3c2c2] bg-[#fdecec] px-4 py-2 text-[13px] font-semibold text-risk-high">
-          {error}（下方为上一截面数据）
+          {error}（上一截面）
         </div>
       )}
       {!data ? (
@@ -190,7 +190,7 @@ export default function ReplayBoard() {
               </dl>
               <div className="mt-1.5 flex justify-between text-[12.5px] text-host-muted tabular-nums">
                 <span>心率 {item.hr === null ? "缺失" : Math.round(item.hr)} · SpO₂ {item.spo2 === null ? "缺失" : Math.round(item.spo2)}%</span>
-                {item.sepsisTriggered && <span className="font-bold text-risk-high">脓毒症预警已触发</span>}
+                {item.sepsisTriggered && <span className="font-bold text-risk-high">脓毒症预警</span>}
               </div>
             </article>
           ))}
