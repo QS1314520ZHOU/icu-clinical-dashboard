@@ -53,7 +53,9 @@ export interface CardTag {
 export interface Patient {
   id: string;
   name: string;
+  /** 年龄（岁）；null = 缺失，禁止用 0 或展示文本冒充 */
   age: number | null;
+  /** 性别；未知 = 缺失，禁止默认男/女 */
   sex: "男" | "女" | "未知";
   diagnosis: string;
   /** 诊疗号（真实模式适配器映射；演示模式无此字段不显示） */
@@ -68,8 +70,15 @@ export interface IcuStay {
   id: string;
   patientId: string;
   bed: string;
-  /** 入科时刻（演示锚点，ISO） */
-  admitTime: string;
+  /**
+   * 入科时刻（ISO）；null = 入科时间未知（数据异常），
+   * 禁止用 1970 或当前时间伪造，禁止参与住院时长计算。
+   */
+  admitTime: string | null;
+  /** 出科时刻（ISO）；null/缺省 = 当前在科（多次入科时区分历史 stay） */
+  dischargeTime?: string | null;
+  /** 外部住院/就诊标识（encounterId 等），真实模式映射保留 */
+  externalStayId?: string | null;
   /** 故事线类型，仅演示种子使用 */
   archetype: string;
 }
@@ -77,12 +86,19 @@ export interface IcuStay {
 export interface Observation {
   stayId: string;
   code: MetricCode;
-  /** 入科后第几小时（0–47） */
+  /**
+   * 内部时间轴小时：入科时间已知时为入科后小时数；
+   * 入科时间未知时为绝对时间 epoch 小时数（同一 stay 内口径一致，
+   * 快照一律由统一 asOf 换算，禁止跨患者直接比较 hour）。
+   */
   hour: number;
+  /** 观测绝对时间（ISO），截面过滤以此为准 */
   time: string;
   value: number;
   unit: string;
   source: "seed" | "mimic" | "real" | "fixture";
+  /** 质量状态：ok 正常；suspect 待确认（不参与评分）；缺省视为 ok */
+  quality?: "ok" | "suspect";
 }
 
 export type InterventionType =
@@ -178,4 +194,59 @@ export interface Alert {
   history?: AlertHistoryEntry[];
   /** 后端乐观锁版本（Java 后端预警回写 expectedVersion） */
   version?: number;
+}
+
+/** 映射层数据质量计数：被剔除/降级的数据必须计数提示，不得静默当正常值 */
+export interface DataQuality {
+  droppedUnknownCode: number;
+  droppedUnknownUnit: number;
+  droppedInvalidValue: number;
+  droppedInvalidTime: number;
+  droppedFutureTime: number;
+  droppedQuality: number;
+  suspectQuality: number;
+  duplicateObservations: number;
+  assumedUnit: number;
+  missingAdmitTime: number;
+  missingAge: number;
+  missingSex: number;
+  warnings: string[];
+}
+
+export function emptyDataQuality(): DataQuality {
+  return {
+    droppedUnknownCode: 0, droppedUnknownUnit: 0, droppedInvalidValue: 0,
+    droppedInvalidTime: 0, droppedFutureTime: 0, droppedQuality: 0,
+    suspectQuality: 0, duplicateObservations: 0, assumedUnit: 0,
+    missingAdmitTime: 0, missingAge: 0, missingSex: 0, warnings: [],
+  };
+}
+
+/** Java 后端权威评估（真实模式正式判定只认后端；本地规则只作演示/回放） */
+export interface BackendAssessment {
+  source: "sepsis-java";
+  patientId: string;
+  stayId: string | null;
+  /** 后端脓毒症判定；null = 后端未返回/不可用，不得用本地规则冒充 */
+  sepsis: boolean | null;
+  sofa: number | null;
+  qsofa: number | null;
+  level: string | null;
+  ruleVersion: string | null;
+  assessedAt: string | null;
+  evidence: string[];
+  bundle: {
+    status: string | null;
+    completed: number | null;
+    total: number | null;
+    detail: string | null;
+  } | null;
+  raw?: Record<string, unknown>;
+}
+
+export interface ModelStatus {
+  available: boolean;
+  label: string;
+  detail: string | null;
+  version: string | null;
 }

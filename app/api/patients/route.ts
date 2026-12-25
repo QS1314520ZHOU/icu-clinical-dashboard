@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError, parseHour } from "@/lib/api-helpers";
+import { badRequest, handleAdapterError, parseAsOf, parseHour, parsePage } from "@/lib/api-helpers";
 import { METRICS, type RiskLevel } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 const RISKS: RiskLevel[] = ["high", "warn", "watch", "stable"];
 const SORTS = ["risk", "sofa", "bed"];
 
-/** GET /api/patients?risk=high&sort=risk|sofa|bed&hour=47 */
+/** GET /api/patients?risk=&sort=risk|sofa|bed&hour=47|asOf=ISO&page=0&size=20 */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const risk = params.get("risk");
@@ -18,19 +18,33 @@ export async function GET(request: NextRequest) {
   }
   if (!SORTS.includes(sort)) return badRequest(`sort 必须是 ${SORTS.join(" / ")} 之一`);
 
+  const asOf = parseAsOf(params.get("asOf"));
+  if (asOf === "invalid") return badRequest("asOf 必须是合法 ISO 时间");
+  const page = parsePage(params.get("page"), 0);
+  const size = parsePage(params.get("size"), 100);
+  if (page === null || size === null || size < 1 || size > 100) {
+    return badRequest("page 必须是非负整数，size 必须是 1–100");
+  }
   try {
     const adapter = getAdapter();
     const maxHour = await adapter.maxHour();
     const hour = parseHour(params.get("hour"), maxHour);
     if (hour === null) return badRequest("hour 必须是非负整数");
-    const overview = await adapter.getOverview(Math.min(hour, maxHour));
+    const overview = await adapter.getOverview(
+      asOf ? { asOf } : Math.min(hour, maxHour),
+    );
     let items = overview.items;
     if (risk) items = items.filter((i) => i.snapshot.risk === risk);
     if (sort === "sofa") items = [...items].sort((a, b) => b.snapshot.sofa.total - a.snapshot.sofa.total);
     if (sort === "bed") items = [...items].sort((a, b) => a.stay.bed.localeCompare(b.stay.bed));
 
+    const total = items.length;
+    items = items.slice(page * size, page * size + size);
     return NextResponse.json({
-      hour: overview.hour, maxHour, time: overview.time,
+      hour: overview.hour, maxHour, time: overview.time, asOf: overview.asOf,
+      page, size, total,
+      dataQuality: overview.dataQuality, modelStatus: overview.modelStatus,
+      wardPriority: overview.wardPriority,
       totalBeds: overview.totalBeds, occupied: overview.occupied,
       highRisk: overview.highRisk, pendingAlerts: overview.pendingAlerts,
       datasource: overview.datasource,

@@ -1,7 +1,13 @@
-# 复用审计（第二轮）
+# 复用审计（第二轮初版，第三轮补齐五仓库）
 
-对照五仓库只读审计：icu-sepsis-intelligence、icu-alert-system、
-icu-survey-form、surgery-mobile、patient_card。未修改、未运行对照仓库代码。
+原定五仓库：icu-alert-system、patient_card、icu-sepsis-intelligence、
+critical-care-alert-platform、icu-clinical-dashboard（本项目）。
+第二轮指令实际列的是 icu-sepsis-intelligence、icu-alert-system、
+icu-survey-form、surgery-mobile 四仓库，后用户追加 patient_card，
+因此第二轮审计覆盖了 survey-form/surgery-mobile 却漏了原定的
+critical-care-alert-platform。第三轮已补齐 critical-care-alert-platform
+（见第 4 节），survey-form/surgery-mobile 降级为补充参考（第 6 节），
+不替代原定五仓库。未修改、未运行对照仓库代码。
 路径均为各仓库相对路径；未读到的标注「未核实」，不得据此决策。
 本文不含任何真实环境地址、账号或密码。
 
@@ -28,11 +34,11 @@ Java 根：`backend/src/main/java/org/icu/sepsis/`。
 | 同上 | `GET /api/v1/patients/{id}/clinical-data?hours=`（别名 trends） | 时序观测 items（parameterCode/value/unit/eventTime/qualityStatus） | 直接调用 | 适配器按 parameterCode 映射指标、肌酐/胆红素单位换算 |
 | 同上 | `GET /api/v1/alerts?status&scope=department`、`GET /api/v1/alerts/{id}`、`GET /api/v1/alerts/{id}/history` | 持久化预警列表与历史 | 直接调用 | scope=department 覆盖全科；适配器已映射 |
 | 同上 | `POST /api/v1/alerts/{id}/review`（DOCTOR 角色、Idempotency-Key、expectedVersion） | 预警复核回写（acknowledge/confirm/false_positive 等动作，见 `application/WorkflowService.reviewAlert`） | 直接调用 | 适配器处置回写已按此实现；重开为未处理后端不支持，明确报错 |
-| 同上 | `GET /api/v1/patients/{id}/sepsis-assessment`、`GET .../icu05-bundle` | 脓毒症评估与 ICU-05 Bundle 时间线（只读、非诊断） | 直接调用（下一步） | 本轮未接，详情页可下轮接入，避免与本系统规则重复判定口径冲突，需先定谁为准 |
-| 同上 | `GET /api/v1/models/status`、`GET /api/v1/overview`、`GET /api/v1/me` | 模型状态、总览、当前用户角色 | 直接调用（下一步） | 模型未就绪时不得包装规则为模型；me 可做鉴权探活 |
+| 同上 | `GET /api/v1/patients/{id}/sepsis-assessment`、`GET .../icu05-bundle` | 脓毒症评估与 ICU-05 Bundle 时间线（只读、非诊断） | **已接入**（第三轮） | 详情页展示后端评估为权威，本地规则标注非正式，见 JAVA_API.md |
+| 同上 | `GET /api/v1/models/status`、`GET /api/v1/overview`、`GET /api/v1/me` | 模型状态、总览、当前用户角色 | **已接入** models/status（第三轮） | 模型未就绪显示不可用；me 可做鉴权探活 |
 | `ai/AiController.java` | `GET /api/v1/ai/status`、`POST /api/v1/patients/{id}/ai/ask`、`POST .../ai/brief`、`GET/POST /api/v1/alerts/{id}/ai` | 临床 AI 问答/摘要/预警解释 | 直接调用（下一步） | 本轮 AgentClient 接口层已备；接此接口时改 AgentClient 实现即可，界面不显示假结果 |
 | `ai/AiAssistService.java` | `status()`、`ask(Patient,String,List,String)`、`brief(...)`、`explainAlert(...)` | AI 服务实现（知识库引用、隐私守卫在同包 AiPrivacyGuard/CitationEvidenceGuard） | 仅参考 | Java 内部类，Next.js 经 HTTP 调用，不移植 |
-| `alerting/ScreeningAlertService.java`、`alerting/WardPriorityService.java` + `WardPriorityController.java` | `GET /api/v1/quality/ward-priority`、`GET /api/v1/quality/alert-reviews` | 筛查预警生成、病区优先级排序 | 直接调用（下一步）/仅参考 | 总览排序可与 ward-priority 对齐；生成逻辑在后端，不在前端重复 |
+| `alerting/ScreeningAlertService.java`、`alerting/WardPriorityService.java` + `WardPriorityController.java` | `GET /api/v1/quality/ward-priority`、`GET /api/v1/quality/alert-reviews` | 筛查预警生成、病区优先级排序 | **已接入** ward-priority（第三轮） | 总览带后端优先级队列；生成逻辑在后端，不在前端重复 |
 | `deterioration/DeteriorationService.java`、`DataQualityService.java`、`HourlyUrineAssessment.java` | `deterioration/DepartmentScreeningController.java`：`GET /api/v1/department-screening/patients`、`GET .../patients/{id}/deterioration` | 恶化评估、数据质量（时效/单位/范围检查）、逐小时尿量 | 直接调用（下一步）/移植口径 | 时效与单位口径已借鉴到本系统 STALE_HOURS 与单位换算 |
 | `integration/ClinicalDataProvider.java` | `observations(patientId, encounterId, from, asOf)` | 时序数据提供者接口；实现有 MongoClinicalDataProvider、SmartCareClinicalDataProvider、SmartCareSourceReader、ResearchSourceReader | 仅参考 | 后端内部抽象；真实数据源已在后端收口，前端不直连 Mongo |
 | `domain/ClinicalRules.java`、`sepsis/SepsisClinicalRules.java`、`sepsis/SepsisAssessmentService.java` | 临床规则与脓毒症评估 | 规则口径 | 仅参考/对齐 | 与本系统规则并存时须定单一权威，避免双判定；见架构文档 |
@@ -72,7 +78,35 @@ Java 根：`backend/src/main/java/org/icu/sepsis/`。
 未核实：全部 HTTP 接口清单、鉴权、预警持久化与处置回写、模型服务
 可用性。本轮不依赖该仓库。
 
-## 4. icu-survey-form（Spring Boot + Angular）
+## 4. critical-care-alert-platform（Python FastAPI，第三轮补齐）
+
+审计方式：本地克隆不完整，改用 `gh api` 读 GitHub 仓库
+（master）仓库树（779 个文件）与 README、`src/ccalert/api/app.py`、
+`src/ccalert/api/evaluation_router.py`、`docs/development/API_MATRIX.md`
+等关键文件；未运行其代码。定位为从 icu-alert-system 拆分的全院
+危重症早期预警与处置平台领域核心（Python 3.11+、Pydantic v2、
+FastAPI、Alembic/PostgreSQL 迁移、pytest）。
+
+| 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
+| --- | --- | --- | --- | --- |
+| `src/ccalert/api/evaluation_router.py` | `POST /api/v1/encounters/{encounter_id}/evaluate`（EvaluateRequest→EvaluationResultDTO） | 带 evaluation_time 的评分评估、ScoreVariant、MissingDataPolicy | 仅参考/未来评估 | 评估时间与缺失策略口径与本轮 asOf/缺失不伪造一致；但与 Java 评估权威重叠，接入会形成双判定 |
+| `src/ccalert/domain/scoring/`、`docs/scoring/`、`docs/adr/019–022` | 经典 SOFA 与 SOFA-2 并行、版本显式 | SOFA 版本化口径 | 仅参考 | 本系统 SOFA 为经典版；引入 SOFA-2 须单独立项核对规则，不混算 |
+| `src/ccalert/domain/alert_state_machine.py`、`event_generation/` | 告警状态机、去重/严重度映射策略 | 预警生命周期与降噪 | 仅参考 | Java 后端已有预警状态机与复核闭环，前端不重复实现 |
+| `src/ccalert/api/router.py`、`patient_router.py`、`monitoring_router.py` | `/api/v1/risk-patients`、`/risk-events/*` 签收/评估/解除、患者与住院管理 | 风险事件处置接口形状 | 仅参考 | API_MATRIX 自标 Auth 为 Demo，生产鉴权未核实；不作为真实后端 |
+| `docs/data-inventory/`（canonical-field-mapping、identity-crosswalk、time-semantics、data-quality-rules） | 字段映射、身份交叉表、时间语义、数据质量规则 | 映射与质量口径 | 移植口径 | 与本轮身份映射/单位/质量计数方向一致，可作联调核对清单 |
+| `docs/adr/007/008/010` | 适配器端口与只读源、单位归一化、评估时间不用未来数据 | 架构原则 | 已借鉴 | 本轮未来时间剔除、单位换算集中、源只读与此一致 |
+
+未核实：部署与生产鉴权（API_MATRIX 标 Demo）、真实数据接入完成度、
+模型服务可用性、与 Java 后端的数据口径差异。本轮不依赖该仓库，
+不作为真实后端候选，避免与 Java 评估双权威。
+
+## 5. icu-clinical-dashboard（本项目）
+
+Next.js 前端 + 临床引擎 + 适配器层。复用决策：页面与卡片骨架保留，
+本地规则只作演示/回放，真实正式判定认 Java 后端（见 JAVA_API.md）；
+MongoDB 只存本系统审计镜像与演示持久化，不重复存临床权威数据。
+
+## 6. 补充参考：icu-survey-form（Spring Boot + Angular）
 
 | 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
 | --- | --- | --- | --- | --- |
@@ -80,7 +114,7 @@ Java 根：`backend/src/main/java/org/icu/sepsis/`。
 | `service/IndicatorDetailService.java` | `loadPatients/apacheHighPatients` | SmartCare patient+score 队列口径、mrn 去重 | 移植口径 | 患者标识关系 patient._id ↔ score.pid 的证据 |
 | `service/IndicatorSummaryRepository.java` | SmartCare icu_monthly_summary/department 读取 | 预聚合指标口径 | 移植口径 | 质控页直连时须同口径 |
 
-## 5. surgery-mobile（Angular + Spring Boot）
+### surgery-mobile（Angular + Spring Boot）
 
 | 路径 | 类/接口 | 可复用内容 | 方式 | 理由 |
 | --- | --- | --- | --- | --- |

@@ -34,7 +34,7 @@ export default async function OverviewPage() {
     qsofa: item.snapshot.qsofa.total,
     vitals: item.snapshot.latest,
     alertReason: item.latestAlert
-      ? `${item.latestAlert.title}（第 ${item.latestAlert.hour} 小时触发）`
+      ? item.latestAlert.title
       : null,
     alertLevel: item.latestAlert?.level ?? null,
   }));
@@ -61,7 +61,13 @@ export default async function OverviewPage() {
           </div>
         ))}
         <div className="ml-auto px-5 py-3 text-[13px] text-host-muted">
-          {overview.datasource.label} · 数据截至入科后第 {overview.hour} 小时 · 按风险排序
+          {overview.datasource.label}
+          {overview.asOf
+            ? ` · 数据截面 ${new Date(overview.asOf).toLocaleString("zh-CN", { hour12: false })}`
+            : ` · 数据截至入科后第 ${overview.hour} 小时`}
+          {" · 按风险排序"}
+          {overview.modelStatus && !overview.modelStatus.available
+            ? " · 模型不可用" : ""}
         </div>
       </div>
       <OverviewBoard cards={cards} emptyBeds={Math.max(0, overview.totalBeds - overview.occupied)} />

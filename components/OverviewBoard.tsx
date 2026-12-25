@@ -21,8 +21,8 @@ export interface OverviewCard {
   age: number | null;
   sex: string;
   diagnosis: string;
-  losDays: number;
-  admitTime: string;
+  losDays: number | null;
+  admitTime: string | null;
   mrn: string | null;
   bedDoctor: string | null;
   tags: CardTag[];
@@ -39,7 +39,9 @@ export interface OverviewCard {
 const VITAL_CODES: MetricCode[] = ["hr", "map", "rr", "spo2", "temp", "lactate"];
 const RANK: Record<RiskLevel, number> = { high: 3, warn: 2, watch: 1, stable: 0 };
 
-function avatarSrc(age: number | null, sex: string): string {
+function avatarSrc(age: number | null, sex: string): string | null {
+  // 性别未知不默认男/女头像，避免误导
+  if (sex !== "男" && sex !== "女") return null;
   const suffix = sex === "男" ? "man" : "woman";
   const group = age === null ? "adult" : age <= 24 ? "young" : age < 60 ? "adult" : "elderly";
   return `/avatars/${group}-${suffix}.png`;
@@ -63,9 +65,10 @@ const TAG_STYLE: Record<CardTag["level"], string> = {
   unknown: "border-[#d7d5d2] bg-[#f0efed] text-host-muted",
 };
 
-function formatAdmit(iso: string): string {
+function formatAdmit(iso: string | null): string {
+  if (!iso) return "入科时间未知（数据异常）";
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
+  if (Number.isNaN(d.getTime())) return "入科时间未知（数据异常）";
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
@@ -126,22 +129,30 @@ export default function OverviewBoard({
 
             <div className="flex flex-1 gap-3 px-3 pt-3">
               <div className="flex w-[52px] shrink-0 flex-col items-center gap-1.5">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={avatarSrc(card.age, card.sex)} alt="患者头像"
-                  width={52} height={52} className="block h-[52px] w-[52px] object-cover"
-                />
-                <span className={`flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-bold ${
-                  card.sex === "男" ? "bg-[#e5f2fc] text-host-blue" : "bg-[#fce8ed] text-[#c2435f]"
+                {avatarSrc(card.age, card.sex) ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={avatarSrc(card.age, card.sex)!} alt="患者头像"
+                    width={52} height={52} className="block h-[52px] w-[52px] object-cover"
+                  />
+                ) : (
+                  <div className="flex h-[52px] w-[52px] items-center justify-center bg-[#f0efed] text-[12px] text-host-muted">
+                    未知
+                  </div>
+                )}
+                <span className={`flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[12px] font-bold ${
+                  card.sex === "男" ? "bg-[#e5f2fc] text-host-blue"
+                    : card.sex === "女" ? "bg-[#fce8ed] text-[#c2435f]"
+                      : "bg-[#f0efed] text-host-muted"
                 }`}>
-                  {card.sex}
+                  {card.sex || "未知"}
                 </span>
-                <span className="text-[13px] font-semibold tabular-nums">{card.age === null ? "年龄未知" : `${card.age}岁`}</span>
+                <span className="text-[13px] font-semibold tabular-nums">{card.age === null ? "未知" : `${card.age}岁`}</span>
               </div>
 
               <div className="min-w-0 flex-1 text-[13px] leading-6">
                 <div className="line-clamp-2" title={card.diagnosis}>
-                  <span className="font-semibold text-host-muted">诊断：</span>{card.diagnosis || "—"}
+                  <span className="font-semibold text-host-muted">诊断：</span>{card.diagnosis || "未知"}
                 </div>
                 <div className="tabular-nums">
                   <span className="font-semibold text-host-muted">入科：</span>{formatAdmit(card.admitTime)}

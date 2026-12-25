@@ -84,10 +84,13 @@ export function datasourceStatus(
 
 export class DatasourceUnavailableError extends Error {
   status: DatasourceStatus;
-  constructor(status: DatasourceStatus) {
+  /** 后端 HTTP 状态（401/403 鉴权、409 冲突、404 等）；无则 503 */
+  httpStatus: number;
+  constructor(status: DatasourceStatus, httpStatus = 503) {
     super(status.detail);
     this.name = "DatasourceUnavailableError";
     this.status = status;
+    this.httpStatus = httpStatus;
   }
 }
 

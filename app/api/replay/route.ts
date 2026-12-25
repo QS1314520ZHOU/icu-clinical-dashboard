@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError, parseHour } from "@/lib/api-helpers";
+import { badRequest, handleAdapterError, parseAsOf, parseHour } from "@/lib/api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -8,14 +8,21 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   try {
     const adapter = getAdapter();
+    const asOf = parseAsOf(request.nextUrl.searchParams.get("asOf"));
+    if (asOf === "invalid") return badRequest("asOf 必须是合法 ISO 时间");
+    const status = await adapter.status();
+    if (status.mode === "real" && !asOf) {
+      return badRequest("真实模式回放须传 asOf 绝对时间，禁止用相对小时跨患者截面");
+    }
     const maxHour = await adapter.maxHour();
     const hour = parseHour(request.nextUrl.searchParams.get("hour"), 0);
     if (hour === null) return badRequest("hour 必须是非负整数");
     const h = Math.min(hour, maxHour);
-    const overview = await adapter.getOverview(h);
-    const alerts = (await adapter.getAlerts({})).filter((a) => a.hour <= h);
+    const overview = await adapter.getOverview(asOf ? { asOf } : h);
+    const alerts = (await adapter.getAlerts({ asOf: asOf ?? undefined }))
+      .filter((a) => asOf ? true : a.hour <= h);
     return NextResponse.json({
-      hour: h, maxHour, time: overview.time,
+      hour: h, maxHour, time: overview.time, asOf: overview.asOf,
       highRisk: overview.highRisk, pendingAlerts: overview.pendingAlerts,
       datasource: overview.datasource,
       items: overview.items.map((item) => ({

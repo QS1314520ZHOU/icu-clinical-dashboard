@@ -25,8 +25,46 @@ import {
 import {
   MongoMirrorError, mirrorAlertDisposition, mirrorAuthoritativeAlerts,
 } from "../mongo-repository";
-import type { Alert, AlertStatus } from "../types";
-import { mapClinicalDataset, mapPatientCardDashboard, mapSepsisJavaAlerts, mapSepsisJavaDataset, unwrapEnvelope } from "./mapping";
+import { createHash } from "node:crypto";
+import { stableHash } from "../identity";
+import type { Alert, AlertStatus, BackendAssessment, ModelStatus } from "../types";
+import {
+  mapBackendAssessment, mapClinicalDataset, mapModelStatus,
+  mapPatientCardDashboard, mapSepsisJavaAlerts, mapSepsisJavaDataset,
+  unwrapEnvelope,
+} from "./mapping";
+
+/** 时序/评估请求并发上限，避免一次刷新对每患者无控制并发 */
+export const MAX_CONCURRENT_REQUESTS = 5;
+export const PATIENT_PAGE_SIZE = 100;
+export const MAX_PATIENT_PAGES = 20;
+
+export async function mapWithConcurrency<T, R>(
+  items: T[], limit: number, fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, () => worker()),
+  );
+  return results;
+}
+
+/** 稳定幂等键：同一处置意图重试生成同一键，版本/动作变化才换键 */
+export function stableIdempotencyKey(
+  alertId: string, action: string, expectedVersion: number, actor: string,
+): string {
+  const digest = createHash("sha256")
+    .update(`${alertId}|${action}|${expectedVersion}|${actor}`)
+    .digest("hex").slice(0, 32);
+  return `dashboard-${digest}`;
+}
 
 export interface OverviewResult extends ReturnType<typeof getOverview> {
   maxHour: number;
@@ -35,14 +73,19 @@ export interface OverviewResult extends ReturnType<typeof getOverview> {
 
 export interface ClinicalDataAdapter {
   status(): Promise<DatasourceStatus>;
-  getOverview(hour?: number): Promise<OverviewResult>;
-  getPatientDetail(patientId: string, hour?: number): Promise<ReturnType<typeof getPatientDetail>>;
+  getOverview(point?: number | { asOf: Date }): Promise<OverviewResult>;
+  getPatientDetail(
+    patientId: string, point?: number | { asOf: Date },
+  ): Promise<ReturnType<typeof getPatientDetail>>;
   getObservations(patientId: string, query: {
     code?: string; from?: number; to?: number; granularity?: Granularity;
+    fromTime?: Date; toTime?: Date;
   }): Promise<ReturnType<typeof observationsFromEngine>>;
-  getAlerts(filter: { status?: string; level?: string }): Promise<Alert[]>;
+  getAlerts(filter: { status?: string; level?: string; asOf?: Date }): Promise<Alert[]>;
   updateAlertStatus(id: string, status: AlertStatus, actor: string): Promise<Alert | null>;
   maxHour(): Promise<number>;
+  getBackendAssessment?(patientId: string): Promise<BackendAssessment | null>;
+  getModelStatus?(): Promise<ModelStatus | null>;
 }
 
 async function withDatabase(status: DatasourceStatus): Promise<DatasourceStatus> {
@@ -79,30 +122,41 @@ class DemoAdapter implements ClinicalDataAdapter {
       throw mongoFailure(error) ?? error;
     }
   }
-  async getOverview(hour = LATEST_HOUR): Promise<OverviewResult> {
+  async getOverview(point: number | { asOf: Date } = LATEST_HOUR): Promise<OverviewResult> {
     await this.ensure();
+    const { overviewFromEngine, demoEngine, getAlerts: demoAlerts } =
+      await import("../repository");
     return {
-      ...getOverview(hour), maxHour: LATEST_HOUR,
+      ...overviewFromEngine(demoEngine(), demoAlerts(), point),
+      maxHour: LATEST_HOUR,
       datasource: await this.status(),
     };
   }
-  async getPatientDetail(patientId: string, hour = LATEST_HOUR) {
+  async getPatientDetail(patientId: string, point: number | { asOf: Date } = LATEST_HOUR) {
     await this.ensure();
-    return getPatientDetail(patientId, hour);
+    const { detailFromEngine, demoEngine, getAlerts: demoAlerts } =
+      await import("../repository");
+    return detailFromEngine(demoEngine(), demoAlerts(), patientId, point);
   }
   async getObservations(patientId: string, query: {
     code?: string; from?: number; to?: number; granularity?: Granularity;
+    fromTime?: Date; toTime?: Date;
   }) {
     await this.ensure();
-    const { getObservations } = await import("../repository");
-    return getObservations(
-      patientId, query.code, query.from ?? 0, query.to ?? LATEST_HOUR,
-      query.granularity ?? "hour",
+    const { observationsFromEngine, demoEngine } = await import("../repository");
+    return observationsFromEngine(
+      demoEngine(), patientId, query.code, query.from ?? 0,
+      query.to ?? LATEST_HOUR, query.granularity ?? "hour",
+      { fromTime: query.fromTime, toTime: query.toTime },
     );
   }
-  async getAlerts(filter: { status?: string; level?: string }) {
+  async getAlerts(filter: { status?: string; level?: string; asOf?: Date }) {
     await this.ensure();
-    return getAlerts(filter.status, filter.level);
+    const alerts = getAlerts(filter.status, filter.level);
+    return filter.asOf
+      ? alerts.filter((a) => a.time
+        && new Date(a.time).getTime() <= filter.asOf!.getTime())
+      : alerts;
   }
   async updateAlertStatus(id: string, status: AlertStatus, actor: string) {
     try {
@@ -139,16 +193,26 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
         signal: controller.signal,
       });
       if (!response.ok) {
-        throw new DatasourceUnavailableError(realDatasourceStatus(
-          "unavailable", `真实后端 ${path} 返回 ${response.status}，不回退演示数据`,
-        ));
+        const detail = response.status === 401 || response.status === 403
+          ? `真实后端鉴权失败（${response.status}），请核对令牌与角色权限，不回退演示数据`
+          : response.status === 409
+            ? "真实后端状态冲突（409）：版本已变化或幂等键冲突，请刷新后重试"
+            : response.status === 404
+              ? `真实后端资源不存在（404）：${path}`
+              : `真实后端 ${path} 返回 ${response.status}，不回退演示数据`;
+        throw new DatasourceUnavailableError(
+          realDatasourceStatus("unavailable", detail), response.status,
+        );
       }
       return await response.json();
     } catch (error) {
       if (error instanceof DatasourceUnavailableError) throw error;
+      const timedOut = error instanceof Error && error.name === "AbortError";
       throw new DatasourceUnavailableError(realDatasourceStatus(
         "unavailable",
-        `真实后端连接失败（${error instanceof Error ? error.name : "unknown"}），不回退演示数据`,
+        timedOut
+          ? `真实后端请求超时（${timeoutMs}ms），不回退演示数据`
+          : `真实后端连接失败（${error instanceof Error ? error.name : "unknown"}），不回退演示数据`,
       ));
     } finally {
       clearTimeout(timer);
@@ -166,20 +230,68 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     const kind = (process.env.CLINICAL_API_KIND ?? "clinical").trim();
     let engine: ClinicalEngine;
     if (kind === "sepsis-java") {
-      // icu-sepsis-intelligence Java 后端 /api/v1（Envelope 信封）
-      const patientsBody = await this.request("/api/v1/patients?size=100");
-      const items = ((unwrapEnvelope(patientsBody) as { items?: unknown[] })?.items ?? []) as { id?: string }[];
+      // icu-sepsis-intelligence Java 后端 /api/v1（Envelope 信封）。
+      // 患者分页拉全（page 0 起、size≤100、无 totalPages，靠 total 判断），
+      // 科室范围由令牌/部署决定，服务端无科室参数。
+      const items: { id?: string }[] = [];
+      let total = Infinity;
+      for (let page = 0; page < MAX_PATIENT_PAGES && items.length < total; page++) {
+        const body = await this.request(
+          `/api/v1/patients?page=${page}&size=${PATIENT_PAGE_SIZE}`,
+        );
+        const data = unwrapEnvelope(body) as { items?: unknown[]; total?: number };
+        const pageItems = (data?.items ?? []) as { id?: string }[];
+        total = typeof data?.total === "number" ? data.total : pageItems.length;
+        items.push(...pageItems);
+        if (!pageItems.length) break;
+      }
+      if (items.length < total) {
+        throw new DatasourceUnavailableError(realDatasourceStatus(
+          "unavailable",
+          `全科患者数 ${total} 超出单次拉取上限 ${MAX_PATIENT_PAGES * PATIENT_PAGE_SIZE}，拒绝截断展示`,
+        ));
+      }
       const obsByPatient = new Map<string, unknown>();
-      await Promise.all(items.slice(0, 100).map(async (item) => {
+      await mapWithConcurrency(items, MAX_CONCURRENT_REQUESTS, async (item) => {
         const id = String(item.id ?? "");
         if (!id) return;
         obsByPatient.set(id, await this.request(
-          `/api/v1/patients/${encodeURIComponent(id)}/clinical-data?hours=48`,
+          `/api/v1/patients/${encodeURIComponent(id)}/clinical-data?hours=72`,
         ));
-      }));
-      engine = new ClinicalEngine(mapSepsisJavaDataset(items, obsByPatient));
-      const alertsBody = await this.request("/api/v1/alerts?scope=department&size=100");
-      const alerts = mapSepsisJavaAlerts(alertsBody);
+      });
+      const dataset = mapSepsisJavaDataset(items, obsByPatient);
+      // 科室优先级与模型状态（后端权威）；失败明确暴露，不静默当无数据
+      const [wardBody, modelBody] = await Promise.all([
+        this.request("/api/v1/quality/ward-priority"),
+        this.request("/api/v1/models/status"),
+      ]);
+      const ward = unwrapEnvelope(wardBody) as {
+        asOf?: string; ruleVersion?: string;
+        cases?: { patientId: string; category: string; rank: number;
+          reasons?: string[]; needsReReview?: boolean }[];
+      };
+      dataset.wardPriority = {
+        asOf: ward?.asOf ?? null, ruleVersion: ward?.ruleVersion ?? null,
+        cases: (ward?.cases ?? []).map((c) => ({
+          patientId: `ext-${String(c.patientId).replace(/[^A-Za-z0-9_-]/g, "_")}-${stableHash(String(c.patientId))}`,
+          category: c.category, rank: c.rank,
+          reasons: c.reasons ?? [], needsReReview: c.needsReReview === true,
+        })),
+      };
+      dataset.modelStatus = mapModelStatus(modelBody);
+      engine = new ClinicalEngine(dataset);
+      // 预警分页拉全
+      const alerts: Alert[] = [];
+      let alertTotal = Infinity;
+      for (let page = 0; page < MAX_PATIENT_PAGES && alerts.length < alertTotal; page++) {
+        const body = await this.request(
+          `/api/v1/alerts?scope=department&page=${page}&size=${PATIENT_PAGE_SIZE}`,
+        );
+        const data = unwrapEnvelope(body) as { items?: unknown[]; total?: number };
+        alertTotal = typeof data?.total === "number" ? data.total : (data?.items?.length ?? 0);
+        alerts.push(...mapSepsisJavaAlerts(body));
+        if (!data?.items?.length) break;
+      }
       await this.mirrorAlerts(alerts);
       this.engineCache = { engine, alerts, at: Date.now() };
       return this.engineCache;
@@ -251,37 +363,96 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     return engine.maxHour();
   }
 
-  async getOverview(hour?: number): Promise<OverviewResult> {
+  async getOverview(point?: number | { asOf: Date }): Promise<OverviewResult> {
     const { engine, alerts } = await this.loadEngine();
     const maxHour = engine.maxHour();
-    const h = hour ?? maxHour;
+    // 真实模式统一绝对时间截面：未传 asOf 用当前时刻，全科同一截面
+    const resolved = point ?? { asOf: new Date() };
     return {
-      ...overviewFromEngine(engine, alerts, h),
+      ...overviewFromEngine(engine, alerts, resolved),
       maxHour,
       datasource: await withDatabase(realDatasourceStatus("connected", "真实后端已连接")),
     };
   }
 
-  async getPatientDetail(patientId: string, hour?: number) {
+  async getPatientDetail(patientId: string, point?: number | { asOf: Date }) {
     const { engine, alerts } = await this.loadEngine();
-    return detailFromEngine(engine, alerts, patientId, hour ?? engine.maxHour());
+    const detail = detailFromEngine(
+      engine, alerts, patientId, point ?? { asOf: new Date() },
+    );
+    if (detail && (process.env.CLINICAL_API_KIND ?? "").trim() === "sepsis-java") {
+      detail.backendAssessment = await this.getBackendAssessment(patientId);
+      detail.modelStatus = engine.dataset.modelStatus ?? null;
+    }
+    return detail;
+  }
+
+  /**
+   * Java 后端权威评估：sepsis-assessment + icu05-bundle。
+   * 注意两接口 GET 带落盘预警副作用，只在详情页按需调用，不轮询。
+   * 后端无 SOFA 自动评分，sofa 保持 null，不用本地规则冒充。
+   */
+  async getBackendAssessment(patientId: string): Promise<BackendAssessment | null> {
+    const { engine } = await this.loadEngine();
+    const stay = engine.dataset.stays.find((s) => s.patientId === patientId);
+    if (!stay) return null;
+    // 内部 id 反查外部 id：由 stay.externalStayId 与患者映射还原
+    const externalPatientId = this.externalIdOf(engine, patientId);
+    if (!externalPatientId) return null;
+    const [assessmentBody, bundleBody] = await Promise.all([
+      this.request(`/api/v1/patients/${encodeURIComponent(externalPatientId)}/sepsis-assessment`),
+      this.request(`/api/v1/patients/${encodeURIComponent(externalPatientId)}/icu05-bundle`),
+    ]);
+    const assessment = mapBackendAssessment(
+      assessmentBody, externalPatientId, stay.externalStayId,
+    );
+    const bundle = unwrapEnvelope(bundleBody) as Record<string, unknown>;
+    const windows = Array.isArray(bundle?.windows) ? bundle.windows as Record<string, unknown>[] : [];
+    assessment.bundle = {
+      status: typeof bundle?.statusLabel === "string" ? bundle.statusLabel
+        : typeof bundle?.status === "string" ? bundle.status : null,
+      completed: windows.filter((w) => w.state === "met").length,
+      total: windows.length || null,
+      detail: typeof bundle?.message === "string" && bundle.message
+        ? bundle.message : null,
+    };
+    if (!assessment.ruleVersion && typeof bundle?.ruleVersion === "string") {
+      assessment.ruleVersion = bundle.ruleVersion;
+    }
+    return assessment;
+  }
+
+  private externalIdOf(engine: ClinicalEngine, patientId: string): string | null {
+    // 内部 id = ext-<清洗>-<hash>，无法逆向；从数据集患者与 stay 映射表查找
+    return engine.dataset.externalIdByPatientId?.get(patientId) ?? null;
+  }
+
+  async getModelStatus(): Promise<ModelStatus | null> {
+    const { engine } = await this.loadEngine();
+    return engine.dataset.modelStatus ?? null;
   }
 
   async getObservations(patientId: string, query: {
     code?: string; from?: number; to?: number; granularity?: Granularity;
+    fromTime?: Date; toTime?: Date;
   }) {
     const { engine } = await this.loadEngine();
     return observationsFromEngine(
       engine, patientId, query.code, query.from ?? 0, query.to,
       query.granularity ?? "hour",
+      { fromTime: query.fromTime, toTime: query.toTime },
     );
   }
 
-  async getAlerts(filter: { status?: string; level?: string }): Promise<Alert[]> {
+  async getAlerts(filter: {
+    status?: string; level?: string; asOf?: Date;
+  }): Promise<Alert[]> {
     const { alerts } = await this.loadEngine();
     return alerts.filter(
       (a) => (!filter.status || a.status === filter.status)
-        && (!filter.level || a.level === filter.level),
+        && (!filter.level || a.level === filter.level)
+        && (!filter.asOf || (a.time
+          && new Date(a.time).getTime() <= filter.asOf.getTime())),
     );
   }
 
@@ -304,7 +475,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       if (!current) return null;
       const body = await this.request(`/api/v1/alerts/${encodeURIComponent(id)}/review`, {
         method: "POST",
-        headers: { "Idempotency-Key": `dashboard-${id}-${status}-${Date.now()}` },
+        headers: { "Idempotency-Key": stableIdempotencyKey(id, action, current.version ?? 0, actor) },
         body: JSON.stringify({
           action, reason: `仪表盘处置：${status}（${actor}）`,
           expectedVersion: current.version ?? 0,

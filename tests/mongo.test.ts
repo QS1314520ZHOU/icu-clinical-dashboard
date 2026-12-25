@@ -261,7 +261,7 @@ describe("MongoDB 身份映射、评分快照与数据集", () => {
     const db = new FakeDb();
     await saveIdentityMappings(db, [{
       externalPatientId: "ext-1", externalStayId: "ext-s1", mrn: "M1",
-      bed: "ICU-01", patientId: "ext-ext-1", stayId: "stay-ext-s1",
+      bed: "ICU-01", patientId: "ext-ext-1", stayId: "stay-ext-s1", current: true,
     }], "real");
     expect(await findIdentityMapping(db, "ext-ext-1")).toMatchObject({
       externalPatientId: "ext-1", bed: "ICU-01",

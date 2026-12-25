@@ -27,7 +27,7 @@ export async function PATCH(
   }
   try {
     const alert = await getAdapter().updateAlertStatus(
-      id, body.status as AlertStatus, body.handledBy?.trim() || "演示用户",
+      id, body.status as AlertStatus, body.handledBy?.trim() || "操作者未知",
     );
     if (!alert) return NextResponse.json({ error: "预警不存在" }, { status: 404 });
     return NextResponse.json(alert);

@@ -43,7 +43,7 @@ const PATIENT_CARD_FIXTURE = [{
 describe("真实数据映射契约（fixture，非联调）", () => {
   it("临床数据集契约映射：身份、时序小时偏移、未知指标丢弃", () => {
     const dataset = mapClinicalDataset(DATASET_FIXTURE);
-    expect(dataset.patients[0].id).toBe("ext-ext-p1");
+    expect(dataset.patients[0].id).toMatch(/^ext-ext-p1-[0-9a-f]{8}$/);
     expect(dataset.patients[0].mrn).toBe("MRN-001");
     expect(dataset.observations).toHaveLength(2);
     expect(dataset.observations[0].hour).toBe(1);

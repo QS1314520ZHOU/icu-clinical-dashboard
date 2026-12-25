@@ -91,17 +91,21 @@ export default function AlertsBoard({ initial }: { initial: Alert[] }) {
               <tr key={alert.id}>
                 <td><RiskBadge level={alert.level} /></td>
                 <td className="whitespace-nowrap">
-                  <span className="font-bold tabular-nums">{alert.bed}</span>
+                  <span className="font-bold tabular-nums">{alert.bed || "床位未知"}</span>
                   <Link href={`/patients/${alert.patientId}`} className="ml-2 font-semibold text-host-blue hover:underline">
-                    {alert.patientName}
+                    {alert.patientName || "未命名"}
                   </Link>
                 </td>
                 <td className="font-semibold">{alert.title}</td>
-                <td className="whitespace-nowrap tabular-nums">第 {alert.hour}h</td>
+                <td className="whitespace-nowrap tabular-nums">
+                  {alert.time
+                    ? new Date(alert.time).toLocaleString("zh-CN", { hour12: false })
+                    : "触发时间未知"}
+                </td>
                 <td className="min-w-[260px]">
-                  {alert.evidence.reason}
+                  {alert.evidence.reason || "证据缺失"}
                   <span className="block text-[12px] text-host-muted tabular-nums">
-                    SOFA {alert.evidence.baselineSofa ?? "—"} → {alert.evidence.currentSofa ?? "—"}
+                    SOFA {alert.evidence.baselineSofa ?? "缺失"} → {alert.evidence.currentSofa ?? "缺失"}
                     {alert.evidence.lactate !== null && ` · 乳酸 ${alert.evidence.lactate.toFixed(1)} mmol/L`}
                     {alert.evidence.missing.length > 0 && ` · 缺失：${alert.evidence.missing.join("、")}`}
                   </span>

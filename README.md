@@ -59,9 +59,15 @@ DATA_MODE=demo npm run db:seed-demo -- --confirm-demo  # 显式写演示种子�
 | `/alerts` | 预警列表、状态筛选、确认/处置/忽略（演示写 Mongo/本地文件，真实回写后端并镜像审计） |
 | `/replay` | 播放/暂停/倍速/拖动，评分按回放时刻重算 |
 
-API：`/api/patients`、`/api/patients/[id]`、`.../observations?code&from&to&granularity=hour|2h|6h`、
-`.../scores`、`/api/alerts`、`PATCH /api/alerts/[id]`、`/api/replay`、
-`/api/datasource`、`/api/agent`。参数非法返回 400，真实数据源不可用返回 503。
+API：`/api/patients?asOf&page&size`、`/api/patients/[id]?asOf`、
+`.../observations?code&from&to&fromTime&toTime&granularity=hour|2h|6h`、
+`.../scores?asOf`、`/api/alerts?asOf&page&size`、`PATCH /api/alerts/[id]`、
+`/api/replay`、`/api/datasource`、`/api/agent`。真实模式全科快照用统一
+绝对时间 `asOf` 截面（未传用当前时刻），演示回放保留相对小时。
+参数非法返回 400，鉴权失败/冲突透传后端 401/403/409，
+真实数据源不可用返回 503 且禁止回退演示数据。
+Java 后端接口核对见 `docs/JAVA_API.md`；真实模式正式脓毒症判定
+只认 Java 后端评估，本地规则仅演示/回放参考，模型未就绪显示不可用。
 
 ## 真实模式待医院提供的接口清单
 
@@ -96,7 +102,7 @@ lib/
   alert-store.ts 未配置 Mongo 时的本地文件预警存储
   agent.ts      临床 AI Agent 接口层（未配置禁用）
   seed.ts repository.ts  演示种子与仓储
-docs/           ARCHITECTURE / REUSE_AUDIT / CLINICAL_RULES
+docs/           ARCHITECTURE / REUSE_AUDIT / CLINICAL_RULES / JAVA_API
 scripts/        db:check / db:indexes / db:seed-demo / MIMIC 导入
 tests/          评分边界、临床回归、适配器契约测试
 ```

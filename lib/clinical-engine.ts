@@ -23,7 +23,8 @@ import {
 } from "./sofa";
 import {
   METRICS,
-  type Alert, type IcuStay, type Intervention, type MetricCode,
+  type Alert, type BackendAssessment, type DataQuality, type IcuStay,
+  type Intervention, type MetricCode, type ModelStatus,
   type Observation, type Patient, type RiskLevel,
 } from "./types";
 
@@ -39,6 +40,16 @@ export interface ClinicalDataset {
   vasoKnown: boolean;
   /** 数据源是否提供呼吸支持记录；false 时按未知处理 */
   ventilationKnown: boolean;
+  /** 映射层数据质量计数（真实模式） */
+  dataQuality?: DataQuality;
+  /** Java 后端权威评估（真实模式正式判定只认后端） */
+  backendAssessments?: BackendAssessment[];
+  wardPriority?: { asOf: string | null; ruleVersion: string | null;
+    cases: { patientId: string; category: string; rank: number;
+      reasons: string[]; needsReReview: boolean }[] } | null;
+  modelStatus?: ModelStatus | null;
+  /** 内部 patientId -> 外部 patientId（真实模式反查后端接口用） */
+  externalIdByPatientId?: Map<string, string>;
 }
 
 /** latest 值时效上限（小时）：超时按缺失。生命体征 2h，GCS 4h，乳酸 8h，其余检验 24h。 */
@@ -60,7 +71,14 @@ export class ClinicalEngine {
       list.push(obs);
       this.byStay.set(obs.stayId, list);
     }
-    for (const list of this.byStay.values()) list.sort((a, b) => a.hour - b.hour);
+    for (const [stayId, list] of this.byStay) {
+      // 重复观测（同指标同时刻）取最后一条；待确认质量不参与评分
+      const dedup = new Map<string, Observation>();
+      for (const obs of list) dedup.set(`${obs.code}|${obs.time}`, obs);
+      this.byStay.set(stayId, [...dedup.values()]
+        .filter((o) => o.quality !== "suspect")
+        .sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime()));
+    }
   }
 
   get dataset(): ClinicalDataset { return this.data; }
@@ -70,8 +88,30 @@ export class ClinicalEngine {
   }
 
   timeOfHour(stay: IcuStay, hour: number): string {
-    const base = this.data.anchorTime ?? stay.admitTime;
-    return new Date(new Date(base).getTime() + hour * 3600_000).toISOString();
+    if (this.data.anchorTime) {
+      return new Date(new Date(this.data.anchorTime).getTime() + hour * 3600_000).toISOString();
+    }
+    if (stay.admitTime) {
+      return new Date(new Date(stay.admitTime).getTime() + hour * 3600_000).toISOString();
+    }
+    // 入科时间未知：hour 为 epoch 小时
+    return new Date(hour * 3600_000).toISOString();
+  }
+
+  /** 统一绝对时间 asOf -> 该 stay 内部 hour（入科未知用 epoch 小时） */
+  hourAtAsOf(stay: IcuStay, asOf: Date): number {
+    if (this.data.anchorTime) {
+      return Math.floor((asOf.getTime() - new Date(this.data.anchorTime).getTime()) / 3600_000);
+    }
+    if (stay.admitTime) {
+      return Math.floor((asOf.getTime() - new Date(stay.admitTime).getTime()) / 3600_000);
+    }
+    return Math.floor(asOf.getTime() / 3600_000);
+  }
+
+  snapshotAtAsOf(stay: IcuStay, asOf: Date): Snapshot {
+    const snap = this.snapshotAt(stay, this.hourAtAsOf(stay, asOf));
+    return { ...snap, time: asOf.toISOString(), asOf: asOf.toISOString() };
   }
 
   interventionsOf(stayId: string): Intervention[] {
@@ -130,7 +170,7 @@ export class ClinicalEngine {
   }
 
   urineWindow(stayId: string, hour: number): UrineWindow | null {
-    const start = Math.max(0, hour - 23);
+    const start = hour - 23;
     const list = this.obsOf(stayId, "urine", hour).filter((o) => o.hour >= start);
     if (!list.length) return null;
     const covered = new Set(list.map((o) => o.hour));
@@ -144,7 +184,7 @@ export class ClinicalEngine {
 
   /** 单一 SOFA 计算入口（快照/基线/峰值/历史共用，避免口径漂移） */
   sofaAt(stay: IcuStay, hour: number): SofaResult {
-    const h = Math.max(0, Math.round(hour));
+    const h = Math.round(hour);
     let perStay = this.sofaCache.get(stay.id);
     if (!perStay) { perStay = new Map(); this.sofaCache.set(stay.id, perStay); }
     const cached = perStay.get(h);
@@ -168,7 +208,7 @@ export class ClinicalEngine {
 
     // 心血管项：逐小时配对 MAP 与药物剂量，取最差得分
     let cardiovascular: SubScore | null = null;
-    for (let hh = Math.max(0, h - 23); hh <= h; hh++) {
+    for (let hh = h - 23; hh <= h; hh++) {
       const mapObs = this.obsOf(stay.id, "map", hh);
       const map = mapObs.length && hh - mapObs[mapObs.length - 1].hour <= STALE_HOURS.map
         ? mapObs[mapObs.length - 1].value : null;
@@ -211,7 +251,7 @@ export class ClinicalEngine {
   }
 
   snapshotAt(stay: IcuStay, hour: number): Snapshot {
-    const h = Math.max(0, Math.round(hour));
+    const h = Math.round(hour);
     const sofa = this.sofaAt(stay, h);
 
     const latest: Partial<Record<MetricCode, number | null>> = {};
@@ -234,7 +274,7 @@ export class ClinicalEngine {
     let baselineComplete = false;
     let peakSofa: number | null = null;
     if (episode) {
-      const from = Math.max(0, episode.episodeHour - BASELINE_WINDOW_HOURS);
+      const from = episode.episodeHour - BASELINE_WINDOW_HOURS;
       const baselineCandidates: SofaResult[] = [];
       for (let hh = from; hh <= episode.episodeHour; hh++) {
         baselineCandidates.push(this.sofaAt(stay, hh));
@@ -292,8 +332,8 @@ export class ClinicalEngine {
       lactateNow: latest.lactate ?? null,
       lactate6hAgo: h >= 6 ? this.latestFresh(stay.id, "lactate", h - 6).value : null,
       hr: latest.hr ?? null, sbp: latest.sbp ?? null,
-      urineAvg6h: avgUrine(Math.max(0, h - 5), h),
-      urineAvgPrev6h: h >= 6 ? avgUrine(Math.max(0, h - 11), h - 6) : null,
+      urineAvg6h: avgUrine(h - 5, h),
+      urineAvgPrev6h: avgUrine(h - 11, h - 6),
       mapNow: latest.map ?? null,
       map6hAgo: h >= 6 ? this.latestFresh(stay.id, "map", h - 6).value : null,
     });
@@ -301,7 +341,9 @@ export class ClinicalEngine {
     return {
       hour: h,
       time: this.timeOfHour(stay, h),
-      window: `入科后第 ${Math.max(0, h - 23)}–${h} 小时（24 小时窗最差值，同时刻配对）`,
+      window: stay.admitTime || this.data.anchorTime
+        ? `入科后第 ${Math.max(0, h - 23)}–${h} 小时（24 小时窗最差值，同时刻配对）`
+        : "入科时间未知，按绝对时间 24 小时窗最差值（同时刻配对）",
       latest, latestAge, staleMetrics,
       sofa, qsofa, sepsis, earlyWarning,
       baselineSofa, baselineComplete, peakSofa,
@@ -428,6 +470,7 @@ export class ClinicalEngine {
 export interface Snapshot {
   hour: number;
   time: string;
+  asOf?: string;
   window: string;
   latest: Partial<Record<MetricCode, number | null>>;
   latestAge: Partial<Record<MetricCode, number | null>>;
