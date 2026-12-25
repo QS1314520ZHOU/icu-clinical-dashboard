@@ -1,19 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
-import { badRequest, handleAdapterError, mutationGuard } from "@/lib/api-helpers";
+import { badRequest, handleAdapterError, writeGuard } from "@/lib/api-helpers";
 import type { AlertStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 const VALID: AlertStatus[] = ["pending", "acknowledged", "ignored", "resolved"];
 
-/** PATCH /api/alerts/[id]  body: { status, handledBy?, reason? } — 真实模式回写后端，失败明确报错 */
+/**
+ * PATCH /api/alerts/[id]  body: { status, handledBy?, reason? }
+ * 后端授权：宿主授予 alert:write 且科室在范围内（DEMO 为模拟宿主预设，
+ * 真实模式须后端验证宿主令牌）；mutation token 配置时叠加校验。
+ * 真实模式回写后端，失败明确报错。
+ */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const guard = mutationGuard(request);
-  if (guard) return guard;
+  const guard = await writeGuard(request, "alert:write");
+  if (guard instanceof NextResponse) return guard;
   const { id } = await params;
   let body: { status?: unknown; handledBy?: unknown; reason?: unknown };
   try {
@@ -39,7 +44,8 @@ export async function PATCH(
   try {
     const alert = await getAdapter().updateAlertStatus(
       id, body.status as AlertStatus,
-      (body.handledBy as string | undefined)?.trim() || "操作者未知",
+      (body.handledBy as string | undefined)?.trim()
+        || guard.context.subjectLabel || "操作者未知",
       (body.reason as string | undefined)?.trim() || undefined,
     );
     if (!alert) {

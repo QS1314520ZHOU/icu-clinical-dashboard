@@ -55,6 +55,38 @@ export interface DataQualityReport {
   issues: string[];
 }
 
+/**
+ * 数据质量状态展示文案（纯函数）：按 state 给文案，issues 为空时
+ * 不得一律「无异常」——no_data 是无法检查而非检查通过（缺失≠正常）；
+ * degraded（及任一状态下实际存在的问题）逐项列出，不掩盖。
+ */
+export function dataQualityStateText(
+  report: Pick<DataQualityReport, "state" | "issues">,
+): string {
+  const listed = report.issues.length
+    ? `：${report.issues.slice(0, 3).join("；")}`
+      + (report.issues.length > 3 ? `；等 ${report.issues.length} 项` : "")
+    : "";
+  switch (report.state) {
+    case "ok":
+      return report.issues.length
+        ? `检查通过，但存在提示${listed}`
+        : "检查通过（不等于临床正常）";
+    case "degraded":
+      return report.issues.length
+        ? `存在数据质量问题${listed}`
+        : "存在数据质量问题（详见逐项检查）";
+    case "no_data":
+      return report.issues.length
+        ? `无在科患者，无法检查${listed}`
+        : "无在科患者，无法检查";
+    case "demo":
+      return report.issues.length
+        ? `演示数据自检，存在数据质量问题${listed}`
+        : "演示数据自检，未发现数据质量问题";
+  }
+}
+
 export interface DataQualityInput {
   mode: "demo" | "real";
   patients: Patient[];

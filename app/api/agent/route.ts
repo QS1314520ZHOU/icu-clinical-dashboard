@@ -1,17 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
-import { AgentNotConfiguredError, agentStatus, getAgentClient } from "@/lib/agent";
-import { mutationGuard } from "@/lib/api-helpers";
+import {
+  AiNotConfiguredError, AiProviderError, AiTimeoutError, getAiProvider,
+} from "@/lib/ai-provider";
+import { agentStatus } from "@/lib/agent";
+import { writeGuard } from "@/lib/api-helpers";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/agent — Agent 配置状态；POST 未配置时 503，不生成假结果 */
+/**
+ * GET /api/agent — AI Provider 状态（unconfigured/demo/ready）；
+ * POST 须宿主授予 agent:use（mutation token 配置时叠加），
+ * 未配置 503、超时 504、失败 502，均不生成假结果。
+ */
 export async function GET() {
   return NextResponse.json(agentStatus());
 }
 
 export async function POST(request: NextRequest) {
-  const guard = mutationGuard(request);
-  if (guard) return guard;
+  const guard = await writeGuard(request, "agent:use");
+  if (guard instanceof NextResponse) return guard;
   let body: { patientId?: unknown; question?: unknown; context?: unknown };
   try {
     body = await request.json();
@@ -37,17 +44,28 @@ export async function POST(request: NextRequest) {
     );
   }
   try {
-    const result = await getAgentClient().ask({
+    const result = await getAiProvider().ask({
       patientId: body.patientId, question: body.question.trim(),
       context: (body.context ?? {}) as Record<string, unknown>,
     });
     return NextResponse.json(result);
   } catch (error) {
-    if (error instanceof AgentNotConfiguredError) {
-      return NextResponse.json({ error: error.message, configured: false }, { status: 503 });
+    if (error instanceof AiNotConfiguredError) {
+      return NextResponse.json(
+        { error: error.message, configured: false, state: error.state },
+        { status: 503 },
+      );
+    }
+    if (error instanceof AiTimeoutError) {
+      return NextResponse.json(
+        { error: error.message, state: error.state }, { status: 504 });
+    }
+    if (error instanceof AiProviderError) {
+      return NextResponse.json(
+        { error: error.message, state: error.state }, { status: 502 });
     }
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Agent 调用失败" },
+      { error: error instanceof Error ? error.message : "Agent 调用失败", state: "failed" },
       { status: 502 },
     );
   }

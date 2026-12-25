@@ -3,6 +3,8 @@ import { DatasourceUnavailableError } from "./datasource";
 import { MongoConfigError, MongoUnavailableError } from "./mongo";
 import { MongoConcurrencyError, MongoMirrorError } from "./mongo-repository";
 import { IdentityConflictError } from "./identity";
+import type { HostAuthorizationContext, HostPermission } from "./host-bridge";
+import { authorizeHostRequest } from "./host-session";
 
 export function badRequest(message: string) {
   return NextResponse.json({ error: message, code: "bad_request" }, { status: 400 });
@@ -75,9 +77,10 @@ export function handleAdapterError(error: unknown) {
 }
 
 /**
- * 写操作框架守卫：配置 DASHBOARD_MUTATION_TOKEN 后，
- * PATCH/POST 必须携带 x-dashboard-token 头；未配置时演示可操作。
- * 正式统一认证（SSO/角色/科室权限）属第三阶段联调，不在此冒充。
+ * 写操作令牌守卫（叠加层）：配置 DASHBOARD_MUTATION_TOKEN 后，
+ * PATCH/POST 必须携带 x-dashboard-token 头。
+ * 定位：部署侧写保护，不是用户体系、不是身份认证，不能替代宿主授权验证；
+ * 与宿主授权（writeGuard）叠加，两者都须通过。
  */
 export function mutationGuard(request: Request): NextResponse | null {
   const token = process.env.DASHBOARD_MUTATION_TOKEN?.trim();
@@ -87,4 +90,26 @@ export function mutationGuard(request: Request): NextResponse | null {
     { error: "写操作未授权：缺少或错误的 x-dashboard-token", code: "unauthorized" },
     { status: 401 },
   );
+}
+
+/**
+ * 写操作后端授权守卫：mutation token（配置时）+ 宿主授权上下文
+ * （DEMO 模拟宿主预设 / 真实模式后端验证宿主令牌）+ 权限 + 科室范围。
+ * 前端隐藏按钮或前端声明的 role 不构成授权；未通过返回错误响应，
+ * 通过返回 { context } 供审计（操作者标识取宿主透传展示名）。
+ */
+export async function writeGuard(
+  request: Request, permission: HostPermission,
+  opts: { deptCode?: string | null } = {},
+): Promise<NextResponse | { context: HostAuthorizationContext }> {
+  const mutation = mutationGuard(request);
+  if (mutation) return mutation;
+  const result = await authorizeHostRequest(request, permission, opts);
+  if (result.error) {
+    return NextResponse.json(
+      { error: result.error.message, code: result.error.code },
+      { status: result.error.status },
+    );
+  }
+  return { context: result.context };
 }

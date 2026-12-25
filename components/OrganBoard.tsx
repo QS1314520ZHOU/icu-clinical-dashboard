@@ -45,7 +45,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
           <h1 className="text-[18px] font-bold">多器官评估{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             截面 {formatDateTime(overview.asOf ?? overview.time)}
-            {" · "}缺失不计分、不算正常
+            {" · "}缺失不计分、不算正常，总分不完整时为下限
             {demo ? "" : " · 本地规则参考"}
           </span>
           <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=organ`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">

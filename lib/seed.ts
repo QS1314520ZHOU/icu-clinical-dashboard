@@ -1,7 +1,10 @@
 /**
  * 确定性模拟种子数据（非真实数据、非 MIMIC 数据）。
  * 结构对齐 MIMIC-IV：patients / icu_stays / observations（chartevents+labevents）/ interventions。
- * 12 名患者 × 48 小时：生命体征逐小时，检验每 6 小时，GCS 每 2 小时。
+ * 12 名患者当前 stay × 48 小时：生命体征逐小时，检验每 6 小时，GCS 每 2 小时。
+ * 另有 3 名患者（p04/p09/p12）各一条历史 stay（已出科、不同床位/时段，
+ * 观测 hour 为该 stay 入科后小时、time 为历史绝对时间，独立确定性生成，
+ * 不占当前床位、不与当前 stay 串联计算）。
  * 故事线覆盖：稳定、脓毒症恶化、脓毒症恢复、呼吸衰竭、心源性休克、肾衰竭、神经重症等。
  * 同一种子每次生成结果完全一致（mulberry32 PRNG）。
  */
@@ -234,6 +237,74 @@ const PROFILES: Profile[] = [
   },
 ];
 
+
+/** 历史住院（已出科）：与当前 stay 独立生成，source 仍为 seed（DEMO）。 */
+interface HistoricalSpec {
+  patientIndex: number; stayId: string; bed: string; diagnosis: string;
+  /** 历史入科在当前入科之前的天数 */
+  admitDaysBeforeCurrent: number; hours: number;
+  traj: Trajectory;
+  interventions: Omit<Intervention, "id" | "stayId">[];
+}
+
+const HISTORICAL_SPECS: HistoricalSpec[] = [
+  {
+    patientIndex: 3, stayId: "s04-h1", bed: "ICU-11",
+    diagnosis: "腹腔感染（首次入科）", admitDaysBeforeCurrent: 26, hours: 40,
+    traj: {
+      hr: [[0, 118], [18, 108], [39, 96]], sbp: [[0, 96], [39, 116]],
+      map: [[0, 64], [18, 70], [39, 78]], rr: [[0, 25], [39, 19]],
+      spo2: [[0, 93], [39, 96]], temp: [[0, 38.9], [39, 37.4]],
+      gcs: [[0, 13], [39, 15]], lactate: [[0, 3.4], [18, 2.2], [39, 1.4]],
+      creatinine: [[0, 2.0], [39, 1.3]], bilirubin: [[0, 1.9], [39, 1.2]],
+      platelets: [[0, 118], [39, 176]], pfRatio: [[0, 238], [39, 332]],
+      urine: [[0, 24], [39, 58]], fio2: [[0, 42], [39, 28]],
+    },
+    interventions: [
+      iv("culture", "血培养", 2, 2, null, null, "首次入科抽取"),
+      iv("antibiotic", "哌拉西林他唑巴坦", 3, 36, 4.5, "g q8h", "首次入科抗感染"),
+      iv("fluid", "晶体液复苏", 3, 9, 30, "mL/kg", "首次入科复苏"),
+      iv("norepinephrine", "去甲肾上腺素", 4, 18, 0.07, "µg/kg/min", "第 18 小时停用"),
+    ],
+  },
+  {
+    patientIndex: 8, stayId: "s09-h1", bed: "ICU-13",
+    diagnosis: "肺炎（首次入科）", admitDaysBeforeCurrent: 26, hours: 48,
+    traj: {
+      hr: [[0, 106], [24, 98], [47, 88]], sbp: [[0, 112], [47, 122]],
+      map: [[0, 74], [47, 84]], rr: [[0, 26], [47, 19]],
+      spo2: [[0, 91], [24, 93], [47, 95]], temp: [[0, 38.5], [47, 37.2]],
+      gcs: [[0, 13], [47, 15]], lactate: [[0, 2.3], [47, 1.1]],
+      creatinine: [[0, 1.3], [47, 0.9]], bilirubin: [[0, 1.0], [47, 0.7]],
+      platelets: [[0, 196], [47, 268]], pfRatio: [[0, 176], [24, 238], [47, 308]],
+      urine: [[0, 36], [47, 66]], fio2: [[0, 55], [47, 30]],
+    },
+    interventions: [
+      iv("ventilation", "有创机械通气", 0, 30, null, null, "第 30 小时拔管"),
+      iv("culture", "血培养", 1, 1, null, null, "首次入科抽取"),
+      iv("antibiotic", "头孢哌酮舒巴坦", 2, 44, 3, "g q8h", "首次入科抗感染"),
+    ],
+  },
+  {
+    patientIndex: 11, stayId: "s12-h1", bed: "ICU-08",
+    diagnosis: "重症肺炎（首次入科）", admitDaysBeforeCurrent: 34, hours: 36,
+    traj: {
+      hr: [[0, 114], [35, 98]], sbp: [[0, 104], [35, 118]],
+      map: [[0, 70], [35, 80]], rr: [[0, 26], [35, 20]],
+      spo2: [[0, 92], [35, 95]], temp: [[0, 38.7], [35, 37.5]],
+      gcs: [[0, 13], [35, 15]], lactate: [[0, 2.8], [35, 1.5]],
+      creatinine: [[0, 1.5], [35, 1.1]], bilirubin: [[0, 1.3], [35, 0.9]],
+      platelets: [[0, 148], [35, 204]], pfRatio: [[0, 204], [35, 316]],
+      urine: [[0, 30], [35, 56]], fio2: [[0, 48], [35, 30]],
+    },
+    interventions: [
+      iv("culture", "血培养", 2, 2, null, null, "首次入科抽取"),
+      iv("antibiotic", "美罗培南", 3, 33, 1, "g q8h", "首次入科抗感染"),
+      iv("ventilation", "有创机械通气", 6, 28, null, null, "第 28 小时拔管"),
+    ],
+  },
+];
+
 const HOURLY: MetricCode[] = ["hr", "sbp", "map", "rr", "spo2", "temp", "urine", "fio2"];
 const LABS: MetricCode[] = ["lactate", "creatinine", "bilirubin", "platelets", "pfRatio"];
 const NOISE: Partial<Record<MetricCode, number>> = {
@@ -267,6 +338,44 @@ const BED_DOCTORS = [
   "周文斌", "吴海燕", "郑天明", "孙玉兰", "胡志刚", "林雅琴",
 ];
 
+
+/** 单 stay 观测生成：生命体征逐小时、GCS 每 2 小时、检验每 6 小时并补末次。 */
+function emitObservations(args: {
+  observations: Observation[]; stayId: string; traj: Trajectory;
+  hours: number; rand: () => number;
+  timeOfHour: (hour: number) => string; missing: Set<MetricCode>;
+}): void {
+  const { observations, stayId, traj, hours, rand, timeOfHour, missing } = args;
+  const push = (code: MetricCode, hour: number) => {
+    const points = traj[code];
+    if (!points || missing.has(code)) return;
+    const noise = (rand() * 2 - 1) * (NOISE[code] ?? 0);
+    let value = interp(points, hour) + noise;
+    if (code === "spo2") value = Math.min(100, value);
+    if (code === "urine" || code === "platelets") value = Math.max(0, value);
+    value = Number(value.toFixed(METRICS[code].decimals));
+    observations.push({
+      stayId, code, hour, time: timeOfHour(hour),
+      value, unit: METRICS[code].unit, source: "seed",
+    });
+    // 舒张压由 MAP 与收缩压推导：DBP ≈ (3×MAP − SBP) / 2
+    if (code === "map" && traj.sbp) {
+      observations.push({
+        stayId, code: "dbp", hour, time: timeOfHour(hour),
+        value: Math.round((3 * value - interp(traj.sbp, hour)) / 2),
+        unit: "mmHg", source: "seed",
+      });
+    }
+  };
+  for (let hour = 0; hour < hours; hour++) {
+    for (const code of HOURLY) push(code, hour);
+    if (hour % 2 === 0) push("gcs", hour);
+    if (hour % 6 === 0) for (const code of LABS) push(code, hour);
+  }
+  // 末次检验补到最后一小时，保证截面「当前值」新鲜
+  if ((hours - 1) % 6 !== 0) for (const code of LABS) push(code, hours - 1);
+}
+
 export function generateSeed(): SeedData {
   const patients: Patient[] = [];
   const stays: IcuStay[] = [];
@@ -295,46 +404,41 @@ export function generateSeed(): SeedData {
       admitTime: new Date(new Date(ANCHOR_TIME).getTime() - profile.priorDays * 86400_000).toISOString(),
     });
 
-    const rand = mulberry32(20261225 + idx * 7919);
-    const missing = new Set(profile.missingMetrics ?? []);
-    const push = (code: MetricCode, hour: number) => {
-      const points = profile.traj[code];
-      if (!points || missing.has(code)) return;
-      const noise = (rand() * 2 - 1) * (NOISE[code] ?? 0);
-      let value = interp(points, hour) + noise;
-      if (code === "spo2") value = Math.min(100, value);
-      if (code === "urine" || code === "platelets") value = Math.max(0, value);
-      const decimals = METRICS[code].decimals;
-      value = Number(value.toFixed(decimals));
-      observations.push({
-        stayId, code, hour, time: hourToTime(hour),
-        value, unit: METRICS[code].unit, source: "seed",
-      });
-      // 舒张压由 MAP 与收缩压推导：DBP ≈ (3×MAP − SBP) / 2
-      if (code === "map") {
-        const sbpPoints = profile.traj.sbp;
-        if (sbpPoints) {
-          const sbp = interp(sbpPoints, hour);
-          observations.push({
-            stayId, code: "dbp", hour, time: hourToTime(hour),
-            value: Math.round((3 * value - sbp) / 2), unit: "mmHg", source: "seed",
-          });
-        }
-      }
-    };
-
-    for (let hour = 0; hour < WINDOW_HOURS; hour++) {
-      for (const code of HOURLY) push(code, hour);
-      if (hour % 2 === 0) push("gcs", hour);
-      if (hour % 6 === 0) for (const code of LABS) push(code, hour);
-    }
-    // 末次检验补到第 47 小时，保证「当前值」新鲜
-    for (const code of LABS) push(code, WINDOW_HOURS - 1);
+    emitObservations({
+      observations, stayId, traj: profile.traj, hours: WINDOW_HOURS,
+      rand: mulberry32(20261225 + idx * 7919),
+      timeOfHour: hourToTime,
+      missing: new Set(profile.missingMetrics ?? []),
+    });
 
     profile.interventions.forEach((item, i) => {
       interventions.push({ ...item, id: `${stayId}-iv${i + 1}`, stayId });
     });
   });
+
+  // 历史 stay：独立 PRNG/轨迹/干预，hour 为该 stay 入科后小时，
+  // time 为历史绝对时间；dischargeTime 非空 => 不占当前床位。
+  for (const spec of HISTORICAL_SPECS) {
+    const profile = PROFILES[spec.patientIndex];
+    const patientId = `p${String(spec.patientIndex + 1).padStart(2, "0")}`;
+    const currentAdmit = new Date(ANCHOR_TIME).getTime() - profile.priorDays * 86400_000;
+    const admit = currentAdmit - spec.admitDaysBeforeCurrent * 86400_000;
+    stays.push({
+      id: spec.stayId, patientId, bed: spec.bed,
+      archetype: `历史住院：${spec.diagnosis}`,
+      admitTime: new Date(admit).toISOString(),
+      dischargeTime: new Date(admit + spec.hours * 3600_000).toISOString(),
+    });
+    emitObservations({
+      observations, stayId: spec.stayId, traj: spec.traj, hours: spec.hours,
+      rand: mulberry32(20261101 + spec.patientIndex * 104729),
+      timeOfHour: (hour) => new Date(admit + hour * 3600_000).toISOString(),
+      missing: new Set(),
+    });
+    spec.interventions.forEach((item, i) => {
+      interventions.push({ ...item, id: `${spec.stayId}-iv${i + 1}`, stayId: spec.stayId });
+    });
+  }
 
   return { patients, stays, observations, interventions };
 }

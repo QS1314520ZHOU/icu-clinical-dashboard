@@ -17,9 +17,10 @@ import {
 } from "./clinical-panels";
 import type { PatientBundle } from "@/lib/platform-data";
 import {
-  LAB_CATEGORIES, classifySepsisStatus, isAbnormal,
+  LAB_CATEGORIES, SEPSIS_STATUS_LABEL, classifySepsisStatus, isAbnormal,
   lactateClearance, type LabCategory,
 } from "@/lib/workspace-data";
+import { buildPrintReport } from "@/lib/print-report";
 import { findInfectionEpisodes } from "@/lib/infection";
 import {
   ALERT_STATUS_LABEL, METRICS, type MetricCode,
@@ -76,7 +77,10 @@ export default function PatientWorkspace({
     sofaComplete: snapshot.sofa.complete,
     missing: [...snapshot.sepsis.missing, ...snapshot.sofa.missingOrgans],
     earlyWarningLevel: snapshot.earlyWarning.level,
-    backendSepsis: detail.backendAssessment ? detail.backendAssessment.sepsis : undefined,
+    // 真实历史 stay 无后端评估（不调用当前评估接口），按数据不足不冒充
+    backendSepsis: detail.backendAssessment
+      ? detail.backendAssessment.sepsis
+      : (!demo && detail.isHistorical ? null : undefined),
   });
 
   const selectTab = (next: TabId) => {
@@ -108,17 +112,35 @@ export default function PatientWorkspace({
   if ((snapshot.latest.urine ?? 99) < 30) reviewItems.push("尿量 <30 mL/h，需复核肾灌注与容量状态");
   if (workspace.exams.some((e) => e.status === "待回报")) reviewItems.push("培养结果待回报，需追踪并复核抗感染方案");
   const pendingAlerts = detail.alerts.filter((a) => a.status === "pending");
-  if (pendingAlerts.length) reviewItems.push(`${pendingAlerts.length} 条预警未处理，需在预警中心处置`);
+  if (pendingAlerts.length) {
+    reviewItems.push(detail.isHistorical
+      ? `${pendingAlerts.length} 条历史预警未处置（记录）`
+      : `${pendingAlerts.length} 条预警未处理，需在预警中心处置`);
+  }
   if (snapshot.staleMetrics.length) {
     reviewItems.push(`观测过期按缺失处理：${snapshot.staleMetrics.map((c) => METRICS[c].label).join("、")}`);
   }
+
+  const sortedStays = [...detail.stays].sort((a, b) => {
+    const aCurrent = !a.dischargeTime ? 0 : 1;
+    const bCurrent = !b.dischargeTime ? 0 : 1;
+    if (aCurrent !== bCurrent) return aCurrent - bCurrent;
+    return (b.admitTime ? new Date(b.admitTime).getTime() : -Infinity)
+      - (a.admitTime ? new Date(a.admitTime).getTime() : -Infinity);
+  });
+  const printReport = buildPrintReport({
+    mode, patient, stay, snapshot,
+    series: detail.series, alerts: detail.alerts,
+    sepsisStatusLabel: SEPSIS_STATUS_LABEL[sepsisStatus.status],
+  });
 
   const labItems = workspace.labs.filter((l) => l.category === labCategory);
   const selectedLab = workspace.labs.find((l) => l.code === labCode) ?? labItems[0];
   const jointLab = workspace.labs.find((l) => l.code === jointCode);
 
   return (
-    <div className="space-y-3">
+    <>
+    <div className="screen-only space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <Link href="/" className="text-[13px] font-semibold text-host-blue hover:underline">← 总览</Link>
@@ -135,6 +157,11 @@ export default function PatientWorkspace({
               DEMO 演示数据
             </span>
           )}
+          {detail.isHistorical && (
+            <span className="border border-[#b9cde8] bg-[#e8f1fd] px-1.5 text-[12px] font-semibold leading-5 text-[#1558b0]">
+              历史住院（已出科）
+            </span>
+          )}
           <span className="ml-auto text-[13px] text-host-muted tabular-nums">
             SOFA <strong className="text-[16px] text-host-text">
               {snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}`}
@@ -142,32 +169,47 @@ export default function PatientWorkspace({
             {" · "}qSOFA <strong className="text-[16px] text-host-text">{snapshot.qsofa.total}</strong>
             {" · "}截面 {formatDateTime(snapshot.asOf ?? snapshot.time)}
           </span>
+          <button type="button" className="btn btn-ghost" onClick={() => window.print()}>
+            打印报告
+          </button>
         </div>
         <div className="flex flex-wrap gap-x-5 gap-y-1 pt-2 text-[13px] text-host-muted tabular-nums">
           <span>住院号：{patient.admissionNo ?? patient.mrn ?? "未知"}</span>
           <span>医疗组：{patient.medicalGroup ?? "未知"}</span>
           <span>责任医生：{patient.bedDoctor ?? "未知"}</span>
           <span>入科：{stay.admitTime ? formatDateTime(stay.admitTime) : "入科时间未知"}</span>
+          {stay.dischargeTime && <span>出科：{formatDateTime(stay.dischargeTime)}</span>}
           <span>评分窗：{snapshot.window}</span>
         </div>
-        <div className="mt-2 border-t border-[#e3ecf8] pt-2 text-[12.5px] text-host-muted">
-          <span className="font-semibold">入科记录：</span>
-          {detail.stays.map((s) => (
-            <span key={s.id} className="ml-3 tabular-nums">
-              {s.id === stay.id ? "本次" : "历史"} {s.bed || "床位未知"} ·
-              入科 {s.admitTime ? formatDateTime(s.admitTime) : "未知"}
-              {s.dischargeTime ? ` · 出科 ${formatDateTime(s.dischargeTime)}` : " · 在科"}
-              {s.externalStayId ? ` · 就诊标识 ${s.externalStayId}` : ""}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#e3ecf8] pt-2 text-[12.5px]">
+          <span className="font-semibold text-host-muted">住院记录</span>
+          {sortedStays.map((s) => {
+            const historical = Boolean(s.dischargeTime);
+            const diagnosis = s.archetype?.startsWith("历史住院：")
+              ? s.archetype.replace("历史住院：", "") : null;
+            return (
+              <Link
+                key={s.id}
+                href={`/patients/${encodeURIComponent(patient.id)}?stay=${encodeURIComponent(s.id)}&tab=${tab}`}
+                className={`chip-btn tabular-nums ${s.id === stay.id ? "active" : ""}`}
+                aria-current={s.id === stay.id ? "page" : undefined}
+              >
+                {historical ? "历史" : "当前"} {s.bed || "床位未知"} · 入科{" "}
+                {s.admitTime ? formatDateTime(s.admitTime) : "未知"}
+                {historical
+                  ? ` · 出科 ${formatDateTime(s.dischargeTime)}`
+                  : " · 在科"}
+                {diagnosis ? ` · ${diagnosis}` : ""}
+              </Link>
+            );
+          })}
+          {detail.stays.length === 1 && detail.historyCapability.supported && (
+            <span className="text-host-muted">无其他入科记录</span>
+          )}
+          {!detail.historyCapability.supported && (
+            <span className="text-risk-warn">
+              {detail.historyCapability.reason ?? "真实接口暂不支持历史住院"}
             </span>
-          ))}
-          {workspace.priorStays.map((s) => (
-            <span key={s.id} className="ml-3 tabular-nums" title={s.note}>
-              历史 {s.bed} · 入科 {formatDateTime(s.admitTime)} · 出科 {formatDateTime(s.dischargeTime)}
-              （{s.diagnosis}，DEMO）
-            </span>
-          ))}
-          {detail.stays.length === 1 && workspace.priorStays.length === 0 && (
-            <span className="ml-3">无其他入科记录</span>
           )}
         </div>
       </div>
@@ -200,7 +242,46 @@ export default function PatientWorkspace({
         </div>
       </div>
     </div>
+    {printSection()}
+    </>
   );
+
+  function printSection() {
+    const table = (rows: { label: string; value: string; status?: string }[]) => (
+      <table>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.label}>
+              <th>{row.label}</th>
+              <td>{row.value}</td>
+              {row.status !== undefined && <td>{row.status}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+    return (
+      <div className="print-only print-report" aria-hidden="true">
+        <div className="print-header">
+          <span>{printReport.header}</span>
+          <span>{demo ? "DEMO" : "真实接口数据"}</span>
+        </div>
+        <h1>{printReport.title}</h1>
+        <section><h2>基本信息</h2>{table(printReport.basic)}</section>
+        <section><h2>重要生命体征（评估截面）</h2>{table(printReport.vitals)}</section>
+        <section><h2>检验趋势摘要（本住院记录）</h2>{table(printReport.labs)}</section>
+        <section><h2>器官评估（SOFA 子项）</h2>{table(printReport.organs)}</section>
+        <section>
+          <h2>脓毒症评估</h2>
+          {printReport.sepsis.map((line, i) => <div key={i}>{line}</div>)}
+        </section>
+        <section><h2>预警记录（本住院记录）</h2>{table(printReport.alerts)}</section>
+        <div className="print-footer">
+          {printReport.footer.map((line, i) => <div key={i}>{line}</div>)}
+        </div>
+      </div>
+    );
+  }
 
   function renderTab() {
     switch (tab) {

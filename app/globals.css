@@ -130,3 +130,96 @@ input[type="text"]:focus, input[type="search"]:focus, select:focus {
   color: #fff;
   font-weight: 600;
 }
+
+/* 图表 Tooltip（悬停/键盘聚焦数据点） */
+.chart-wrap {
+  position: relative;
+  outline: none;
+}
+.chart-wrap:focus-visible {
+  outline: 2px solid #2f8bff;
+  outline-offset: 1px;
+}
+.chart-tooltip {
+  position: absolute;
+  z-index: 20;
+  transform: translate(-50%, calc(-100% - 8px));
+  min-width: 150px;
+  max-width: 240px;
+  padding: 6px 8px;
+  border: 1px solid #b9cde8;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(31, 42, 58, 0.16);
+  font-size: 12px;
+  line-height: 1.55;
+  color: #1f2a3a;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.chart-tooltip.abnormal {
+  border-color: #d97706;
+  background: #fdfaf3;
+}
+.chart-tooltip.abnormal > div:first-child {
+  color: #b45309;
+}
+
+/* 打印专用区：屏幕隐藏，打印显示 */
+.print-only { display: none; }
+
+@media print {
+  @page { margin: 14mm 12mm; }
+  body { background: #fff; font-size: 12.5px; }
+  /* 隐藏顶栏/页脚/导航/按钮/筛选控件 */
+  body > header,
+  body > footer,
+  nav,
+  button,
+  select,
+  input,
+  .screen-only,
+  .chart-tooltip {
+    display: none !important;
+  }
+  main { max-width: none !important; padding: 0 !important; }
+  .print-only { display: block; }
+  .print-report h1 { font-size: 18px; font-weight: 700; margin: 4px 0 2px; }
+  .print-report h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 14px 0 6px;
+    padding-left: 6px;
+    border-left: 3px solid #1e6fd9;
+    break-after: avoid;
+  }
+  .print-report .print-header {
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 2px solid #1e6fd9;
+    padding-bottom: 6px;
+    font-weight: 600;
+  }
+  .print-report table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .print-report th,
+  .print-report td {
+    border: 1px solid #d3e0f0;
+    padding: 4px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .print-report th { background: #e8f1fd; font-weight: 600; white-space: nowrap; }
+  .print-report tr { break-inside: avoid; }
+  .print-report section { break-inside: avoid; }
+  .print-report .print-footer {
+    margin-top: 16px;
+    border-top: 1px solid #d3e0f0;
+    padding-top: 6px;
+    color: #475569;
+    font-size: 12px;
+    line-height: 1.7;
+  }
+}

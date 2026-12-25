@@ -11,7 +11,7 @@
  * - 缺失不伪造：关键输入缺失的任务等级为 insufficient（数据不足），
  *   不显示「稳定」；完整性按任务所需输入逐项计数。
  */
-import type { MetricCode, RiskLevel } from "./types";
+import type { MetricCode, ModelStatus, RiskLevel } from "./types";
 import { METRICS } from "./types";
 
 export type RiskTaskCode =
@@ -545,5 +545,85 @@ export function riskInputFromSnapshot(args: {
     urineCoverageHours: s.urineCoverageHours,
     onVasopressor: active(["norepinephrine", "epinephrine", "dopamine", "dobutamine"]),
     ventilated: active(["ventilation"]),
+  };
+}
+
+/**
+ * 风险模型 Provider 统一状态：规则与 ML 分开，未运行不标已启用。
+ * - disabled：ML 模型未启用/后端未返回状态，暂无有效预测；
+ * - not_evaluable：模型或规则已就绪但当前患者数据不足，不可评估（≠稳定）；
+ * - ready：可用（规则恒为趋势规则信号，非 ML 预测）；
+ * - failed：模型状态查询/调用失败，明确暴露，不伪装未启用。
+ */
+export type ModelProviderState =
+  | "disabled" | "not_evaluable" | "ready" | "failed";
+
+export interface ModelProviderStatus {
+  kind: "rule" | "ml";
+  state: ModelProviderState;
+  /** 仅 state=ready 为 true；未运行/不可评估/失败恒 false */
+  available: boolean;
+  label: string;
+  detail: string | null;
+  version: string | null;
+}
+
+/** 趋势规则 Provider 状态：数据不足时 not_evaluable，不显示稳定 */
+export function ruleProviderStatus(evaluable = true): ModelProviderStatus {
+  return evaluable
+    ? {
+      kind: "rule", state: "ready", available: true,
+      label: "趋势规则评估可用（非机器学习模型）", detail: null, version: null,
+    }
+    : {
+      kind: "rule", state: "not_evaluable", available: false,
+      label: "数据不足，规则不可评估", detail: "关键输入缺失，不显示稳定",
+      version: null,
+    };
+}
+
+/** 七任务是否至少一项可评估（非 insufficient） */
+export function riskTasksEvaluable(tasks: RiskTaskResult[]): boolean {
+  return tasks.some((t) => t.level !== "insufficient");
+}
+
+/**
+ * ML 模型 Provider 状态映射（对齐后端 models/status 的 ModelStatus）：
+ * 查询失败 → failed；未返回/available=false → disabled；
+ * available=true 但当前患者不可评估 → not_evaluable；其余 ready。
+ */
+export function mlModelProviderStatus(input: {
+  modelStatus?: ModelStatus | null;
+  error?: unknown;
+  evaluable?: boolean;
+}): ModelProviderStatus {
+  if (input.error !== undefined && input.error !== null) {
+    return {
+      kind: "ml", state: "failed", available: false,
+      label: "模型状态查询失败",
+      detail: input.error instanceof Error ? input.error.message : "未知错误",
+      version: input.modelStatus?.version ?? null,
+    };
+  }
+  const status = input.modelStatus;
+  if (!status || !status.available) {
+    return {
+      kind: "ml", state: "disabled", available: false,
+      label: "模型未启用，暂无有效预测",
+      detail: status?.detail ?? (status ? status.label : "后端未返回模型状态"),
+      version: status?.version ?? null,
+    };
+  }
+  if (input.evaluable === false) {
+    return {
+      kind: "ml", state: "not_evaluable", available: false,
+      label: "模型已启用但当前患者数据不足，不可评估",
+      detail: status.detail, version: status.version,
+    };
+  }
+  return {
+    kind: "ml", state: "ready", available: true,
+    label: status.label || "模型可用",
+    detail: status.detail, version: status.version,
   };
 }

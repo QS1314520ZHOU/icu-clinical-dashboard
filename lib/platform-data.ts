@@ -36,6 +36,7 @@ export async function loadSelected(patientIdParam?: string) {
       series: detail.series,
       interventions: detail.interventions,
       latestHour: detail.snapshot.hour,
+      stays: detail.stays,
     })
     : null;
   return {
@@ -45,10 +46,13 @@ export async function loadSelected(patientIdParam?: string) {
   };
 }
 
-export async function loadPatient(patientId: string) {
+export async function loadPatient(patientId: string, stayId?: string) {
   const adapter = getAdapter();
   const maxHour = await adapter.maxHour();
-  const detail = await adapter.getPatientDetail(patientId);
+  // 指定 stay 不属于该患者时 detail 为 null，页面 404，禁止静默换当前 stay
+  const detail = await adapter.getPatientDetail(
+    patientId, stayId ? { stayId } : undefined,
+  );
   if (!detail) return null;
   // 模式以 DATA_MODE 为准（适配器已按模式隔离，invalid 时上方已抛错）
   const mode = dataMode() === "real" ? "real" as const : "demo" as const;
@@ -59,6 +63,7 @@ export async function loadPatient(patientId: string) {
     series: detail.series,
     interventions: detail.interventions,
     latestHour: detail.snapshot.hour,
+    stays: detail.stays,
   });
   return { detail, workspace, mode, maxHour, agent: agentStatus() };
 }

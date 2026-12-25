@@ -27,7 +27,7 @@ import {
   MongoMirrorError, mirrorAlertDisposition, mirrorAuthoritativeAlerts,
 } from "../mongo-repository";
 import { createHash } from "node:crypto";
-import { stableHash } from "../identity";
+import { pickCurrentStay, stableHash } from "../identity";
 import type { Alert, AlertStatus, BackendAssessment, ModelStatus } from "../types";
 import {
   buildDataQualityReport, type DataQualityReport,
@@ -79,11 +79,12 @@ export interface ClinicalDataAdapter {
   status(): Promise<DatasourceStatus>;
   getOverview(point?: number | { asOf: Date }): Promise<OverviewResult>;
   getPatientDetail(
-    patientId: string, point?: number | { asOf: Date },
+    patientId: string,
+    point?: number | { hour?: number; asOf?: Date; stayId?: string },
   ): Promise<ReturnType<typeof getPatientDetail>>;
   getObservations(patientId: string, query: {
     code?: string; from?: number; to?: number; granularity?: Granularity;
-    fromTime?: Date; toTime?: Date;
+    fromTime?: Date; toTime?: Date; stayId?: string;
   }): Promise<ReturnType<typeof observationsFromEngine>>;
   getAlerts(filter: { status?: string; level?: string; asOf?: Date }): Promise<Alert[]>;
   updateAlertStatus(id: string, status: AlertStatus, actor: string, reason?: string): Promise<Alert | null>;
@@ -138,22 +139,32 @@ class DemoAdapter implements ClinicalDataAdapter {
       datasource: await this.status(),
     };
   }
-  async getPatientDetail(patientId: string, point: number | { asOf: Date } = LATEST_HOUR) {
+  async getPatientDetail(
+    patientId: string,
+    point?: number | { hour?: number; asOf?: Date; stayId?: string },
+  ) {
     await this.ensure();
-    const { detailFromEngine, demoEngine, getAlerts: demoAlerts } =
+    const { detailFromEngine, demoEngine, allDemoAlerts } =
       await import("../repository");
-    return detailFromEngine(demoEngine(), demoAlerts(), patientId, point);
+    // 指定 stay 且未给截面时由仓储取该 stay 末次观测小时，不套当前 LATEST
+    const resolved = point ?? LATEST_HOUR;
+    return detailFromEngine(
+      demoEngine(), allDemoAlerts(), patientId, resolved,
+      { historySupported: true },
+    );
   }
   async getObservations(patientId: string, query: {
     code?: string; from?: number; to?: number; granularity?: Granularity;
-    fromTime?: Date; toTime?: Date;
+    fromTime?: Date; toTime?: Date; stayId?: string;
   }) {
     await this.ensure();
     const { observationsFromEngine, demoEngine } = await import("../repository");
     return observationsFromEngine(
       demoEngine(), patientId, query.code, query.from ?? 0,
-      query.to ?? LATEST_HOUR, query.granularity ?? "hour",
+      query.to ?? (query.stayId ? undefined : LATEST_HOUR),
+      query.granularity ?? "hour",
       { fromTime: query.fromTime, toTime: query.toTime },
+      query.stayId,
     );
   }
   async getAlerts(filter: { status?: string; level?: string; asOf?: Date }) {
@@ -410,13 +421,29 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     };
   }
 
-  async getPatientDetail(patientId: string, point?: number | { asOf: Date }) {
+  async getPatientDetail(
+    patientId: string,
+    point?: number | { hour?: number; asOf?: Date; stayId?: string },
+  ) {
     const { engine, alerts } = await this.loadEngine();
+    const stayId = typeof point === "object" ? point.stayId : undefined;
+    // 上游 dataset 无任何已出科 stay 时明确标记不支持历史住院，不伪造；
+    // 指定历史 stay 且未给截面时取该 stay 末次观测，不套当前 asOf。
+    const historySupported = engine.dataset.stays.some((s) => s.dischargeTime);
+    const resolved = point === undefined
+      ? { asOf: new Date() }
+      : stayId && point !== undefined && typeof point === "object"
+        && point.asOf === undefined && point.hour === undefined
+        ? { stayId }
+        : point;
     const detail = detailFromEngine(
-      engine, alerts, patientId, point ?? { asOf: new Date() },
+      engine, alerts, patientId, resolved, { historySupported },
     );
     if (detail && clinicalApiKind() === "sepsis-java") {
-      detail.backendAssessment = await this.getBackendAssessment(patientId);
+      // 后端评估只对应当前 stay；历史 stay 不调用（接口有落盘副作用且会串数据）
+      detail.backendAssessment = detail.isHistorical
+        ? detail.backendAssessment
+        : await this.getBackendAssessment(patientId);
       detail.modelStatus = engine.dataset.modelStatus ?? null;
     }
     return detail;
@@ -429,7 +456,9 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
    */
   async getBackendAssessment(patientId: string): Promise<BackendAssessment | null> {
     const { engine } = await this.loadEngine();
-    const stay = engine.dataset.stays.find((s) => s.patientId === patientId);
+    const stay = pickCurrentStay(
+      engine.dataset.stays.filter((s) => s.patientId === patientId),
+    );
     if (!stay) return null;
     // 内部 id 反查外部 id：由 stay.externalStayId 与患者映射还原
     const externalPatientId = this.externalIdOf(engine, patientId);
@@ -482,22 +511,28 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
 
   async getObservations(patientId: string, query: {
     code?: string; from?: number; to?: number; granularity?: Granularity;
-    fromTime?: Date; toTime?: Date;
+    fromTime?: Date; toTime?: Date; stayId?: string;
   }) {
     const { engine } = await this.loadEngine();
     return observationsFromEngine(
       engine, patientId, query.code, query.from ?? 0, query.to,
       query.granularity ?? "hour",
       { fromTime: query.fromTime, toTime: query.toTime },
+      query.stayId,
     );
   }
 
   async getAlerts(filter: {
     status?: string; level?: string; asOf?: Date;
   }): Promise<Alert[]> {
-    const { alerts } = await this.loadEngine();
+    const { engine, alerts } = await this.loadEngine();
+    // 当前预警中心不混历史 stay；stay 不在 dataset 中的后端预警保留待核对
+    const historicalStayIds = new Set(
+      engine.dataset.stays.filter((s) => s.dischargeTime).map((s) => s.id),
+    );
     return alerts.filter(
-      (a) => (!filter.status || a.status === filter.status)
+      (a) => !historicalStayIds.has(a.stayId)
+        && (!filter.status || a.status === filter.status)
         && (!filter.level || a.level === filter.level)
         && (!filter.asOf || (a.time
           && new Date(a.time).getTime() <= filter.asOf.getTime())),

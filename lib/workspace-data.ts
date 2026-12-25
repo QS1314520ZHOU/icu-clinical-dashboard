@@ -16,7 +16,14 @@ import type {
 } from "./types";
 import { METRICS } from "./types";
 
-export interface Point { hour: number; value: number }
+export interface Point {
+  hour: number; value: number;
+  /** 采集绝对时间 ISO（适配层观测带入；派生点可缺省） */
+  time?: string | null;
+  /** 点级来源（seed/real/原文）；缺省用图表级 source */
+  source?: string | null;
+  quality?: string | null;
+}
 export type SeriesMap = Partial<Record<MetricCode, Point[]>>;
 
 export type LabCategory =
@@ -94,9 +101,9 @@ export interface VentSupport {
 export interface PriorStay {
   id: string;
   bed: string | null;
-  admitTime: string;
-  dischargeTime: string;
-  diagnosis: string;
+  admitTime: string | null;
+  dischargeTime: string | null;
+  diagnosis: string | null;
   note: string;
 }
 
@@ -125,6 +132,8 @@ export interface WorkspaceInput {
   interventions: Intervention[];
   /** 当前截面小时（演示 47；真实为快照 hour） */
   latestHour: number;
+  /** 该患者全部住院记录（真实 detail.stays）；priorStays 只由此派生 */
+  stays?: IcuStay[];
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -548,19 +557,24 @@ function buildVent(input: WorkspaceInput): VentSupport {
   };
 }
 
+/**
+ * 历史住院只来自真实 detail.stays（已出科且非当前选中 stay），
+ * 不再按患者 id 派生假历史；无 stays 输入时为空，不编造。
+ */
 function buildPriorStays(input: WorkspaceInput): PriorStay[] {
-  if (input.mode !== "demo" || !input.stay.admitTime) return [];
-  if (!["p04", "p09"].includes(input.patient.id)) return [];
-  const admit = new Date(input.stay.admitTime).getTime();
-  const day = 86400_000;
-  return [{
-    id: `${input.stay.id}-prior`,
-    bed: input.stay.bed,
-    admitTime: new Date(admit - 26 * day).toISOString(),
-    dischargeTime: new Date(admit - 19 * day).toISOString(),
-    diagnosis: input.patient.id === "p04" ? "腹腔感染（首次入科）" : "肺炎（首次入科）",
-    note: "历史入科（DEMO 派生）：不占当前床位，数据不与本次 stay 串联计算",
-  }];
+  return (input.stays ?? [])
+    .filter((s) => s.id !== input.stay.id && s.dischargeTime)
+    .map((s) => ({
+      id: s.id,
+      bed: s.bed,
+      admitTime: s.admitTime,
+      dischargeTime: s.dischargeTime ?? null,
+      diagnosis: s.archetype && s.archetype !== "real"
+        ? s.archetype.replace(/^历史住院：/, "") : null,
+      note: input.mode === "demo"
+        ? "历史住院（DEMO 种子）：不占当前床位，数据不与本次 stay 串联计算"
+        : "历史住院（真实接口）：数据不与本次 stay 串联计算",
+    }));
 }
 
 export function buildWorkspace(input: WorkspaceInput): PatientWorkspace {

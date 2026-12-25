@@ -82,7 +82,8 @@ describe("演示派生数据", () => {
     expect(workspace.medications.some((m) => m.category === "血管活性药")).toBe(true);
     expect(workspace.exams.some((e) => e.category === "培养")).toBe(true);
     expect(workspace.exams.some((e) => e.category === "影像")).toBe(true);
-    expect(workspaceFor("p04", "demo").priorStays).toHaveLength(1);
+    // 历史入科改由 detail.stays 真实选择器承载，workspace 不再派生假 priorStays
+    expect(workspaceFor("p04", "demo").priorStays).toHaveLength(0);
     expect(workspaceFor("p01", "demo").priorStays).toHaveLength(0);
   });
 });

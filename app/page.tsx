@@ -3,7 +3,9 @@ import DataUnavailable from "@/components/DataUnavailable";
 import { getAdapter } from "@/lib/adapters";
 import { DatasourceUnavailableError } from "@/lib/datasource";
 import { computeOverviewStats } from "@/lib/workspace-data";
-import type { DataQualityReport } from "@/lib/data-quality";
+import {
+  dataQualityStateText, type DataQualityReport,
+} from "@/lib/data-quality";
 
 export const dynamic = "force-dynamic";
 
@@ -95,7 +97,7 @@ export default async function OverviewPage() {
             </div>
             {(stats.sofaIncomplete > 0 || (overview.modelStatus && !overview.modelStatus.available)) && (
               <div>
-                {stats.sofaIncomplete > 0 ? `SOFA 不完整 ${stats.sofaIncomplete} 人` : ""}
+                {stats.sofaIncomplete > 0 ? `SOFA 不完整 ${stats.sofaIncomplete} 人（缺失不算正常）` : ""}
                 {stats.sofaIncomplete > 0 && overview.modelStatus && !overview.modelStatus.available ? " · " : ""}
                 {overview.modelStatus && !overview.modelStatus.available ? "模型未启用" : ""}
               </div>
@@ -119,12 +121,8 @@ export default async function OverviewPage() {
           数据质量{overview.datasource.mode === "demo" ? "（DEMO）" : ""}：
         </span>
         {qualityReport
-          ? <span>{qualityReport.label}
-            {qualityReport.issues.length
-              ? ` · ${qualityReport.issues.slice(0, 3).join("；")}`
-              : " · 无异常"}
-          </span>
-          : <span>未知（暂不可用）</span>}
+          ? <span>{dataQualityStateText(qualityReport)}</span>
+          : <span>未知（暂不可用，不按正常处理）</span>}
       </div>
       <OverviewBoard cards={cards} emptyBeds={stats.emptyBeds} />
     </div>

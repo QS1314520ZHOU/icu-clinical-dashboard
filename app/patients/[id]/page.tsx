@@ -10,13 +10,13 @@ export default async function PatientPage({
   params, searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; stay?: string }>;
 }) {
   const { id } = await params;
-  const { tab } = await searchParams;
+  const { tab, stay } = await searchParams;
   let bundle;
   try {
-    bundle = await loadPatient(id);
+    bundle = await loadPatient(id, stay || undefined);
   } catch (error) {
     if (error instanceof DatasourceUnavailableError) {
       return <DataUnavailable status={error.status} />;

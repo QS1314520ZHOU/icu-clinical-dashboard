@@ -45,6 +45,19 @@ function getStore(): DemoStore {
       ventilationKnown: true,
     });
     const generated = engine.buildAlerts(LATEST_HOUR);
+    // 历史 stay 预警时间按该 stay 入科时刻换算（引擎锚点时间为当前窗，
+    // 直接用会把历史预警标成当前日期）；hour 仍为该 stay 入科后小时。
+    const stayById = new Map(seed.stays.map((stay) => [stay.id, stay]));
+    for (const alert of generated) {
+      const stay = stayById.get(alert.stayId);
+      if (stay?.dischargeTime && stay.admitTime) {
+        const admit = new Date(stay.admitTime).getTime();
+        alert.time = new Date(admit + alert.hour * 3600_000).toISOString();
+        alert.history?.forEach((h) => {
+          h.time = new Date(admit + h.hour * 3600_000).toISOString();
+        });
+      }
+    }
     // 配置 Mongo 时不叠加本地文件状态，避免双权威；由 ensureDemoPersistence 同步。
     const alerts = mongoConfigured() ? generated : applyPersistedAlertState(generated);
     globalThis.__icuDemoStore = { engine, alerts };
@@ -161,27 +174,74 @@ export function getOverview(hour: number = LATEST_HOUR) {
   return overviewFromEngine(store.engine, store.alerts, Math.max(0, Math.min(LATEST_HOUR, hour)));
 }
 
+export interface DetailOptions {
+  /** 指定住院记录；必须属于该患者，否则返回 null（禁止静默换 stay） */
+  stayId?: string;
+  /** 上游是否支持历史住院（真实适配器按 dataset 判定）；缺省视为支持 */
+  historySupported?: boolean;
+}
+
+export type DetailPoint =
+  | number
+  | { hour?: number; asOf?: Date; stayId?: string }
+  | undefined;
+
 export function detailFromEngine(
   engine: ClinicalEngine, alerts: Alert[], patientId: string,
-  point: SnapshotPoint | number,
+  point?: DetailPoint, opts?: DetailOptions,
 ) {
   const patient = engine.dataset.patients.find((p) => p.id === patientId);
   if (!patient) return null;
   const stays = engine.dataset.stays.filter((s) => s.patientId === patientId);
-  const stay = pickCurrentStay(stays);
+  const stayId = opts?.stayId
+    ?? (typeof point === "object" ? point.stayId : undefined);
+  const stay = stayId
+    ? stays.find((s) => s.id === stayId) ?? null
+    : pickCurrentStay(stays);
   if (!stay) return null;
-  const asOf = typeof point === "object" && "asOf" in point ? point.asOf : null;
-  const hour = asOf ? engine.hourAtAsOf(stay, asOf)
-    : typeof point === "number" ? point
-      : "hour" in point ? point.hour : 0;
-  const snapshot = asOf
+  const historical = Boolean(stay.dischargeTime);
+  const stayObs = engine.observationsOf(stay.id);
+  const lastObsHour = stayObs.length
+    ? Math.max(...stayObs.map((o) => o.hour)) : null;
+  const asOf = typeof point === "object" ? point.asOf ?? null : null;
+  // 历史 stay 截面取该 stay 末次观测小时（或显式更早截面），
+  // 不取当前 LATEST_HOUR，避免历史观测全过期误判为缺失；
+  // hour 口径始终为该 stay 内部小时，snapshot 不跨 stay 计算。
+  let hour: number;
+  if (asOf) {
+    hour = historical && stay.admitTime
+      ? Math.floor((asOf.getTime() - new Date(stay.admitTime).getTime()) / 3600_000)
+      : engine.hourAtAsOf(stay, asOf);
+  } else if (typeof point === "number") {
+    hour = point;
+  } else if (typeof point === "object" && typeof point.hour === "number") {
+    hour = point.hour;
+  } else {
+    hour = lastObsHour ?? 0;
+  }
+  hour = Math.max(0, hour);
+  if (historical && lastObsHour !== null) hour = Math.min(hour, lastObsHour);
+  let snapshot = asOf && !historical
     ? engine.snapshotAtAsOf(stay, asOf)
     : engine.snapshotAt(stay, hour);
-  const series: Partial<Record<MetricCode, { hour: number; value: number }[]>> = {};
+  if (historical && stay.admitTime) {
+    // 引擎锚点时间为当前窗，历史截面时间按入科时刻 + 入科后小时换算
+    snapshot = {
+      ...snapshot,
+      time: new Date(new Date(stay.admitTime).getTime() + hour * 3600_000).toISOString(),
+      ...(asOf ? { asOf: asOf.toISOString() } : {}),
+    };
+  }
+  const series: Partial<Record<MetricCode, {
+    hour: number; value: number; time: string; source: string; quality: string;
+  }[]>> = {};
   (Object.keys(METRICS) as MetricCode[]).forEach((code) => {
-    series[code] = engine.observationsOf(stay.id)
+    series[code] = stayObs
       .filter((o) => o.code === code && o.hour <= hour)
-      .map((o) => ({ hour: o.hour, value: o.value }));
+      .map((o) => ({
+        hour: o.hour, value: o.value, time: o.time,
+        source: o.source, quality: o.quality ?? "ok",
+      }));
   });
   const scoreHistory = [];
   const historyFrom = Math.min(hour, Math.max(hour - 96, stay.admitTime || engine.dataset.anchorTime ? 0 : hour - 96));
@@ -195,25 +255,44 @@ export function detailFromEngine(
       ) as Record<string, number | null>,
     });
   }
+  const historySupported = opts?.historySupported ?? true;
   return {
     patient, stay, stays, snapshot, series, scoreHistory,
+    isHistorical: historical,
+    historyCapability: {
+      supported: historySupported,
+      reason: historySupported ? null : "真实接口暂不支持历史住院",
+    },
     asOf: asOf ? asOf.toISOString() : null,
+    // 后端评估只匹配同一 stay；无 stayId 的评估仅归当前 stay，历史不串
     backendAssessment: engine.dataset.backendAssessments
-      ?.find((a) => a.patientId === patientId) ?? null,
+      ?.find((a) => a.patientId === patientId
+        && (a.stayId === stay.id || (!a.stayId && !historical))) ?? null,
     modelStatus: engine.dataset.modelStatus ?? null,
     dataQuality: engine.dataset.dataQuality ?? null,
-    // 历史截面不泄漏未来干预/预警
+    // 历史截面不泄漏未来干预/预警；全部按 stay 过滤
     interventions: engine.interventionsOf(stay.id)
       .filter((i) => i.startHour <= hour),
-    alerts: alerts.filter((a) => a.stayId === stay.id && (asOf
-      ? a.time && new Date(a.time).getTime() <= asOf.getTime()
-      : a.hour <= hour)),
+    alerts: alerts.filter((a) => a.stayId === stay.id && (historical
+      ? a.hour <= hour
+      : asOf
+        ? a.time && new Date(a.time).getTime() <= asOf.getTime()
+        : a.hour <= hour)),
   };
 }
 
-export function getPatientDetail(patientId: string, hour: number = LATEST_HOUR) {
+export function getPatientDetail(
+  patientId: string, point?: DetailPoint, opts?: DetailOptions,
+) {
   const store = getStore();
-  return detailFromEngine(store.engine, store.alerts, patientId, Math.max(0, Math.min(LATEST_HOUR, hour)));
+  const stayId = opts?.stayId
+    ?? (typeof point === "object" ? point.stayId : undefined);
+  const resolved: DetailPoint = point === undefined
+    ? (stayId ? { stayId } : LATEST_HOUR)
+    : typeof point === "number"
+      ? Math.max(0, Math.min(LATEST_HOUR, point))
+      : point;
+  return detailFromEngine(store.engine, store.alerts, patientId, resolved, opts);
 }
 
 export type Granularity = "hour" | "2h" | "6h";
@@ -222,13 +301,16 @@ export function observationsFromEngine(
   engine: ClinicalEngine, patientId: string,
   code?: string, from = 0, to?: number, granularity: Granularity = "hour",
   timeRange?: { fromTime?: Date; toTime?: Date },
+  stayId?: string,
 ) {
-  const stay = pickCurrentStay(
-    engine.dataset.stays.filter((s) => s.patientId === patientId),
-  );
+  const patientStays = engine.dataset.stays.filter((s) => s.patientId === patientId);
+  const stay = stayId
+    ? patientStays.find((s) => s.id === stayId) ?? null
+    : pickCurrentStay(patientStays);
   if (!stay) return null;
-  const toHour = to ?? engine.maxHour();
-  let list = engine.observationsOf(stay.id)
+  const stayObs = engine.observationsOf(stay.id);
+  const toHour = to ?? (stayObs.length ? Math.max(...stayObs.map((o) => o.hour)) : 0);
+  let list = stayObs
     .filter((o) => o.hour >= from && o.hour <= toHour && (!code || o.code === code))
     .filter((o) => !timeRange?.fromTime
       || new Date(o.time).getTime() >= timeRange.fromTime.getTime())
@@ -247,17 +329,26 @@ export function observationsFromEngine(
 }
 
 export function getObservations(
-  patientId: string, code?: string, from = 0, to = LATEST_HOUR,
-  granularity: Granularity = "hour",
+  patientId: string, code?: string, from = 0, to?: number,
+  granularity: Granularity = "hour", stayId?: string,
 ) {
-  return observationsFromEngine(getStore().engine, patientId, code, from, to, granularity);
+  return observationsFromEngine(
+    getStore().engine, patientId, code, from, to, granularity, undefined, stayId,
+  );
 }
 
-export function getScores(patientId: string, hour: number = LATEST_HOUR) {
-  const detail = getPatientDetail(patientId, hour);
+export function getScores(
+  patientId: string, hour?: number, stayId?: string,
+) {
+  const detail = getPatientDetail(
+    patientId, hour === undefined && stayId ? { stayId } : hour ?? LATEST_HOUR,
+    stayId ? { stayId } : undefined,
+  );
   if (!detail) return null;
   return {
-    patientId, hour, time: detail.snapshot.time, window: detail.snapshot.window,
+    patientId, stayId: detail.stay.id, isHistorical: detail.isHistorical,
+    historyCapability: detail.historyCapability,
+    hour: detail.snapshot.hour, time: detail.snapshot.time, window: detail.snapshot.window,
     sofa: detail.snapshot.sofa, qsofa: detail.snapshot.qsofa,
     sepsis: detail.snapshot.sepsis,
     earlyWarning: detail.snapshot.earlyWarning,
@@ -274,10 +365,21 @@ export function getScores(patientId: string, hour: number = LATEST_HOUR) {
   };
 }
 
+/** 当前预警中心口径：只含当前在科 stay，历史 stay 预警不混入。 */
 export function getAlerts(status?: string, level?: string): Alert[] {
-  return getStore().alerts.filter(
-    (a) => (!status || a.status === status) && (!level || a.level === level),
+  const store = getStore();
+  const currentStayIds = new Set(
+    store.engine.dataset.stays.filter((s) => !s.dischargeTime).map((s) => s.id),
   );
+  return store.alerts.filter(
+    (a) => currentStayIds.has(a.stayId)
+      && (!status || a.status === status) && (!level || a.level === level),
+  );
+}
+
+/** 全部演示预警（含历史 stay），供患者详情按 stay 过滤使用。 */
+export function allDemoAlerts(): Alert[] {
+  return getStore().alerts;
 }
 
 export function updateAlertStatus(id: string, status: AlertStatus, handledBy = "演示用户", reason?: string): Alert | null {

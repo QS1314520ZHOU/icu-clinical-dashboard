@@ -117,7 +117,7 @@ export function buildAiSections(input: AiWorkspaceInput): AiSection[] {
 
   // 病情摘要
   sections.push(section("summary", "病情摘要", [
-    `${input.bed} ${input.patientName}，${input.age === null ? "年龄未知" : `${input.age} 岁`}，${input.sex}，`
+    `${input.bed ?? "床位未知"} ${input.patientName ?? "姓名未知"}，${input.age === null ? "年龄未知" : `${input.age} 岁`}，${input.sex}，`
       + `诊断：${input.diagnosis || "未知"}，医疗组：${input.medicalGroup ?? "未知"}。`,
     `当前综合风险${RISK_LABEL[input.risk]}（${input.riskReasons.join("；") || "无额外依据"}）。`,
     `SOFA ${input.sofa.complete ? input.sofa.total : `≥${input.sofa.total}（不完整）`}，qSOFA ${input.qsofa.total}。`,
@@ -232,7 +232,7 @@ export function buildAiSections(input: AiWorkspaceInput): AiSection[] {
 
   // SBAR（R 只写人工复核事项，不自动医嘱）
   sections.push(section("sbar", "SBAR 交班（规则草稿）", [
-    `S（现状）：${input.bed} ${input.patientName}，${input.diagnosis || "诊断未知"}，综合风险${RISK_LABEL[input.risk]}，SOFA ${input.sofa.complete ? input.sofa.total : `≥${input.sofa.total}`}。`,
+    `S（现状）：${input.bed ?? "床位未知"} ${input.patientName ?? "姓名未知"}，${input.diagnosis || "诊断未知"}，综合风险${RISK_LABEL[input.risk]}，SOFA ${input.sofa.complete ? input.sofa.total : `≥${input.sofa.total}`}。`,
     `B（背景）：${input.medicalGroup ?? "医疗组未知"}；${input.infectionPaired ? "疑似感染已配对" : "无配对疑似感染事件"}；在用药 ${input.medications.length} 项（${input.medications.slice(0, 5).map((m) => m.name).join("、") || "无记录"}）。`,
     `A（评估）：${val(input, "map")}，${val(input, "lactate")}，${val(input, "spo2")}，${val(input, "urine")}；趋势信号 ${input.earlyWarning.signals.length} 条。`,
     "R（建议）：请责任医护人工复核上述异常与缺失项后决定处置；本草稿不生成医嘱、不替代临床判断。",

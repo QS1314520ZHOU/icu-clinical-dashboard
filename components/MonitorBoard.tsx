@@ -161,7 +161,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
         <section className="panel">
           <h2 className="panel-title">异常事件（近 {range}h）</h2>
           {events.length === 0
-            ? <p className="px-4 py-3 text-[13px] text-host-muted">无异常事件</p>
+            ? <p className="px-4 py-3 text-[13px] text-host-muted">范围内无正常转异常事件（缺失时段不判定）</p>
             : (
               <ul className="divide-y divide-[#e3ecf8]">
                 {events.length > 30 && (

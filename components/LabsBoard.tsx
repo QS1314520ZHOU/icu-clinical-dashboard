@@ -107,7 +107,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
               <LabTable items={visibleItems} ctx={ctx}
                 selectedCode={selected?.code} onSelect={setCode} />
               {onlyAbnormal && visibleItems.length === 0 && (
-                <p className="pt-2 text-[13px] text-host-muted">该分类无异常（缺失不算正常）</p>
+                <p className="pt-2 text-[13px] text-host-muted">该分类无已知异常（缺失不算正常）</p>
               )}
             </div>
             {selected && (

@@ -5,8 +5,10 @@
  * 缺失断线、事件竖线标记。x 轴用数据自身小时域，兼容演示相对小时
  * 与真实模式内部小时；时间文案由调用方通过 formatHour 注入。
  */
+import { useState } from "react";
 import type { Point } from "@/lib/workspace-data";
 import { isAbnormal } from "@/lib/workspace-data";
+import { formatChartTooltip } from "@/lib/chart-tooltip";
 
 export interface SeriesChartProps {
   label: string;
@@ -25,6 +27,7 @@ export default function SeriesChart({
   label, unit, decimals, refRange, points, height = 120,
   eventHours = [], formatHour, source,
 }: SeriesChartProps) {
+  const [active, setActive] = useState<number | null>(null);
   // 非有限点剔除、按小时排序，防 NaN 整图空白与首尾取错
   points = [...points]
     .filter((p) => Number.isFinite(p.hour) && Number.isFinite(p.value))
@@ -71,6 +74,23 @@ export default function SeriesChart({
   }
   const latest = points[points.length - 1];
   const latestAbnormal = isAbnormal(latest.value, refRange);
+  const activePoint = active !== null ? points[active] : null;
+  const tooltip = activePoint
+    ? formatChartTooltip({
+      label, unit, decimals, refRange, point: activePoint, formatHour: fmtHour, source,
+    })
+    : null;
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    setActive((cur) => {
+      const base = cur ?? points.length - 1;
+      if (e.key === "Home") return 0;
+      if (e.key === "End") return points.length - 1;
+      return Math.min(points.length - 1, Math.max(0,
+        base + (e.key === "ArrowRight" ? 1 : -1)));
+    });
+  };
 
   return (
     <figure className="m-0">
@@ -90,7 +110,29 @@ export default function SeriesChart({
           {source ? ` · ${source}` : ""}
         </span>
       </figcaption>
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label={`${label}趋势图`}>
+      <div
+        className="chart-wrap" tabIndex={0} role="img"
+        aria-label={`${label}趋势图，共 ${points.length} 个数据点，左右方向键逐点查看`}
+        onKeyDown={onKeyDown}
+        onFocus={() => setActive((cur) => cur ?? points.length - 1)}
+        onBlur={() => setActive(null)}
+        onMouseLeave={() => setActive(null)}
+      >
+      {tooltip && activePoint && (
+        <div
+          className={`chart-tooltip${tooltip.abnormal ? " abnormal" : ""}`}
+          style={{
+            left: `${Math.min(88, Math.max(12, (x(activePoint.hour) / width) * 100))}%`,
+            top: `${(y(activePoint.value) / height) * 100}%`,
+          }}
+          role="status"
+        >
+          {tooltip.lines.map((line, i) => (
+            <div key={i} className={i === 0 ? "font-semibold" : undefined}>{line}</div>
+          ))}
+        </div>
+      )}
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" aria-hidden="true">
         {refRange && (
           <rect
             x={padL} y={y(refRange[1])} width={innerW}
@@ -127,11 +169,32 @@ export default function SeriesChart({
             points={segment.map((p) => `${x(p.hour)},${y(p.value)}`).join(" ")}
           />
         ))}
-        {points.filter((p) => isAbnormal(p.value, refRange)).map((p, i) => (
-          <circle key={i} cx={x(p.hour)} cy={y(p.value)} r="2.6" fill="#d97706" />
-        ))}
-        <circle cx={x(latest.hour)} cy={y(latest.value)} r="3.2" fill="#1e6fd9" stroke="#fff" strokeWidth="1.2" />
+        {points.map((p, i) => {
+          const abnormal = isAbnormal(p.value, refRange);
+          const isActive = i === active;
+          return (
+            <g key={i}>
+              <circle
+                cx={x(p.hour)} cy={y(p.value)} r="7" fill="transparent"
+                onMouseEnter={() => setActive(i)}
+              >
+                <title>{formatChartTooltip({
+                  label, unit, decimals, refRange, point: p, formatHour: fmtHour, source,
+                }).text}</title>
+              </circle>
+              {(abnormal || isActive || i === points.length - 1) && (
+                <circle
+                  cx={x(p.hour)} cy={y(p.value)}
+                  r={isActive ? 4.2 : abnormal ? 2.6 : 3.2}
+                  fill={abnormal ? "#d97706" : "#1e6fd9"}
+                  stroke="#fff" strokeWidth="1.2" pointerEvents="none"
+                />
+              )}
+            </g>
+          );
+        })}
       </svg>
+      </div>
     </figure>
   );
 }
@@ -148,7 +211,15 @@ export function MultiSeriesChart({ series, formatHour, height = 150 }: {
   formatHour?: (hour: number) => string;
   height?: number;
 }) {
-  const usable = series.filter((s) => s.points.length > 0);
+  const [active, setActive] = useState<{ s: number; p: number } | null>(null);
+  const usable = series
+    .map((s) => ({
+      ...s,
+      points: [...s.points]
+        .filter((pt) => Number.isFinite(pt.hour) && Number.isFinite(pt.value))
+        .sort((a, b) => a.hour - b.hour),
+    }))
+    .filter((s) => s.points.length > 0);
   if (usable.length === 0) {
     return (
       <div className="flex items-center justify-center border border-dashed border-host-border bg-host-row text-[13px] text-host-muted" style={{ height }}>
@@ -163,7 +234,7 @@ export function MultiSeriesChart({ series, formatHour, height = 150 }: {
       : Math.max(...s.points.map((p) => p.value)) || 1;
     return {
       ...s,
-      normPoints: s.points.map((p) => ({ hour: p.hour, value: (p.value / scale) * 100 })),
+      normPoints: s.points.map((p) => ({ hour: p.hour, value: (p.value / scale) * 100, orig: p })),
     };
   });
   const allHours = normalized.flatMap((s) => s.normPoints.map((p) => p.hour));
@@ -176,6 +247,15 @@ export function MultiSeriesChart({ series, formatHour, height = 150 }: {
   const x = (h: number) => padL + ((h - hourMin) / (hourMax - hourMin)) * innerW;
   const y = (v: number) => padT + (1 - v / max) * innerH;
   const fmtHour = formatHour ?? ((h: number) => `${h}h`);
+  const activeSeries = active ? normalized[active.s] : null;
+  const activeNorm = activeSeries && active ? activeSeries.normPoints[active.p] : null;
+  const tooltip = activeSeries && activeNorm
+    ? formatChartTooltip({
+      label: activeSeries.label, unit: activeSeries.unit,
+      decimals: activeSeries.decimals, refRange: activeSeries.refRange,
+      point: activeNorm.orig, formatHour: fmtHour,
+    })
+    : null;
   return (
     <figure className="m-0">
       <figcaption className="mb-1 flex flex-wrap gap-x-4 text-[12.5px]">
@@ -190,6 +270,21 @@ export function MultiSeriesChart({ series, formatHour, height = 150 }: {
         })}
         <span className="text-host-muted">纵轴：参考上限 %</span>
       </figcaption>
+      <div className="chart-wrap" onMouseLeave={() => setActive(null)}>
+      {tooltip && activeNorm && (
+        <div
+          className={`chart-tooltip${tooltip.abnormal ? " abnormal" : ""}`}
+          style={{
+            left: `${Math.min(88, Math.max(12, (x(activeNorm.hour) / width) * 100))}%`,
+            top: `${(y(activeNorm.value) / height) * 100}%`,
+          }}
+          role="status"
+        >
+          {tooltip.lines.map((line, i) => (
+            <div key={i} className={i === 0 ? "font-semibold" : undefined}>{line}</div>
+          ))}
+        </div>
+      )}
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="联合趋势图">
         <line x1={padL} x2={width - padR} y1={y(100)} y2={y(100)} stroke="#d97706" strokeDasharray="4 3" />
         <text x={padL - 5} y={y(100) + 4} textAnchor="end" fontSize="10" fill="#64748c">100%</text>
@@ -199,12 +294,35 @@ export function MultiSeriesChart({ series, formatHour, height = 150 }: {
           </text>
         ))}
         {normalized.map((s, i) => (
-          <polyline
-            key={s.label} fill="none" stroke={colors[i % colors.length]} strokeWidth="1.8"
-            points={s.normPoints.map((p) => `${x(p.hour)},${y(p.value)}`).join(" ")}
-          />
+          <g key={s.label}>
+            <polyline
+              fill="none" stroke={colors[i % colors.length]} strokeWidth="1.8"
+              points={s.normPoints.map((p) => `${x(p.hour)},${y(p.value)}`).join(" ")}
+            />
+            {s.normPoints.map((p, j) => (
+              <g key={j}>
+                <circle
+                  cx={x(p.hour)} cy={y(p.value)} r="7" fill="transparent"
+                  onMouseEnter={() => setActive({ s: i, p: j })}
+                >
+                  <title>{formatChartTooltip({
+                    label: s.label, unit: s.unit, decimals: s.decimals,
+                    refRange: s.refRange, point: p.orig, formatHour: fmtHour,
+                  }).text}</title>
+                </circle>
+                {(active?.s === i && active?.p === j) && (
+                  <circle
+                    cx={x(p.hour)} cy={y(p.value)} r="4.2"
+                    fill={colors[i % colors.length]} stroke="#fff"
+                    strokeWidth="1.2" pointerEvents="none"
+                  />
+                )}
+              </g>
+            ))}
+          </g>
         ))}
       </svg>
+      </div>
     </figure>
   );
 }

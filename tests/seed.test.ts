@@ -9,10 +9,14 @@ describe("种子数据", () => {
   it("12 名患者、48 小时观测齐全", () => {
     const seed = generateSeed();
     expect(seed.patients).toHaveLength(12);
-    expect(seed.stays).toHaveLength(12);
+    // 12 条当前 stay + 3 条历史 stay（p04/p09/p12 多次入科）
+    expect(seed.stays).toHaveLength(15);
+    expect(seed.stays.filter((s) => !s.dischargeTime)).toHaveLength(12);
+    expect(seed.stays.filter((s) => s.dischargeTime)).toHaveLength(3);
     for (const stay of seed.stays) {
       const hr = seed.observations.filter((o) => o.stayId === stay.id && o.code === "hr");
-      expect(hr).toHaveLength(48);
+      if (stay.dischargeTime) expect(hr.length).toBeGreaterThan(0);
+      else expect(hr).toHaveLength(48);
     }
   });
   it("总览按风险排序，高风险在前", () => {
