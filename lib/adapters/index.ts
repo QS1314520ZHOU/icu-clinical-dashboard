@@ -1,10 +1,11 @@
 /**
  * 临床数据适配器：演示与真实两条路径，严格隔离。
- * - DemoAdapter：模拟种子 + 本地预警落盘；
+ * - DemoAdapter：模拟种子 + 预警持久化（配置 Mongo 走 demo 库，未配置本地文件）；
  * - HttpClinicalAdapter：对接 Java 后端（icu-sepsis-intelligence /
  *   patient_card 方向，见 docs/ARCHITECTURE.md），base URL 与鉴权走环境变量，
  *   超时/错误明确抛出，绝不回退种子数据。
- * 真实模式预警处置经后端回写，失败明确报错，不假装成功。
+ * 真实模式预警处置经后端回写为权威，Mongo 只存审计镜像；
+ * 任一步失败明确报错，不假装成功或一致。
  */
 import { ClinicalEngine } from "../clinical-engine";
 import {
@@ -12,10 +13,18 @@ import {
   realDatasourceStatus, type DatasourceStatus,
 } from "../datasource";
 import {
-  LATEST_HOUR, detailFromEngine, getAlerts, getOverview, getPatientDetail,
-  observationsFromEngine, overviewFromEngine, updateAlertStatus,
-  type Granularity,
+  LATEST_HOUR, detailFromEngine, ensureDemoPersistence, getAlerts, getOverview,
+  getPatientDetail, observationsFromEngine, overviewFromEngine,
+  updateDemoAlertStatus, type Granularity,
 } from "../repository";
+import {
+  MongoConfigError, MongoUnavailableError, databaseConfigStatus, databaseStatus,
+  getMongoDb,
+  mongoConfigured,
+} from "../mongo";
+import {
+  MongoMirrorError, mirrorAlertDisposition, mirrorAuthoritativeAlerts,
+} from "../mongo-repository";
 import type { Alert, AlertStatus } from "../types";
 import { mapClinicalDataset, mapPatientCardDashboard, mapSepsisJavaAlerts, mapSepsisJavaDataset, unwrapEnvelope } from "./mapping";
 
@@ -36,17 +45,55 @@ export interface ClinicalDataAdapter {
   maxHour(): Promise<number>;
 }
 
+async function withDatabase(status: DatasourceStatus): Promise<DatasourceStatus> {
+  return { ...status, database: await databaseStatus() };
+}
+
+function mongoFailure(error: unknown): DatasourceUnavailableError | null {
+  if (
+    error instanceof MongoUnavailableError
+    || error instanceof MongoConfigError
+    || error instanceof MongoMirrorError
+  ) {
+    const base = datasourceStatus();
+    return new DatasourceUnavailableError({
+      ...base,
+      state: base.mode === "real" ? "unavailable" : base.state,
+      label: "MongoDB 不可用",
+      detail: error.message,
+      database: {
+        ...databaseConfigStatus(), connected: false,
+        label: "MongoDB 不可用", detail: error.message,
+      },
+    });
+  }
+  return null;
+}
+
 class DemoAdapter implements ClinicalDataAdapter {
-  async status() { return datasourceStatus(); }
+  async status() { return withDatabase(datasourceStatus()); }
+  private async ensure() {
+    try {
+      await ensureDemoPersistence();
+    } catch (error) {
+      throw mongoFailure(error) ?? error;
+    }
+  }
   async getOverview(hour = LATEST_HOUR): Promise<OverviewResult> {
-    return { ...getOverview(hour), maxHour: LATEST_HOUR, datasource: datasourceStatus() };
+    await this.ensure();
+    return {
+      ...getOverview(hour), maxHour: LATEST_HOUR,
+      datasource: await this.status(),
+    };
   }
   async getPatientDetail(patientId: string, hour = LATEST_HOUR) {
+    await this.ensure();
     return getPatientDetail(patientId, hour);
   }
   async getObservations(patientId: string, query: {
     code?: string; from?: number; to?: number; granularity?: Granularity;
   }) {
+    await this.ensure();
     const { getObservations } = await import("../repository");
     return getObservations(
       patientId, query.code, query.from ?? 0, query.to ?? LATEST_HOUR,
@@ -54,10 +101,15 @@ class DemoAdapter implements ClinicalDataAdapter {
     );
   }
   async getAlerts(filter: { status?: string; level?: string }) {
+    await this.ensure();
     return getAlerts(filter.status, filter.level);
   }
   async updateAlertStatus(id: string, status: AlertStatus, actor: string) {
-    return updateAlertStatus(id, status, actor);
+    try {
+      return await updateDemoAlertStatus(id, status, actor);
+    } catch (error) {
+      throw mongoFailure(error) ?? error;
+    }
   }
   async maxHour() { return LATEST_HOUR; }
 }
@@ -128,6 +180,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       engine = new ClinicalEngine(mapSepsisJavaDataset(items, obsByPatient));
       const alertsBody = await this.request("/api/v1/alerts?scope=department&size=100");
       const alerts = mapSepsisJavaAlerts(alertsBody);
+      await this.mirrorAlerts(alerts);
       this.engineCache = { engine, alerts, at: Date.now() };
       return this.engineCache;
     }
@@ -152,17 +205,44 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     } catch {
       alerts = engine.buildAlerts(engine.maxHour());
     }
+    await this.mirrorAlerts(alerts);
     this.engineCache = { engine, alerts, at: Date.now() };
     return this.engineCache;
+  }
+
+  private async mirrorAlerts(alerts: Alert[]): Promise<void> {
+    if (!mongoConfigured()) return;
+    try {
+      const db = await getMongoDb();
+      await mirrorAuthoritativeAlerts(db, alerts);
+    } catch (error) {
+      throw mongoFailure(error) ?? error;
+    }
+  }
+
+  private async mirrorDisposition(
+    alert: Alert, actor: string, fromStatus: AlertStatus,
+  ): Promise<void> {
+    if (!mongoConfigured()) return;
+    try {
+      const db = await getMongoDb();
+      await mirrorAlertDisposition(db, alert, actor, fromStatus);
+    } catch (error) {
+      if (error instanceof MongoMirrorError) throw mongoFailure(error) ?? error;
+      throw new DatasourceUnavailableError(realDatasourceStatus(
+        "unavailable",
+        "Java 后端处置已成功，但 MongoDB 审计镜像写入失败，两者可能不一致，请人工核对",
+      ));
+    }
   }
 
   async status(): Promise<DatasourceStatus> {
     try {
       await this.loadEngine();
-      return realDatasourceStatus("connected", "真实后端已连接");
+      return withDatabase(realDatasourceStatus("connected", "真实后端已连接"));
     } catch (error) {
-      if (error instanceof DatasourceUnavailableError) return error.status;
-      return realDatasourceStatus("unavailable", "真实后端不可用，不回退演示数据");
+      if (error instanceof DatasourceUnavailableError) return withDatabase(error.status);
+      return withDatabase(realDatasourceStatus("unavailable", "真实后端不可用，不回退演示数据"));
     }
   }
 
@@ -177,7 +257,8 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     const h = hour ?? maxHour;
     return {
       ...overviewFromEngine(engine, alerts, h),
-      maxHour, datasource: realDatasourceStatus("connected", "真实后端已连接"),
+      maxHour,
+      datasource: await withDatabase(realDatasourceStatus("connected", "真实后端已连接")),
     };
   }
 
@@ -231,13 +312,21 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       });
       this.engineCache = null;
       const mapped = mapSepsisJavaAlerts({ code: "OK", data: { items: [unwrapEnvelope(body)] } });
-      return mapped[0] ?? null;
+      const updated = mapped[0] ?? null;
+      if (updated) await this.mirrorDisposition(updated, actor, current.status);
+      return updated;
     }
+    const { alerts } = await this.loadEngine();
+    const current = alerts.find((a) => a.id === id);
+    if (!current) return null;
     const body = await this.request(`/api/clinical/alerts/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify({ status, handledBy: actor }),
     }) as Alert;
     this.engineCache = null;
+    await this.mirrorDisposition(
+      { ...current, ...body, status: body.status ?? status }, actor, current.status,
+    );
     return body;
   }
 }

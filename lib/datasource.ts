@@ -6,6 +6,19 @@
 
 export type DataMode = "demo" | "real";
 
+export interface DatabaseStatus {
+  type: "mongodb";
+  configured: boolean;
+  /** null=未探测（顶栏同步状态）；true/false=已实际 ping */
+  connected: boolean | null;
+  /** 当前模式数据库名（可显示；永不包含连接串） */
+  database: string | null;
+  persistence: "mongodb" | "local-file" | "unconfigured";
+  label: string;
+  detail: string;
+  checkedAt: string;
+}
+
 export interface DatasourceStatus {
   mode: DataMode | "invalid";
   /** demo=演示模拟；connected=真实已连接；unconfigured=真实未配置；unavailable=真实不可用 */
@@ -15,6 +28,7 @@ export interface DatasourceStatus {
   /** 是否配置了后端地址（不回显地址与密钥） */
   backendConfigured: boolean;
   checkedAt: string;
+  database?: DatabaseStatus;
 }
 
 export function dataMode(): DataMode | "invalid" {

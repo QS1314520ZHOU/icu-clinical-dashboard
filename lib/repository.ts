@@ -1,9 +1,13 @@
 /**
- * 演示模式仓储：确定性种子数据 + 临床计算引擎 + 预警处置落盘。
+ * 演示模式仓储：确定性种子数据 + 临床计算引擎 + 预警持久化。
+ * 配置 MONGODB_URI 时预警生成/升级/处置/审计走 MongoDB（demo 库）；
+ * 未配置时保留本地文件。配置了但连不上时明确抛错，不降级。
  * 真实模式不走本文件（见 lib/datasource.ts 与 lib/adapters/），
  * 两条路径严格隔离，真实模式失败时禁止回退到这里的种子数据。
  */
 import { applyPersistedAlertState, persistAlertStatus } from "./alert-store";
+import { getMongoDb, mongoConfigured } from "./mongo";
+import { syncGeneratedAlerts, updateAlertStatusInMongo } from "./mongo-repository";
 import { ClinicalEngine, type Snapshot } from "./clinical-engine";
 import { generateSeed, TOTAL_BEDS, WINDOW_HOURS } from "./seed";
 import {
@@ -22,6 +26,8 @@ interface DemoStore {
 declare global {
   // eslint-disable-next-line no-var
   var __icuDemoStore: DemoStore | undefined;
+  // eslint-disable-next-line no-var
+  var __icuDemoPersistence: Promise<void> | undefined;
 }
 
 function getStore(): DemoStore {
@@ -37,7 +43,9 @@ function getStore(): DemoStore {
       vasoKnown: true,
       ventilationKnown: true,
     });
-    const alerts = applyPersistedAlertState(engine.buildAlerts(LATEST_HOUR));
+    const generated = engine.buildAlerts(LATEST_HOUR);
+    // 配置 Mongo 时不叠加本地文件状态，避免双权威；由 ensureDemoPersistence 同步。
+    const alerts = mongoConfigured() ? generated : applyPersistedAlertState(generated);
     globalThis.__icuDemoStore = { engine, alerts };
   }
   return globalThis.__icuDemoStore;
@@ -213,6 +221,45 @@ export function getAlerts(status?: string, level?: string): Alert[] {
 export function updateAlertStatus(id: string, status: AlertStatus, handledBy = "演示用户"): Alert | null {
   const alert = getStore().alerts.find((a) => a.id === id);
   if (!alert) return null;
+  persistAlertStatus(alert, status, handledBy);
+  return alert;
+}
+
+/**
+ * 演示预警持久化初始化：配置 Mongo 时同步生成/升级并叠加处置状态；
+ * 未配置时本地文件状态已在 getStore 叠加。失败清除缓存以便重试并向上抛错。
+ */
+export async function ensureDemoPersistence(): Promise<void> {
+  const store = getStore();
+  if (!mongoConfigured()) return;
+  if (!globalThis.__icuDemoPersistence) {
+    globalThis.__icuDemoPersistence = (async () => {
+      const db = await getMongoDb();
+      store.alerts = await syncGeneratedAlerts(db, store.alerts, "demo");
+    })();
+  }
+  try {
+    await globalThis.__icuDemoPersistence;
+  } catch (error) {
+    globalThis.__icuDemoPersistence = undefined;
+    throw error;
+  }
+}
+
+export async function updateDemoAlertStatus(
+  id: string, status: AlertStatus, handledBy = "演示用户",
+): Promise<Alert | null> {
+  await ensureDemoPersistence();
+  const store = getStore();
+  const alert = store.alerts.find((a) => a.id === id);
+  if (!alert) return null;
+  if (mongoConfigured()) {
+    const db = await getMongoDb();
+    const { alert: updated } = await updateAlertStatusInMongo(db, alert, status, handledBy);
+    const index = store.alerts.findIndex((a) => a.id === id);
+    store.alerts[index] = updated;
+    return updated;
+  }
   persistAlertStatus(alert, status, handledBy);
   return alert;
 }

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
 import { datasourceStatus } from "@/lib/datasource";
+import { databaseConfigStatus } from "@/lib/mongo";
 
 export const metadata: Metadata = {
   title: "ICU 临床监护仪表盘",
@@ -16,6 +17,7 @@ const NAV = [
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const ds = datasourceStatus();
+  const db = databaseConfigStatus();
   const badgeClass = ds.state === "demo"
     ? "border-[#f0dcbb] bg-[#fdf3e3] text-risk-warn"
     : ds.state === "connected"
@@ -34,6 +36,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   className={`ml-2 border px-1.5 py-px align-middle text-[12px] font-semibold ${badgeClass}`}
                 >
                   {ds.label}
+                </span>
+                <span
+                  title={db.detail}
+                  className="ml-2 border border-[#d7e5f7] bg-[#f4f8ff] px-1.5 py-px align-middle text-[12px] font-semibold text-host-blue"
+                >
+                  {db.label}
                 </span>
               </div>
               <nav className="flex items-stretch">
@@ -55,7 +63,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </header>
         <main className="mx-auto max-w-[1440px] px-4 py-4">{children}</main>
         <footer className="mx-auto max-w-[1440px] px-4 pb-6 text-[12px] text-host-muted">
-          评分与预警为规则评估（非机器学习模型），演示数据为模拟生成；真实模式须经医院接口联调后方可临床使用。
+          评分与预警为规则评估（非机器学习模型），演示数据为模拟生成；数据库为 MongoDB（演示/真实分库），真实模式须经医院接口联调后方可临床使用。
         </footer>
       </body>
     </html>

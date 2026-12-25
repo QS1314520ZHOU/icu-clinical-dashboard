@@ -1,10 +1,11 @@
 /**
- * 预警处置持久化（演示模式本地文件存储）。
+ * 预警处置持久化（未配置 MongoDB 时的演示本地文件存储）。
  * - 路径：ALERT_STORE_PATH 环境变量，默认 data/alerts.json；
  * - 原子写：写临时文件后 rename，避免写一半损坏；
  * - 保存处置状态与审计记录（谁/何时/从何状态到何状态），重启恢复；
  * - 文件损坏时明确抛错，不静默丢弃处置记录。
- * 真实模式不走本文件，处置经适配器回写后端（失败明确报错）。
+ * 配置 MONGODB_URI 时不走本文件（见 lib/mongo-repository.ts）；
+ * 真实模式处置经适配器回写后端为权威，Mongo 只存审计镜像。
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { DatasourceUnavailableError } from "./datasource";
+import { MongoConfigError, MongoUnavailableError } from "./mongo";
+import { MongoConcurrencyError, MongoMirrorError } from "./mongo-repository";
 
 export function badRequest(message: string) {
   return NextResponse.json({ error: message }, { status: 400 });
@@ -18,6 +20,16 @@ export function handleAdapterError(error: unknown) {
       { error: error.message, datasource: error.status },
       { status: 503 },
     );
+  }
+  if (error instanceof MongoConcurrencyError) {
+    return NextResponse.json({ error: error.message }, { status: 409 });
+  }
+  if (
+    error instanceof MongoUnavailableError
+    || error instanceof MongoConfigError
+    || error instanceof MongoMirrorError
+  ) {
+    return NextResponse.json({ error: error.message }, { status: 503 });
   }
   throw error;
 }

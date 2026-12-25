@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdapter } from "@/lib/adapters";
 import { DatasourceUnavailableError, datasourceStatus } from "@/lib/datasource";
 import { agentStatus } from "@/lib/agent";
+import { databaseStatus } from "@/lib/mongo";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +13,14 @@ export async function GET() {
     return NextResponse.json({ datasource: status, agent: agentStatus() });
   } catch (error) {
     if (error instanceof DatasourceUnavailableError) {
-      return NextResponse.json({ datasource: error.status, agent: agentStatus() });
+      return NextResponse.json({
+        datasource: { ...error.status, database: await databaseStatus() },
+        agent: agentStatus(),
+      });
     }
-    return NextResponse.json({ datasource: datasourceStatus({ ok: false }), agent: agentStatus() });
+    return NextResponse.json({
+      datasource: { ...datasourceStatus({ ok: false }), database: await databaseStatus() },
+      agent: agentStatus(),
+    });
   }
 }

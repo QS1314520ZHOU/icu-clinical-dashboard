@@ -115,7 +115,10 @@ describe("数据源隔离", () => {
         return { ok: true, status: 200, json: async () => DATASET_FIXTURE };
       }
       if (url.endsWith("/api/clinical/alerts")) {
-        return { ok: true, status: 200, json: async () => ({ alerts: [] }) };
+        return {
+          ok: true, status: 200,
+          json: async () => ({ alerts: [{ id: "a1", status: "pending" }] }),
+        };
       }
       if (url.includes("/api/clinical/alerts/")) {
         return {

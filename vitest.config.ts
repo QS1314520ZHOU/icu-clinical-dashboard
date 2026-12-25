@@ -5,5 +5,5 @@ export default defineConfig({
   resolve: {
     alias: { "@": path.resolve(__dirname, ".") },
   },
-  test: { include: ["tests/**/*.test.ts"], env: { ALERT_STORE_PATH: "data/test-alerts.json" } },
+  test: { include: ["tests/**/*.test.ts"], env: { ALERT_STORE_PATH: "data/test-alerts.json", MONGODB_URI: "" } },
 });

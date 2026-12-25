@@ -3,6 +3,9 @@
  *
  * 用法：npm run import:mimic -- <csv目录> [输出json]
  * 例：  npm run import:mimic -- scripts/sample-mimic data/imported.json
+ * 写 MongoDB：DATA_MODE=demo npm run import:mimic -- <csv目录> --mongo
+ *   只允许 upsert 到演示库的 patients/icu_stays/observations/interventions
+ *   集合，禁止写 real 库；不带 --mongo 时默认只输出 JSON。
  *
  * 期望目录内文件（MIMIC-IV Demo 的 hosp/ 与 icu/ 模块，文件名可带 .csv.gz 请先解压）：
  *   patients.csv    subject_id, gender, anchor_age, ...
@@ -10,7 +13,7 @@
  *   chartevents.csv subject_id, hadm_id, stay_id, charttime, itemid, valuenum, valueuom
  *   labevents.csv   subject_id, hadm_id, charttime, itemid, valuenum, valueuom
  *
- * 输出与 lib/seed.ts SeedData 同构的 JSON；接 PostgreSQL 时改为逐表 upsert 即可。
+ * 输出与 lib/seed.ts SeedData 同构的 JSON；--mongo 时按集合 upsert 到演示库。
  * 注意：MIMIC 数据有使用协议，导入真实数据前先确认授权；本脚本不内置任何真实数据。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -65,9 +68,12 @@ function readCsv(dir: string, name: string): Record<string, string>[] {
   return parseCsv(readFileSync(file, "utf8"));
 }
 
-function main() {
-  const dir = process.argv[2];
-  const out = process.argv[3] ?? "data/imported.json";
+async function main() {
+  const args = process.argv.slice(2);
+  const writeMongo = args.includes("--mongo");
+  const positional = args.filter((arg) => arg !== "--mongo");
+  const dir = positional[0];
+  const out = positional[1] ?? "data/imported.json";
   if (!dir) {
     console.error("用法：npm run import:mimic -- <csv目录> [输出json]");
     process.exit(1);
@@ -132,6 +138,41 @@ function main() {
     interventions: [], // 抗生素/培养/升压药需接 prescriptions、microbiologyevents、inputevents，见 README
   };
 
+  if (writeMongo) {
+    if (process.env.DATA_MODE !== "demo") {
+      console.error("拒绝写入 MongoDB：--mongo 要求显式设置 DATA_MODE=demo，禁止写 real 库");
+      process.exit(2);
+    }
+    const { closeMongoClient, getMongoDb, mongoConfigured, resolveMongoConfig } =
+      await import("../lib/mongo");
+    if (!mongoConfigured()) {
+      console.error("MongoDB 未配置：请设置 MONGODB_URI（未写入任何数据）");
+      process.exit(2);
+    }
+    try {
+      const config = resolveMongoConfig()!;
+      if (config.mode !== "demo" || config.database === config.realDatabase) {
+        console.error("拒绝写入 MongoDB：目标不是与真实库隔离的演示库");
+        process.exit(2);
+      }
+      const { ensureMongoIndexes } = await import("../lib/mongo-schema");
+      const { upsertClinicalDataset } = await import("../lib/mongo-repository");
+      const db = await getMongoDb();
+      await ensureMongoIndexes(db);
+      const counts = await upsertClinicalDataset(db, result as never, "demo");
+      console.log(
+        `导入完成：患者 ${counts.patients}，ICU 住院 ${counts.icu_stays}，`
+        + `观测 ${counts.observations} → MongoDB 演示库 ${config.database}`,
+      );
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "MongoDB 导入失败");
+      process.exit(1);
+    } finally {
+      await closeMongoClient();
+    }
+    return;
+  }
+
   mkdirSync(path.dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(result, null, 2));
   console.log(
@@ -139,4 +180,4 @@ function main() {
   );
 }
 
-main();
+void main();

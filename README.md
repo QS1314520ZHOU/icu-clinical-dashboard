@@ -9,7 +9,7 @@ ICU 智能监护与临床决策支持平台总控任务的仪表盘项目：
 > **边界**：演示模式数据为确定性模拟种子，**不是真实患者数据**；
 > 评分与预警为规则评估（非机器学习模型），真实模式须经医院接口联调后方可临床使用。
 
-## 快速启动（演示模式，无需数据库）
+## 快速启动（演示模式，MongoDB 可选）
 
 ```bash
 npm install
@@ -18,8 +18,18 @@ npm run build && npm start
 npm test
 ```
 
-演示模式预警处置落盘 `data/alerts.json`（`ALERT_STORE_PATH` 可改），
-原子写 + 审计记录，重启恢复。
+数据库定版 **MongoDB**（官方 Node driver）。配置 `MONGODB_URI` 后，
+演示预警生成/升级/处置/审计写入演示库（默认 `icu_dashboard_demo`）；
+未配置时保留本地文件 `data/alerts.json`（`ALERT_STORE_PATH` 可改），
+顶栏与 `/api/datasource` 会标明「本地文件」。配置了但连不上时明确报错，
+不降级到文件或内存。真实模式默认库 `icu_dashboard` 只存本系统审计镜像，
+预警处置权威仍在 Java 后端，镜像失败会显式暴露。
+
+```bash
+npm run db:check       # 连通性检查（未配置明确提示、非零退出）
+npm run db:indexes     # 按 lib/mongo-schema.ts 建索引
+DATA_MODE=demo npm run db:seed-demo -- --confirm-demo  # 显式写演示种子到演示库
+```
 
 ## 数据源模式（严格隔离）
 
@@ -33,6 +43,10 @@ npm test
 | `CLINICAL_API_KIND=sepsis-java` | 首选：icu-sepsis-intelligence Java 后端 `/api/v1`；`patient-card` 走 patient_card 卡片接口（无时序）；`clinical` 为本系统数据集契约（默认） |
 | `CLINICAL_API_TIMEOUT_MS` | 后端请求超时，默认 8000 |
 | `AGENT_API_BASE_URL` / `AGENT_API_TOKEN` | 临床 AI Agent，未配置时禁用、不生成假结果 |
+| `MONGODB_URI` | MongoDB 连接串；必填才启用，不回显到日志/API |
+| `MONGODB_DB` | 可选，覆盖当前模式库名 |
+| `MONGODB_DEMO_DB` / `MONGODB_REAL_DB` | 可选，分别覆盖演示/真实库名；两者相同直接报配置错误 |
+| `MONGODB_TIMEOUT_MS` | 可选，连接超时，默认 5000 |
 
 顶栏与 `GET /api/datasource` 显示当前数据源状态（不回显地址与密钥）。
 
@@ -42,7 +56,7 @@ npm test
 | --- | --- |
 | `/` 床位总览 | patient_card 卡片骨架（床号/姓名/入科天数、头像性别年龄、详情列表、底部标签行、空床形态）；生命体征只突出异常，正常退为一行灰字；风险筛选与排序 |
 | `/patients/[id]` | 趋势图、SOFA 六子项依据、qSOFA、早期预警趋势信号、干预时间线、预警证据、缺失/过期标注 |
-| `/alerts` | 预警列表、状态筛选、确认/处置/忽略（演示落盘，真实回写后端） |
+| `/alerts` | 预警列表、状态筛选、确认/处置/忽略（演示写 Mongo/本地文件，真实回写后端并镜像审计） |
 | `/replay` | 播放/暂停/倍速/拖动，评分按回放时刻重算 |
 
 API：`/api/patients`、`/api/patients/[id]`、`.../observations?code&from&to&granularity=hour|2h|6h`、
@@ -78,16 +92,26 @@ lib/
   adapters/     演示/真实适配器与字段映射
   datasource.ts 数据源模式与状态（严格隔离）
   identity.ts   患者身份映射与冲突检测
-  alert-store.ts 预警处置落盘与审计
+  mongo.ts mongo-schema.ts mongo-repository.ts  MongoDB 连接/集合索引/仓储
+  alert-store.ts 未配置 Mongo 时的本地文件预警存储
   agent.ts      临床 AI Agent 接口层（未配置禁用）
   seed.ts repository.ts  演示种子与仓储
 docs/           ARCHITECTURE / REUSE_AUDIT / CLINICAL_RULES
-prisma/         PostgreSQL schema（预警审计、身份映射已对齐）
+scripts/        db:check / db:indexes / db:seed-demo / MIMIC 导入
 tests/          评分边界、临床回归、适配器契约测试
 ```
 
 ## 已知限制
 
 - 未接真实医院接口，未做真实联调；真实模式只有适配器与契约测试。
-- PostgreSQL 未连接，Prisma 仅 schema；演示预警落盘本地文件。
+- MongoDB 已接入代码与契约测试，但尚无真实 Mongo 实例做连通验证；
+  未配置时演示预警落盘本地文件。
 - 趋势图为自定义 SVG，未做缩放/十字线。
+
+## MongoDB 集合
+
+`patients`、`icu_stays`、`observations`、`interventions`、`scores`、
+`alerts`、`alert_audit`、`identity_mappings`。字段、唯一键与索引集中在
+`lib/mongo-schema.ts`；预警处置用 `{_id, version}` 条件更新防并发覆盖。
+模拟种子默认不自动写库；`db:seed-demo` 与 MIMIC 导入 `--mongo` 都只允许
+写演示库，禁止写 real 库。

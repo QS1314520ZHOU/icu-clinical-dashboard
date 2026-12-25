@@ -21,9 +21,11 @@ patient_card 作为卡片字段补充源；不重写现有项目，不新建第�
   口径见 CLINICAL_RULES.md）。真实模式当前由适配器拉时序后本地计算展示；
   Java 后端 `sepsis-assessment`/`alerts` 接入后，脓毒症判定与预警生成
   以 Java 后端为权威，前端规则退为回放与离线演示，避免双判定。
-- **谁存预警**：真实模式预警存 Java 后端，处置经
+- **谁存预警**：真实模式预警权威在 Java 后端，处置经
   `POST /api/v1/alerts/{id}/review` 回写（DOCTOR 角色、幂等键、乐观锁）；
-  演示模式落盘 `data/alerts.json` + 审计。两者不混写。
+  本系统 MongoDB（real 库）只存审计镜像，镜像失败显式暴露、不冒充一致。
+  演示模式配置 Mongo 时预警/审计写演示库，未配置时落盘
+  `data/alerts.json`。演示与真实分库，禁止同库混用。
 - **身份/鉴权**：前端服务端持 `CLINICAL_API_TOKEN` 转发 Bearer，
   浏览器不直连后端、不持有密钥。患者身份映射见 `lib/identity.ts`：
   外部 patientId/encounterId/mrn/床号 ↔ 本系统 id，冲突明确报错。
@@ -51,5 +53,23 @@ patient_card 作为卡片字段补充源；不重写现有项目，不新建第�
 4. AI 接入：AgentClient 改调 Java ai/ask，带引用展示。
 5. 质控页：服务端转发 survey-form 指标明细三接口并加鉴权审计。
 6. 实时提示：移植 surgery-mobile since 轮询协议做预警角标。
-7. PostgreSQL/Prisma 仅在本系统需要自有持久化（快照/审计镜像）时启用，
-   不与 Java 后端重复存临床数据。
+7. 本系统自有持久化（预警审计、身份映射、评分快照）用 MongoDB，
+   不与 Java 后端重复存临床权威数据。
+
+## 数据库定版：MongoDB
+
+2026-12-25 定版弃用原关系型方案，改用官方 `mongodb` Node driver。理由：
+
+- 与 icu-sepsis-intelligence Java 后端、patient_card 的 SmartCare Mongo 同栈，
+  字段与集合口径更容易对齐；
+- 观测时序、预警证据、评分快照、处置历史天然是文档模型，子文档直接存，
+  不必拆关系表再拼 JSON；
+- 演示/真实分库隔离（默认 `icu_dashboard_demo` / `icu_dashboard`），
+  配置校验禁止两模式指向同一库。
+
+集合：`patients`、`icu_stays`、`observations`、`interventions`、`scores`、
+`alerts`、`alert_audit`、`identity_mappings`，定义与索引见
+`lib/mongo-schema.ts`，连接管理见 `lib/mongo.ts`，仓储见
+`lib/mongo-repository.ts`。配置 `MONGODB_URI` 后连接失败明确报错，
+不降级到本地文件或内存；未配置时演示保留本地文件并在状态中标明。
+连接串与密码不进入日志、API 响应与文档示例真实值。
