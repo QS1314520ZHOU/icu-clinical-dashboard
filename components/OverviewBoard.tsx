@@ -1,10 +1,8 @@
 "use client";
 
 /**
- * 总览患者卡片：骨架适配自 patient_card（床号/姓名/入科天数、
- * 头像+性别+年龄、详情列表、底部标签行、空床形态）。
- * 生命体征只突出异常项，正常值退为一行灰字；先看到风险与原因。
- * 头像资源来源见 docs/REUSE_AUDIT.md（patient_card assets，本地缩放副本）。
+ * 总览患者卡片：只留床号、姓名、年龄性别、诊断一行、
+ * 异常体征与风险标签；正常体征不显示，详情进患者工作台看。
  */
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -45,14 +43,6 @@ export interface OverviewCard {
 const VITAL_CODES: MetricCode[] = ["hr", "map", "rr", "spo2", "temp", "lactate"];
 const RANK: Record<RiskLevel, number> = { high: 3, warn: 2, watch: 1, stable: 0 };
 
-function avatarSrc(age: number | null, sex: string): string | null {
-  // 性别未知不默认男/女头像，避免误导
-  if (sex !== "男" && sex !== "女") return null;
-  const suffix = sex === "男" ? "man" : "woman";
-  const group = age === null ? "adult" : age <= 24 ? "young" : age < 60 ? "adult" : "elderly";
-  return `/avatars/${group}-${suffix}.png`;
-}
-
 function vitalSeverity(code: MetricCode, value: number | null | undefined): "normal" | "abnormal" | "critical" | "missing" {
   if (value === null || value === undefined) return "missing";
   if (code === "map" && value < 65) return "critical";
@@ -70,14 +60,6 @@ const TAG_STYLE: Record<CardTag["level"], string> = {
   high: "border-[#f3c2c2] bg-[#fdecec] text-risk-high",
   unknown: "border-[#d7d5d2] bg-[#f0efed] text-host-muted",
 };
-
-function formatAdmit(iso: string | null): string {
-  if (!iso) return "未知";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "未知";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 export default function OverviewBoard({
   cards, emptyBeds = 0, demo = false,
@@ -159,112 +141,50 @@ export default function OverviewBoard({
       />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 min-[1400px]:grid-cols-4">
-        {visible.map((card) => (
+        {visible.map((card) => {
+          const abnormalVitals = VITAL_CODES
+            .map((code) => ({ code, value: card.vitals[code], severity: vitalSeverity(code, card.vitals[code]) }))
+            .filter((v) => v.severity === "abnormal" || v.severity === "critical");
+          const missingVitals = VITAL_CODES.filter((code) => vitalSeverity(code, card.vitals[code]) === "missing").length;
+          return (
           <article
             key={card.patientId}
-            className="panel flex flex-col border-l-4"
+            className="panel flex min-h-[132px] flex-col border-l-4 px-3.5 py-3"
             style={{ borderLeftColor: RISK_BAR[card.risk] }}
           >
-            <div className="flex items-center gap-2.5 rounded-t-lg border-b border-[#e3ecf8] bg-[#f7fafd] px-3 py-1.5">
-              <span className="text-[15px] font-semibold tabular-nums">{card.bed ?? "床位未知"}</span>
-              <span className="min-w-0 truncate text-[15px] font-semibold">{card.name ?? "姓名未知"}</span>
-              <span className="ml-auto whitespace-nowrap text-[12px] text-host-muted tabular-nums">
-                {card.losDays === null ? "入科天数未知" : `入科 ${card.losDays} 天`}
-              </span>
-              <span title="患者状态"><RiskBadge level={card.risk} /></span>
-            </div>
-
-            <div className="flex flex-1 gap-3 px-3 pt-2.5">
-              <div className="flex w-11 shrink-0 flex-col items-center gap-1">
-                {avatarSrc(card.age, card.sex) ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={avatarSrc(card.age, card.sex)!} alt="患者头像"
-                    width={44} height={44} className="block h-11 w-11 rounded object-cover"
-                  />
-                ) : (
-                  <div className="flex h-11 w-11 items-center justify-center rounded bg-[#f0efed] text-[12px] text-host-muted">
-                    未知
-                  </div>
-                )}
-                <span className="whitespace-nowrap text-[12px] text-host-muted tabular-nums">{card.sex || "未知"} · {card.age === null ? "年龄未知" : `${card.age}岁`}</span>
-              </div>
-
-              <div className="min-w-0 flex-1 text-[13px] leading-[22px]">
-                <div className="line-clamp-2" title={card.diagnosis ?? "诊断未知"}>
-                  <span className="text-host-muted">诊断：</span>{card.diagnosis || "未知"}
-                </div>
-                <div className="tabular-nums">
-                  <span className="text-host-muted">入科：</span>{formatAdmit(card.admitTime)}
-                  <span className="ml-2.5 text-host-muted">医疗组：</span>
-                  {card.medicalGroup ?? "未知"}
-                </div>
-                <div>
-                  <span className="text-host-muted">责任医生：</span>
-                  {card.bedDoctor ?? "未知"}
-                  {card.pendingAlertCount > 0 && (
-                    <Link
-                      href={`/alerts?patientId=${encodeURIComponent(card.patientId)}`}
-                      className="ml-2.5 text-risk-warn hover:underline"
-                    >
-                      待处理预警 {card.pendingAlertCount}
-                    </Link>
-                  )}
-                </div>
-                <div className="tabular-nums">
-                  <span className="text-host-muted">SOFA</span>{" "}
-                  <strong className={`text-[17px] ${card.sofa >= 10 ? "text-risk-high" : card.sofa >= 6 ? "text-risk-warn" : ""}`}>
-                    {card.sofaComplete ? card.sofa : `≥${card.sofa}`}
-                  </strong>
-                  <span className="mx-1.5 text-host-muted">·</span>
-                  <span className="text-host-muted">qSOFA</span>{" "}
-                  <strong className={`text-[17px] ${card.qsofa >= 2 ? "text-risk-warn" : ""}`}>{card.qsofa}</strong>
-                  {card.riskUncertain && <span className="ml-1.5 text-[12px] text-risk-warn">数据不完整</span>}
-                </div>
-              </div>
-            </div>
-
-            <div className="mx-3 mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 border-t border-[#eef3fa] pt-1.5 text-[12.5px] leading-5 tabular-nums">
-              {VITAL_CODES.map((code) => {
-                const value = card.vitals[code];
-                const severity = vitalSeverity(code, value);
-                return (
-                  <span
-                    key={code}
-                    className={
-                      severity === "critical" ? "font-semibold text-risk-high"
-                        : severity === "abnormal" ? "font-semibold text-risk-warn"
-                          : "text-host-muted"
-                    }
-                  >
-                    {METRICS[code].label}{" "}
-                    {value === null || value === undefined
-                      ? "缺失"
-                      : value.toFixed(METRICS[code].decimals)}
-                  </span>
-                );
-              })}
-            </div>
-
-            {card.alertReason && (
+            <div className="flex items-baseline gap-2">
+              <span className="shrink-0 text-[13px] font-semibold tabular-nums text-host-blue">{card.bed ?? "床位未知"}</span>
               <Link
-                href={`/alerts?patientId=${encodeURIComponent(card.patientId)}${card.alertId ? `&alertId=${encodeURIComponent(card.alertId)}` : ""}`}
-                className="block hover:underline"
+                href={`/patients/${encodeURIComponent(card.patientId)}`}
+                className="min-w-0 truncate text-[18px] font-semibold leading-6 hover:text-host-blue hover:underline"
               >
-              <div
-                className={`mx-3 mt-1 truncate border-l-2 pl-2 text-[13px] leading-5 ${
-                  card.alertLevel === "high"
-                    ? "border-risk-high text-risk-high"
-                    : "border-risk-warn text-[#92580a]"
-                }`}
-                title={card.alertReason}
-              >
-                {card.alertReason}
-              </div>
+                {card.name ?? "姓名未知"}
               </Link>
-            )}
+              <span className="ml-auto shrink-0 text-[12px] text-host-muted tabular-nums">
+                {card.sex || "性别未知"}{card.age === null ? " · 年龄未知" : ` · ${card.age}岁`}
+              </span>
+            </div>
 
-            <div className="mt-auto flex flex-wrap items-center gap-1.5 px-3 py-2">
+            <div className="mt-1 truncate text-[13px] leading-5 text-host-muted" title={card.diagnosis ?? "诊断未知"}>
+              {card.diagnosis || "诊断未知"}
+            </div>
+
+            <div className="mt-2 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 tabular-nums">
+              {abnormalVitals.map(({ code, value, severity }) => (
+                <span
+                  key={code}
+                  className={severity === "critical" ? "font-semibold text-risk-high" : "font-semibold text-risk-warn"}
+                >
+                  {METRICS[code].label} {value!.toFixed(METRICS[code].decimals)}
+                </span>
+              ))}
+              {missingVitals > 0 && (
+                <span className="text-[12px] text-host-muted">体征缺失 {missingVitals} 项</span>
+              )}
+            </div>
+
+            <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-2">
+              <RiskBadge level={card.risk} />
               {card.tags.map((tag) => (
                 <span
                   key={tag.label} title={tag.tooltip}
@@ -273,25 +193,17 @@ export default function OverviewBoard({
                   {tag.label}
                 </span>
               ))}
-              <Link
-                href={`/patients/${encodeURIComponent(card.patientId)}`}
-                className="ml-auto text-[13px] text-host-blue hover:underline"
-              >
-                详情 →
-              </Link>
             </div>
           </article>
-        ))}
+          );
+        })}
 
         {!filtering && Array.from({ length: emptyBeds }, (_, i) => (
-          <article key={`empty-${i}`} className="panel flex flex-col bg-[#f7fafd]">
-            <div className="flex items-center justify-between rounded-t-lg border-b border-[#e3ecf8] px-3 py-1.5 text-[15px] text-host-muted">
-              <span>空床</span>
-              <span className="rounded border border-[#d8dde5] bg-[#f2f4f7] px-1.5 text-[12px] leading-5">空闲</span>
-            </div>
-            <div className="flex flex-1 items-center justify-center py-8 text-[15px] text-host-muted">
-              空床
-            </div>
+          <article
+            key={`empty-${i}`}
+            className="flex min-h-[132px] items-center justify-center rounded-lg border border-dashed border-[#ccd9ea] bg-[#f7fafd] text-[14px] text-host-muted"
+          >
+            空床
           </article>
         ))}
       </div>
