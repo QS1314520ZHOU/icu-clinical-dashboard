@@ -152,23 +152,23 @@ describe("Board 不完整/未知字段渲染（缺失≠正常）", () => {
   });
 });
 
-describe("患者工作台 15 页签与深链 initialTab", () => {
+describe("患者工作台 14 页签与深链 initialTab", () => {
   const TABS: [string, string][] = [
     ["overview", "病情概览"], ["vitals", "生命体征"], ["monitor", "监护参数"],
     ["labs", "检验结果"], ["exams", "检查结果"], ["fluids", "出入量"],
     ["meds", "用药"], ["vaso", "血管活性药"], ["vent", "呼吸支持"],
     ["organ", "器官评估"], ["sepsis", "脓毒症评估"], ["risk", "风险预测"],
-    ["alerts", "预警事件"], ["timeline", "临床时间轴"], ["ai", "AI 辅助"],
+    ["alerts", "预警事件"], ["timeline", "临床时间轴"],
   ];
 
-  it("15 页签 id 清单齐全，逐页签深链渲染无脏值", () => {
-    expect(TABS).toHaveLength(15);
+  it("14 页签 id 清单齐全，逐页签深链渲染无脏值", () => {
+    expect(TABS).toHaveLength(14);
     const seen = new Set<string>();
     for (const [id, label] of TABS) {
       const html = render(createElement(PatientWorkspace, {
         bundle: patientBundle, initialTab: id,
       }));
-      // 页签导航含全部 15 个标签
+      // 页签导航含全部 14 个标签
       for (const [, navLabel] of TABS) expect(html).toContain(navLabel);
       expect(html).toContain(label);
       expectClean(html, `工作台-${id}`);

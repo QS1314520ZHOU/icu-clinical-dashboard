@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import RiskBadge, { RISK_BAR } from "./RiskBadge";
+import { DeptHandoverList } from "./AiFeaturesPanel";
 import {
   METRICS, RISK_LABEL,
   type CardTag, type MetricCode, type RiskLevel,
@@ -79,8 +80,8 @@ function formatAdmit(iso: string | null): string {
 }
 
 export default function OverviewBoard({
-  cards, emptyBeds = 0,
-}: { cards: OverviewCard[]; emptyBeds?: number }) {
+  cards, emptyBeds = 0, demo = false,
+}: { cards: OverviewCard[]; emptyBeds?: number; demo?: boolean }) {
   const router = useRouter();
   const [riskFilter, setRiskFilter] = useState<string>("all");
   const [groupFilter, setGroupFilter] = useState<string>("all");
@@ -152,6 +153,13 @@ export default function OverviewBoard({
         </label>
         <span className="text-[13px] text-host-muted">显示 {visible.length} / {cards.length} 床</span>
       </div>
+
+      <DeptHandoverList
+        demo={demo}
+        patients={[...cards]
+          .sort((a, b) => (a.bed ?? "").localeCompare(b.bed ?? ""))
+          .map((c) => ({ patientId: c.patientId, bed: c.bed, name: c.name }))}
+      />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
         {visible.map((card) => (

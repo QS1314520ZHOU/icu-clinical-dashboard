@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
+import { AiDraftBlock } from "./AiFeaturesPanel";
 import {
   ExamList, LabTable, PatientPicker, UnavailableNote, formatDateTime,
   hourFormatter, type TimeCtx,
@@ -139,6 +140,10 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
           </>
         )}
       </section>
+
+      <AiDraftBlock feature="lab-interpretation" title="检验异常解读"
+        patientId={patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成检验解读" rows={6} />
 
       <section className="panel">
         <h2 className="panel-title">全部异常指标</h2>

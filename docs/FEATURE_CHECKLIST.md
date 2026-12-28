@@ -31,33 +31,50 @@
 标明、来源与人工审核、不自动医嘱）与风险模型状态（未启用/无法评估/
 正常、规则与 ML 分开）`tests/realtime-ai.test.ts`。
 
-### AI 功能（十一项，AI 工作台 + 患者工作台 AI 页签）
+### AI 功能（六项嵌工作流，五项已下线界面）
 
-`POST /api/ai/features` 十一项（新增交班草稿 `handover-draft`、查房要点 `rounds-points`、医嘱核查提示 `order-check`（只提示不下医嘱）、检验异常解读 `lab-interpretation`、转科/出院小结 `transfer-summary`、家属沟通要点 `family-communication`）：`patient-summary`（诊断/年龄性别/SOFA
-子分/24h 趋势/脓毒症筛查/预警/缺失）、`alert-explain`（触发依据 +
-按类型核查清单，不给处置医嘱）、`dept-report`（daily/weekly 聚合，
-周报无真实周流量明说数据窗限制）、`nl-query`（意图白名单：
-sofa_increased/bundle_incomplete/high_risk/pending_alerts/
-sepsis_triggered/sofa_above/lactate_above/quality_rate，服务端确定性
-执行、rows 返回床号姓名、写操作拒绝只查不改）、`quality-attribution`
-（严格分母不变，rate 抑制时不可归因完成率、只分析分项，
-pending_review/不可评估/缺失单列）。证据：`lib/ai-features.ts`、
-`app/api/ai/features/route.ts`、`tests/ai-features.test.ts`。
+保留六项，入口在医生正在看的页面，不用专门去 AI 工作台
+（主导航已移除 AI、患者工作台已移除 AI 页签，`/ai` 路由保留为
+次级深链入口，只显保留项）：
+
+- `patient-summary` 病情摘要：患者工作台概览顶部默认区块，
+  一键生成/重新生成
+- `handover-draft` 交班草稿：患者头「交班草稿」入口 +
+  总览「科室交班清单」（全科患者按床号逐个顺序生成，
+  每份可编辑、人工确认）
+- `rounds-points` 查房要点：患者头「查房要点」入口
+- `alert-explain` 预警解释：预警中心审计详情与患者预警页签内
+  「AI 解释」，点开才生成
+- `lab-interpretation` 检验异常解读：检验页与患者检验页签
+  异常指标旁
+- `nl-query` 自然语言查询：顶栏搜索框，结果下拉展示；
+  意图白名单服务端确定性执行、rows 返回床号姓名、
+  写操作拒绝只查不改
+
+**已下线（界面移除，代码保留）**：`dept-report` 科室日报/周报、
+`quality-attribution` 质控归因、`family-communication` 家属沟通要点、
+`transfer-summary` 转科/出院小结、`order-check` 医嘱核查提示。
+后端 `lib/ai-features.ts` 与接口契约未删，界面无入口；
+恢复须重新评估临床价值。
 
 口径：事实服务端组装不信前端 context；喂模型只喂脱敏必要字段
-（无姓名/住院号/诊疗号/电话/身份证/床号，科室质控只喂聚合，
-NL rows 不喂模型）；模型输出数字必须能在事实中找到（归一化
-逗号/百分号/小数），编造数字/用药剂量指令/确诊表述校验失败回退
-模板并写 `fallbackReason`，调用失败/超时同样回退；DEMO 未配置
-LLM 用模板并标识（label 含模板生成/DEMO），真实模式未配置
-503 `ai_unconfigured` 不生成，质控源未接通 503 如实；全部草稿
-`requiresReview=true`。LLM 接入 `AI_ENABLED/AI_BASE_URL/AI_MODEL/
-AI_API_KEY`（OpenAI 兼容、默认关、key 只走环境变量、公网地址
-默认拒绝须院方批准 + `AI_ALLOW_EXTERNAL_ENDPOINT=true`），
-优先于旧 `AGENT_*` 路径（保留兼容）。授权：`agent:use` +
-聚合类患者限定拒绝 + 患者/预警 scope 与 stay 对应校验 +
-`quality-attribution` 额外 `quality:read`。真实 LLM 服务未联调，
-以 mock chat completions 契约测试验证。
+（无姓名/住院号/诊疗号/电话/身份证/床号，NL rows 不喂模型）；
+模型输出数字必须能在事实中找到，编造数字/用药剂量指令/确诊
+表述/英文残留校验失败回退模板并写 `fallbackReason`，调用失败/
+超时同样回退；DEMO 未配置 LLM 用模板并标识，真实模式未配置
+503 `ai_unconfigured` 不生成；全部草稿 `requiresReview=true`、
+可编辑、人工确认、不自动保存。LLM 接入
+`AI_ENABLED/AI_BASE_URL/AI_MODEL/AI_API_KEY`（OpenAI 兼容、
+默认关、key 只走环境变量、公网地址默认拒绝须院方批准 +
+`AI_ALLOW_EXTERNAL_ENDPOINT=true`）。授权：`agent:use` +
+聚合类患者限定拒绝 + 患者/预警 scope 与 stay 对应校验。
+真实 LLM 服务未联调，以 mock chat completions 契约测试验证。
+另：临床核查提示（规则引擎，非 AI）已嵌患者概览——恶化趋势
+核查清单、Bundle 时效倒计时（T0 参考、非正式判定）、关键指标
+异常核查、评分变化解读，依据与取舍见
+`docs/AI_CLINICAL_RESEARCH.md`，实现 `lib/clinical-checks.ts`。
+证据：`lib/ai-features.ts`、`components/AiFeaturesPanel.tsx`、
+`app/api/ai/features/route.ts`、`tests/ai-features.test.ts`。
 
 ## 二、已实现但缺测试（1）
 
@@ -65,7 +82,7 @@ AI_API_KEY`（OpenAI 兼容、默认关、key 只走环境变量、公网地址
 |---|---|
 | 页面点击交互（页签点击、筛选点击、回放播放） | 无 DOM 测试库；已补 SSR 渲染、深链 initialTab、逻辑与路由测试，点击路径靠生产实测与截图 |
 
-原六类缺测试已补齐：七类 Board 空/未知/不完整渲染、工作台 15 页签
+原六类缺测试已补齐：七类 Board 空/未知/不完整渲染、工作台 14 页签（AI 页签已移除、功能嵌工作流）
 深链、质控科室渲染、`/api/data-quality`、department/risk/timeline/replay
 路由、mutation token 守卫（叠加于宿主授权，非用户体系）。
 

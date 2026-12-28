@@ -9,6 +9,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RiskBadge from "./RiskBadge";
+import { AlertExplainInline } from "./AiFeaturesPanel";
 import {
   ALERT_STATUS_LABEL, RISK_LABEL,
   type Alert, type AlertStatus, type RiskLevel,
@@ -327,6 +328,11 @@ export default function AlertsBoard({
                         <div>
                           <strong>待升级：</strong>{hint.reason}
                         </div>
+                        <AlertExplainInline
+                          patientId={alert.patientId}
+                          stayId={alert.stayId ?? undefined}
+                          alertId={alert.id}
+                        />
                         <div className="pt-1 font-semibold">处置/升级/审计记录</div>
                         {(alert.history?.length ?? 0) > 0 ? (
                           <ol className="list-decimal pl-5">

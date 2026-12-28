@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import "./globals.css";
 import PlatformNav from "@/components/PlatformNav";
+import { NlQuerySearch } from "@/components/AiFeaturesPanel";
 import RealtimeStatus from "@/components/RealtimeStatus";
 import {
   HostAccessBanner, HostBridgeProvider, HostBridgeStatus,
@@ -59,6 +60,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <PlatformNav />
               </div>
               <div className="hidden shrink-0 items-center gap-2 py-2 md:flex">
+                <NlQuerySearch />
                 <span className="hidden text-[13px] text-host-muted 2xl:inline">
                   重症医学科
                 </span>

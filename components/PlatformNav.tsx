@@ -1,6 +1,6 @@
 "use client";
 
-/** 平台主导航：下一批页面（风险/AI/质控/时间轴/科室）路由先占位，随后建。 */
+/** 平台主导航。AI 已嵌各工作页面，导航不再单列（/ai 路由保留为次级入口）。 */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -12,7 +12,6 @@ const NAV = [
   { href: "/sepsis", label: "脓毒症" },
   { href: "/risk", label: "风险预测" },
   { href: "/alerts", label: "预警" },
-  { href: "/ai", label: "AI" },
   { href: "/quality", label: "质控" },
   { href: "/timeline", label: "时间轴回放" },
   { href: "/department", label: "科室分析" },

@@ -212,12 +212,12 @@ describe("AI Provider 四状态", () => {
     expect((await unconfigured.json()).state).toBe("unconfigured");
   });
 
-  it("AiBoard 切患者清问答已实现（核实回归，不改组件）", () => {
-    const source = readFileSync("components/AiBoard.tsx", "utf8");
-    // patientKey 变化时清 ask/question 并递增序号丢弃旧回答
-    expect(source).toContain("const patientKey = detail?.patient.id ?? null");
-    expect(source).toContain("setAsk({ status: \"idle\" })");
-    expect(source).toContain("seq !== askSeq.current");
+  it("AI 嵌入块切患者清草稿已实现（核实回归）", () => {
+    const source = readFileSync("components/AiFeaturesPanel.tsx", "utf8");
+    // patientId 变化时 reset 并递增序号丢弃旧响应，防跨患者残留
+    expect(source).toContain("seqRef.current += 1");
+    expect(source).toContain("if (seq !== seqRef.current) return");
+    expect(source).toContain("}, [patientId]);");
   });
 });
 

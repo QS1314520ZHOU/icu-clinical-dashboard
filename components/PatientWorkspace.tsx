@@ -2,14 +2,15 @@
 
 /**
  * 患者详情工作台：顶部患者信息 + 左侧页签导航 + 右侧内容。
- * 15 页签共享同一患者/stay 上下文与 asOf 截面；风险/AI 页签展示
- * 模型/AI 未启用状态与规则摘要，不冒充模型/AI 结果。
+ * 14 页签共享同一患者/stay 上下文与 asOf 截面。AI 嵌工作流：
+ * 病情摘要在概览顶部，交班/查房在患者头入口，预警解释在预警详情，
+ * 检验解读在检验页；不再有独立 AI 页签。
  */
 import Link from "next/link";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import { useMemo, useState } from "react";
 import RiskBadge from "./RiskBadge";
-import AiFeaturesPanel from "./AiFeaturesPanel";
+import { AiDraftBlock, AlertExplainInline } from "./AiFeaturesPanel";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
 import {
   ExamList, FluidPanel, InterventionTimeline, LabTable, MedTable,
@@ -22,6 +23,10 @@ import {
   lactateClearance, type LabCategory,
 } from "@/lib/workspace-data";
 import { buildPrintReport } from "@/lib/print-report";
+import {
+  bundleCountdown, deteriorationChecks, keyIndicatorChecks, riskChangeLines,
+} from "@/lib/clinical-checks";
+import { labLatest } from "@/lib/workspace-data";
 import { findInfectionEpisodes } from "@/lib/infection";
 import {
   ALERT_STATUS_LABEL, METRICS, type MetricCode,
@@ -42,7 +47,6 @@ const TABS = [
   { id: "risk", label: "风险预测" },
   { id: "alerts", label: "预警事件" },
   { id: "timeline", label: "临床时间轴" },
-  { id: "ai", label: "AI 辅助" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -52,7 +56,7 @@ const VITAL_CODES: MetricCode[] = ["hr", "sbp", "dbp", "map", "rr", "spo2", "tem
 export default function PatientWorkspace({
   bundle, initialTab,
 }: { bundle: PatientBundle; initialTab?: string }) {
-  const { detail, workspace, mode, agent } = bundle;
+  const { detail, workspace, mode } = bundle;
   const { patient, stay, snapshot } = detail;
   const [tab, setTab] = useState<TabId>(
     TABS.some((t) => t.id === initialTab) ? (initialTab as TabId) : "overview",
@@ -61,6 +65,7 @@ export default function PatientWorkspace({
   const [labCode, setLabCode] = useState<string>("platelets");
   const [jointCode, setJointCode] = useState<string>("lactate");
   const [examFilter, setExamFilter] = useState<string>("全部");
+  const [aiPanel, setAiPanel] = useState<"handover" | "rounds" | null>(null);
 
   const ctx: TimeCtx = { mode, snapshotHour: snapshot.hour, snapshotTime: snapshot.time };
   const fmtHour = hourFormatter(ctx);
@@ -170,6 +175,14 @@ export default function PatientWorkspace({
             {" · "}qSOFA <strong className="text-[16px] text-host-text">{snapshot.qsofa.total}</strong>
             {" · "}截面 {formatDateTime(snapshot.asOf ?? snapshot.time)}
           </span>
+          <button type="button" className={aiPanel === "handover" ? "btn" : "btn btn-ghost"}
+            onClick={() => setAiPanel(aiPanel === "handover" ? null : "handover")}>
+            交班草稿
+          </button>
+          <button type="button" className={aiPanel === "rounds" ? "btn" : "btn btn-ghost"}
+            onClick={() => setAiPanel(aiPanel === "rounds" ? null : "rounds")}>
+            查房要点
+          </button>
           <button type="button" className="btn btn-ghost" onClick={() => window.print()}>
             打印报告
           </button>
@@ -214,6 +227,17 @@ export default function PatientWorkspace({
           )}
         </div>
       </div>
+
+      {aiPanel === "handover" && (
+        <AiDraftBlock feature="handover-draft" title="交班草稿"
+          patientId={patient.id} stayId={stay.id} demo={demo}
+          buttonLabel="生成交班草稿" rows={8} />
+      )}
+      {aiPanel === "rounds" && (
+        <AiDraftBlock feature="rounds-points" title="查房要点"
+          patientId={patient.id} stayId={stay.id} demo={demo}
+          buttonLabel="生成查房要点" rows={7} />
+      )}
 
       <div className="flex items-start gap-3">
         <nav className="panel sticky top-3 w-36 shrink-0 py-2 max-md:hidden">
@@ -284,6 +308,132 @@ export default function PatientWorkspace({
     );
   }
 
+
+  function bundlePanel() {
+    const bundle = bundleCountdown({
+      episodeHour: currentEpisode?.episodeHour ?? snapshot.suspectedInfectionHour,
+      nowHour: snapshot.hour,
+      interventions: detail.interventions,
+      lactateHours: (detail.series.lactate ?? []).map((point) => point.hour),
+      mapLatest: snapshot.latest.map ?? null,
+    });
+    return (
+      <section className="panel">
+        <h2 className="panel-title">
+          Bundle 时效倒计时
+          <span className="text-[12.5px] font-normal text-host-muted">
+            规则提醒，非正式判定
+          </span>
+        </h2>
+        {bundle.t0Hour === null ? (
+          <p className="px-4 py-3 text-[13px] text-risk-warn">
+            资料不足：{bundle.missing.join("；")}
+          </p>
+        ) : (
+          <div className="overflow-x-auto px-4 py-3">
+            <table className="data-table">
+              <thead>
+                <tr><th>项目</th><th>时效窗</th><th>状态</th><th>说明</th></tr>
+              </thead>
+              <tbody>
+                {bundle.items.map((item) => (
+                  <tr key={item.code}>
+                    <td className="font-semibold">{item.label}</td>
+                    <td className="tabular-nums">{item.windowHours} 小时</td>
+                    <td className={
+                      item.status === "overdue" || item.status === "done-late" ? "font-semibold text-risk-warn"
+                        : item.status === "due" ? "font-semibold text-risk-warn" : ""
+                    }>
+                      {item.status === "done" || item.status === "done-late"
+                        ? `已记录（${fmtHour(item.doneHour!)}${item.status === "done-late" ? "，超窗" : ""}）`
+                        : item.status === "overdue"
+                          ? `未记录，已超窗 ${Math.abs(item.remainingMinutes ?? 0)} 分钟`
+                          : `未记录，剩余 ${item.remainingMinutes ?? 0} 分钟`}
+                    </td>
+                    <td className="text-host-muted">{item.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  function clinicalChecksPanel() {
+    const deterioration = deteriorationChecks(snapshot.earlyWarning.signals);
+    const keyChecks = keyIndicatorChecks({
+      latest: snapshot.latest,
+      labs: workspace.labs.map((lab) => ({
+        code: lab.code, label: lab.label, unit: lab.unit, ref: lab.ref,
+        value: labLatest(lab)?.value ?? null, decimals: lab.decimals,
+      })),
+    });
+    const riskLines = riskChangeLines({
+      history: detail.scoreHistory,
+      nowHour: snapshot.hour,
+      sofaNow: snapshot.sofa.total,
+      sofaComplete: snapshot.sofa.complete,
+      missingOrgans: snapshot.sofa.missingOrgans,
+      partialOrgans: snapshot.sofa.partialOrgans,
+      subScores: snapshot.sofa.subScores,
+      qsofaNow: snapshot.qsofa.total,
+    });
+    const checkList = (items: typeof deterioration, empty: string) =>
+      items.length === 0
+        ? <p className="text-[13px] text-host-muted">{empty}</p>
+        : (
+          <ul className="space-y-1.5">
+            {items.map((item) => (
+              <li key={item.code} className="text-[13px] leading-6">
+                <span className={`font-semibold ${
+                  item.level === "high" ? "text-risk-high"
+                    : item.level === "warn" ? "text-risk-warn" : ""
+                }`}>{item.title}</span>
+                <span className="ml-2 tabular-nums text-host-muted">{item.basis}</span>
+                <span className="block text-host-muted">{item.action}</span>
+              </li>
+            ))}
+          </ul>
+        );
+    return (
+      <div className="space-y-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          <section className="panel">
+            <h2 className="panel-title">
+              恶化趋势核查
+              <span className="text-[12.5px] font-normal text-host-muted">
+                趋势规则，非模型预测
+              </span>
+            </h2>
+            <div className="px-4 py-3">
+              {checkList(deterioration, "暂无恶化趋势信号（缺失不算正常）")}
+            </div>
+          </section>
+          <section className="panel">
+            <h2 className="panel-title">
+              关键指标核查
+              <span className="text-[12.5px] font-normal text-host-muted">
+                只提示核查，不下医嘱
+              </span>
+            </h2>
+            <div className="px-4 py-3">
+              {checkList(keyChecks, "关键指标暂无异常核查项（缺失不算正常）")}
+            </div>
+          </section>
+        </div>
+        <section className="panel">
+          <h2 className="panel-title">评分变化解读</h2>
+          <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">
+            {riskLines.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+        </section>
+        {bundlePanel()}
+      </div>
+    );
+  }
+
   function renderTab() {
     switch (tab) {
       case "overview": return overviewTab();
@@ -341,7 +491,6 @@ export default function PatientWorkspace({
       case "risk": return riskTab();
       case "alerts": return alertsTab();
       case "timeline": return timelineTab();
-      case "ai": return aiTab();
       default: return null;
     }
   }
@@ -349,6 +498,10 @@ export default function PatientWorkspace({
   function overviewTab() {
     return (
       <div className="space-y-3">
+        <AiDraftBlock feature="patient-summary" title="病情摘要"
+          patientId={patient.id} stayId={stay.id} demo={demo}
+          buttonLabel="生成摘要" rows={6} />
+        {clinicalChecksPanel()}
         {detail.backendAssessment && (
           <section className="panel">
             <h2 className="panel-title">
@@ -484,6 +637,7 @@ export default function PatientWorkspace({
 
   function labsTab() {
     return (
+      <div className="space-y-3">
       <section className="panel">
         <h2 className="panel-title">
           检验结果{!demo ? "（适配层）" : ""}
@@ -537,6 +691,10 @@ export default function PatientWorkspace({
         )}
         {!demo && <div className="px-4 pb-3"><UnavailableNote items={workspace.unavailable} /></div>}
       </section>
+      <AiDraftBlock feature="lab-interpretation" title="检验异常解读"
+        patientId={patient.id} stayId={stay.id} demo={demo}
+        buttonLabel="生成检验解读" rows={6} />
+      </div>
     );
   }
 
@@ -804,6 +962,7 @@ export default function PatientWorkspace({
                     </span>
                   </div>
                   <p className="pt-1 leading-6">{alert.evidence.reason}</p>
+                  <AlertExplainInline patientId={patient.id} stayId={stay.id} alertId={alert.id} />
                   <details className="explain pt-1">
                     <summary>证据明细</summary>
                     <dl className="grid grid-cols-2 gap-x-6 gap-y-1 pt-2 tabular-nums md:grid-cols-3">
@@ -876,43 +1035,4 @@ export default function PatientWorkspace({
     );
   }
 
-  function aiTab() {
-    return (
-      <div className="space-y-3">
-        <section className="panel">
-          <h2 className="panel-title">
-            AI 辅助
-            <Link href={`/ai?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
-              AI 工作台 →
-            </Link>
-          </h2>
-          <div className="px-4 py-3 text-[13px] leading-6">
-            <div>临床 AI Agent：<strong>{agent.configured ? "已配置" : "未配置"}</strong>
-              <span className="ml-2 text-host-muted">{agent.label}</span></div>
-          </div>
-        </section>
-        <AiFeaturesPanel
-          patientId={patient.id}
-          stayId={stay.id}
-          alerts={detail.alerts.map((a) => ({
-            id: a.id, title: a.title, level: a.level, status: a.status,
-          }))}
-          demo={demo}
-          scope="patient"
-        />
-        <section className="panel">
-          <h2 className="panel-title">规则摘要（非 AI 生成）</h2>
-          <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">
-            <li>综合风险 {snapshot.risk}：{snapshot.riskDetail.reasons.join("；") || "无明显风险信号"}</li>
-            <li>脓毒症筛查：{sepsisStatus.reason}；{snapshot.sepsis.reasons.join("；")}</li>
-            <li>趋势信号：{snapshot.earlyWarning.signals.length
-              ? snapshot.earlyWarning.signals.map((s) => `${s.label}（${s.evidence}）`).join("；")
-              : "暂无"}</li>
-            <li>待复核：{reviewItems.length ? reviewItems.join("；") : "暂无"}</li>
-            <li>数据完整性：{snapshot.sofa.complete ? "SOFA 完整" : `SOFA 不完整（${[...snapshot.sofa.missingOrgans, ...snapshot.sofa.partialOrgans].join("、")}），缺失不算正常`}</li>
-          </ul>
-        </section>
-      </div>
-    );
-  }
 }

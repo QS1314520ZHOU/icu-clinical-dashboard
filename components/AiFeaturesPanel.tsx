@@ -1,12 +1,15 @@
 "use client";
 
 /**
- * AI 功能：病情摘要 / 交班 / 查房 / 医嘱核查 / 检验解读 / 转科小结 / 家属沟通 /
- * 预警解释 / 科室日报周报 / 自然语言查询 / 质控归因。
- * 统一走 POST /api/ai/features；返回一律是草稿（requiresReview），可编辑、待人工审核，
- * 不自动保存、不进病历、不自动医嘱。真实模式 AI 未开通（503 ai_unconfigured）
- * 显示「AI 未开通」提示而非报错；其余错误如实显示，不编造内容。
- * 切患者清全部状态，请求序号防旧响应回写到新患者。
+ * AI 嵌入块（去花哨后只留医生天天用的六项，入口在正在看的页面）：
+ * 病情摘要（患者概览顶部）/ 交班草稿（患者页 + 科室交班清单）/
+ * 查房要点（患者页）/ 预警解释（预警详情内）/ 检验解读（检验页异常项旁）/
+ * 自然语言查询（顶栏搜索框）。
+ * 科室日报周报、质控归因、家属沟通、转科小结、医嘱核查已下线界面
+ * （后端代码保留，界面不显，见 docs/FEATURE_CHECKLIST.md）。
+ * 统一走 POST /api/ai/features；返回一律是草稿，可编辑、待人工审核，
+ * 不自动保存、不进病历。真实模式 AI 未开通显示「AI 未开通」；
+ * 其余错误如实显示，不编造内容。切患者清状态，序号防旧响应回写。
  */
 import { useEffect, useRef, useState } from "react";
 import { useHostAuthorization } from "./HostBridge";
@@ -23,22 +26,16 @@ export interface AiFeatureAlert {
 type FeatureCode =
   | "patient-summary"
   | "alert-explain"
-  | "dept-report"
   | "nl-query"
-  | "quality-attribution"
   | "handover-draft"
   | "rounds-points"
-  | "order-check"
-  | "lab-interpretation"
-  | "transfer-summary"
-  | "family-communication";
+  | "lab-interpretation";
 
 interface FeatureResult {
   mode: "llm" | "template";
   model: string | null;
   label: string;
   draft: string;
-  citations: string[];
   missing: string[];
   fallbackReason: string | null;
   demo: boolean;
@@ -61,9 +58,6 @@ interface FeatureRun {
   reset: () => void;
 }
 
-const LEVEL_LABEL: Record<string, string> = RISK_LABEL;
-const STATUS_LABEL: Record<string, string> = ALERT_STATUS_LABEL;
-
 function stringList(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "")
@@ -80,7 +74,6 @@ function parseResult(body: Record<string, unknown>): FeatureResult {
       ? body.label
       : body.mode === "llm" ? "大模型生成草稿" : "模板生成草稿",
     draft: typeof body.draft === "string" ? body.draft : "",
-    citations: stringList(body.citations),
     missing: stringList(body.missing),
     fallbackReason: typeof body.fallbackReason === "string" && body.fallbackReason
       ? body.fallbackReason
@@ -99,6 +92,33 @@ function parseResult(body: Record<string, unknown>): FeatureResult {
         }))
       : null,
   };
+}
+
+async function fetchFeature(
+  token: string | null,
+  feature: FeatureCode,
+  extra: Record<string, unknown>,
+): Promise<{ ok: true; result: FeatureResult } | { ok: false; unconfigured: boolean; error: string }> {
+  const res = await fetch("/api/ai/features", {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { [HOST_GRANT_HEADER]: token } : {}),
+    },
+    body: JSON.stringify({ feature, ...extra }),
+  });
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!res.ok) {
+    return {
+      ok: false,
+      unconfigured: body?.code === "ai_unconfigured",
+      error: typeof body?.error === "string" && body.error
+        ? body.error
+        : `AI 服务请求失败（${res.status}）`,
+    };
+  }
+  return { ok: true, result: parseResult(body ?? {}) };
 }
 
 /** 单项功能的请求状态机：loading 防连点、序号防竞态、切患者清状态。 */
@@ -124,7 +144,7 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
     setConfirmed(false);
   }
 
-  // 切患者清状态（含科室级块），防上一位患者/上一截面草稿残留误读
+  // 切患者清状态，防上一位患者草稿残留误读
   useEffect(() => {
     reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,36 +164,21 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
     setConfirmed(false);
     void (async () => {
       try {
-        const token = tokenRef.current;
-        const res = await fetch("/api/ai/features", {
-          method: "POST",
-          cache: "no-store",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { [HOST_GRANT_HEADER]: token } : {}),
-          },
-          body: JSON.stringify({ feature, ...extra }),
-        });
-        const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        const outcome = await fetchFeature(tokenRef.current, feature, extra);
         if (seq !== seqRef.current) return; // 已切患者/已重置，丢弃旧响应
-        if (!res.ok) {
-          const message = typeof body?.error === "string" && body.error
-            ? body.error
-            : `AI 服务请求失败（${res.status}）`;
-          if (body?.code === "ai_unconfigured") {
+        if (!outcome.ok) {
+          setError(outcome.error);
+          if (outcome.unconfigured) {
             setResult(null);
             setDraftState("");
-            setError(message);
             setStatus("unconfigured");
           } else {
-            setError(message);
             setStatus("error");
           }
           return;
         }
-        const parsed = parseResult(body ?? {});
-        setResult(parsed);
-        setDraftState(parsed.draft);
+        setResult(outcome.result);
+        setDraftState(outcome.result.draft);
         setStatus("done");
       } catch (err) {
         if (seq !== seqRef.current) return;
@@ -186,20 +191,11 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
   }
 
   return {
-    status,
-    result,
-    draft,
-    setDraft,
-    error,
-    confirmed,
-    setConfirmed,
-    loading: status === "loading",
-    run,
-    reset,
+    status, result, draft, setDraft, error, confirmed, setConfirmed,
+    loading: status === "loading", run, reset,
   };
 }
 
-/** 结果元信息：只留生成方式标签、回退与缺失状态。 */
 function ResultMeta({ result }: { result: FeatureResult }) {
   return (
     <div className="pt-2">
@@ -229,7 +225,6 @@ function ResultMeta({ result }: { result: FeatureResult }) {
   );
 }
 
-/** 未开通（琥珀提示）与真实错误（红框如实显示）分开呈现。 */
 function RunFeedback({ runState }: { runState: FeatureRun }) {
   if (runState.status === "unconfigured") {
     return (
@@ -251,12 +246,8 @@ function RunFeedback({ runState }: { runState: FeatureRun }) {
 const TEXTAREA_CLASS =
   "w-full border border-[#b9cde8] bg-white px-2 py-1.5 text-[13px] leading-6 focus:outline focus:outline-2 focus:outline-[#2f8bff]";
 
-/** 可编辑草稿区（生成完成后出现），含元信息与可选人工确认。 */
 function DraftEditor({
-  runState,
-  rows,
-  ariaLabel,
-  withConfirm = false,
+  runState, rows, ariaLabel, withConfirm = true,
 }: {
   runState: FeatureRun;
   rows: number;
@@ -291,365 +282,164 @@ function DraftEditor({
   );
 }
 
-function BlockShell({
-  title,
-  children,
-  wide = false,
+/**
+ * 通用患者草稿块：标题 + 生成/刷新 + 可编辑草稿 + 人工确认。
+ * 病情摘要 / 交班草稿 / 查房要点 / 检验解读共用，嵌在医生正在看的页面。
+ */
+export function AiDraftBlock({
+  feature, title, patientId, stayId, demo, buttonLabel, rows = 7,
 }: {
+  feature: "patient-summary" | "handover-draft" | "rounds-points" | "lab-interpretation";
   title: string;
-  children: React.ReactNode;
-  wide?: boolean;
-}) {
-  return (
-    <section className={`border border-[#d3e0f0] bg-white px-4 py-3 ${wide ? "xl:col-span-2" : ""}`}>
-      <h3 className="flex items-center gap-2 text-[14px] font-semibold"><span className="h-[15px] w-[3px] bg-host-blue" />{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-function GenerateButton({
-  runState,
-  label,
-  regenerateLabel,
-  disabled = false,
-  onClick,
-}: {
-  runState: FeatureRun;
-  label: string;
-  regenerateLabel?: string;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="btn"
-      disabled={disabled || runState.loading}
-      onClick={onClick}
-    >
-      {runState.loading
-        ? "生成中…"
-        : runState.status === "done" && regenerateLabel
-          ? regenerateLabel
-          : label}
-    </button>
-  );
-}
-
-const NL_EXAMPLES = ["今天谁 SOFA 涨了", "Bundle 未完成的有哪些", "待处理预警有哪些"];
-
-export default function AiFeaturesPanel({
-  patientId,
-  stayId,
-  alerts,
-  demo,
-  scope = "full",
-}: {
   patientId: string;
-  stayId: string;
-  alerts: AiFeatureAlert[];
+  stayId?: string;
   demo: boolean;
-  /** patient=患者工作台内嵌，只显患者类；full=AI 工作台全部 */
-  scope?: "full" | "patient";
+  buttonLabel: string;
+  rows?: number;
 }) {
-  const summary = useFeatureRun("patient-summary", patientId);
-  const alertExplain = useFeatureRun("alert-explain", patientId);
-  const deptReport = useFeatureRun("dept-report", patientId);
-  const nlQuery = useFeatureRun("nl-query", patientId);
-  const quality = useFeatureRun("quality-attribution", patientId);
-  const handover = useFeatureRun("handover-draft", patientId);
-  const rounds = useFeatureRun("rounds-points", patientId);
-  const orderCheck = useFeatureRun("order-check", patientId);
-  const lab = useFeatureRun("lab-interpretation", patientId);
-  const transfer = useFeatureRun("transfer-summary", patientId);
-  const family = useFeatureRun("family-communication", patientId);
-
-  const [selectedAlertId, setSelectedAlertId] = useState("");
-  const [reportType, setReportType] = useState<"daily" | "weekly">("daily");
-  const [nlQuestion, setNlQuestion] = useState("");
-
-  // 预警清单变化（切患者/数据刷新）时校正选择，默认选第一条
-  const alertIdsKey = alerts.map((a) => a.id).join(",");
-  useEffect(() => {
-    setSelectedAlertId((prev) =>
-      alerts.some((a) => a.id === prev) ? prev : (alerts[0]?.id ?? ""));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [alertIdsKey]);
-
-  // 切患者清输入（各块结果已在 useFeatureRun 内清）
-  useEffect(() => {
-    setNlQuestion("");
-    setReportType("daily");
-  }, [patientId]);
-
-  function submitNl(question: string) {
-    const trimmed = question.trim();
-    if (!trimmed) return;
-    nlQuery.run({ question: trimmed });
-  }
-
+  const runState = useFeatureRun(feature, patientId);
   return (
     <section className="panel">
       <h2 className="panel-title">
-        AI 功能
+        {title}
         {demo && (
           <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
             演示
           </span>
         )}
         <span className="text-[12.5px] font-normal text-host-muted">草稿待人工审核</span>
+        <button
+          type="button"
+          className="btn ml-auto"
+          disabled={runState.loading}
+          onClick={() => runState.run({ patientId, stayId })}
+        >
+          {runState.loading ? "生成中…" : runState.status === "done" ? "重新生成" : buttonLabel}
+        </button>
       </h2>
-      <div className="grid grid-cols-1 gap-3 px-4 py-3 xl:grid-cols-2">
-        {/* 1. 患者病情摘要 */}
-        <BlockShell title="患者病情摘要">
-          <div className="pt-2">
-            <GenerateButton
-              runState={summary}
-              label="生成摘要"
-              regenerateLabel="重新生成"
-              onClick={() => summary.run({ patientId, stayId })}
-            />
-          </div>
-          <RunFeedback runState={summary} />
-          <DraftEditor runState={summary} rows={8} ariaLabel="患者病情摘要草稿" withConfirm />
-        </BlockShell>
+      {(runState.status !== "idle") && (
+        <div className="px-4 pb-3">
+          <RunFeedback runState={runState} />
+          <DraftEditor runState={runState} rows={rows} ariaLabel={`${title}草稿`} />
+        </div>
+      )}
+    </section>
+  );
+}
 
-        {/* 2. 预警解释 */}
-        <BlockShell title="预警解释">
-          {alerts.length === 0 ? (
-            <p className="pt-2 text-[13px] text-host-muted">暂无预警</p>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2 pt-2">
-              <select
-                value={selectedAlertId}
-                onChange={(e) => {
-                  setSelectedAlertId(e.target.value);
-                  alertExplain.reset();
-                }}
-                className="min-w-[min(280px,100%)] flex-1"
-                aria-label="选择要解释的预警"
-              >
-                {alerts.map((alert) => (
-                  <option key={alert.id} value={alert.id}>
-                    {alert.title}（{LEVEL_LABEL[alert.level] ?? "级别未知"} · {STATUS_LABEL[alert.status] ?? "状态未知"}）
-                  </option>
-                ))}
-              </select>
-              <GenerateButton
-                runState={alertExplain}
-                label="生成解释"
-                regenerateLabel="重新生成"
-                disabled={!selectedAlertId}
-                onClick={() => alertExplain.run({ patientId, stayId, alertId: selectedAlertId })}
-              />
-            </div>
-          )}
-          <RunFeedback runState={alertExplain} />
-          <DraftEditor runState={alertExplain} rows={7} ariaLabel="预警解释草稿" />
-        </BlockShell>
-
-
-        <BlockShell title="交班草稿">
-          <div className="pt-2">
-            <GenerateButton
-              runState={handover}
-              label="生成交班草稿"
-              regenerateLabel="重新生成"
-              onClick={() => handover.run({ patientId, stayId })}
-            />
-          </div>
-          <RunFeedback runState={handover} />
-          <DraftEditor runState={handover} rows={8} ariaLabel="交班草稿草稿" withConfirm />
-        </BlockShell>
-
-        <BlockShell title="查房要点">
-          <div className="pt-2">
-            <GenerateButton
-              runState={rounds}
-              label="生成查房要点"
-              regenerateLabel="重新生成"
-              onClick={() => rounds.run({ patientId, stayId })}
-            />
-          </div>
-          <RunFeedback runState={rounds} />
-          <DraftEditor runState={rounds} rows={7} ariaLabel="查房要点草稿" withConfirm />
-        </BlockShell>
-
-        <BlockShell title="医嘱核查提示">
-          <div className="pt-2">
-            <GenerateButton
-              runState={orderCheck}
-              label="生成核查提示"
-              regenerateLabel="重新生成"
-              onClick={() => orderCheck.run({ patientId, stayId })}
-            />
-          </div>
-          <RunFeedback runState={orderCheck} />
-          <DraftEditor runState={orderCheck} rows={7} ariaLabel="医嘱核查提示草稿" withConfirm />
-        </BlockShell>
-
-        <BlockShell title="检验异常解读">
-          <div className="pt-2">
-            <GenerateButton
-              runState={lab}
-              label="生成检验解读"
-              regenerateLabel="重新生成"
-              onClick={() => lab.run({ patientId, stayId })}
-            />
-          </div>
-          <RunFeedback runState={lab} />
-          <DraftEditor runState={lab} rows={7} ariaLabel="检验异常解读草稿" withConfirm />
-        </BlockShell>
-
-        <BlockShell title="转科 / 出院小结">
-          <div className="pt-2">
-            <GenerateButton
-              runState={transfer}
-              label="生成小结草稿"
-              regenerateLabel="重新生成"
-              onClick={() => transfer.run({ patientId, stayId })}
-            />
-          </div>
-          <RunFeedback runState={transfer} />
-          <DraftEditor runState={transfer} rows={8} ariaLabel="转科 / 出院小结草稿" withConfirm />
-        </BlockShell>
-
-        <BlockShell title="家属沟通要点">
-          <div className="pt-2">
-            <GenerateButton
-              runState={family}
-              label="生成沟通要点"
-              regenerateLabel="重新生成"
-              onClick={() => family.run({ patientId, stayId })}
-            />
-          </div>
-          <RunFeedback runState={family} />
-          <DraftEditor runState={family} rows={7} ariaLabel="家属沟通要点草稿" withConfirm />
-        </BlockShell>
-
-        {scope === "full" && (<>
-        {/* 3. 科室日报/周报 */}
-        <BlockShell title="科室日报 / 周报">
-          <div className="flex flex-wrap items-center gap-2 pt-2">
-            <div className="flex gap-1.5" role="group" aria-label="报告周期">
-              <button
-                type="button"
-                className={`chip-btn ${reportType === "daily" ? "active" : ""}`}
-                onClick={() => {
-                  if (reportType !== "daily") {
-                    setReportType("daily");
-                    deptReport.reset();
-                  }
-                }}
-              >
-                日报
-              </button>
-              <button
-                type="button"
-                className={`chip-btn ${reportType === "weekly" ? "active" : ""}`}
-                onClick={() => {
-                  if (reportType !== "weekly") {
-                    setReportType("weekly");
-                    deptReport.reset();
-                  }
-                }}
-              >
-                周报
-              </button>
-            </div>
-            <GenerateButton
-              runState={deptReport}
-              label={reportType === "daily" ? "生成日报" : "生成周报"}
-              regenerateLabel="重新生成"
-              onClick={() => deptReport.run({ reportType })}
-            />
-          </div>
-          <RunFeedback runState={deptReport} />
-          <DraftEditor runState={deptReport} rows={8} ariaLabel="科室报告草稿" />
-        </BlockShell>
-
-        {/* 5. 质控归因（与日报同行，查询块整行在下） */}
-        <BlockShell title="质控归因">
-          <div className="pt-2">
-            <GenerateButton
-              runState={quality}
-              label="生成归因分析"
-              regenerateLabel="重新生成"
-              onClick={() => quality.run({})}
-            />
-          </div>
-          <RunFeedback runState={quality} />
-          <DraftEditor runState={quality} rows={8} ariaLabel="质控归因草稿" />
-        </BlockShell>
-
-        {/* 4. 自然语言查询 */}
-        <BlockShell title="自然语言查询" wide>
-          <div className="flex flex-wrap gap-1.5 pt-2">
-            {NL_EXAMPLES.map((example) => (
-              <button
-                key={example}
-                type="button"
-                className="chip-btn"
-                disabled={nlQuery.loading}
-                onClick={() => {
-                  setNlQuestion(example);
-                  submitNl(example);
-                }}
-              >
-                {example}
-              </button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-2">
-            <input
-              type="text"
-              value={nlQuestion}
-              onChange={(e) => setNlQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") submitNl(nlQuestion);
-              }}
-              className="min-w-[min(320px,100%)] flex-1"
-              aria-label="自然语言查询问题"
-              placeholder="例如：今天谁 SOFA 涨了"
-            />
+/** 预警解释：嵌预警详情，点开才生成，不占主界面。 */
+export function AlertExplainInline({
+  patientId, stayId, alertId,
+}: {
+  patientId: string;
+  stayId?: string;
+  alertId: string;
+}) {
+  const runState = useFeatureRun("alert-explain", patientId);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { setOpen(false); }, [alertId, patientId]);
+  return (
+    <div className="pt-2">
+      <button
+        type="button"
+        className="btn btn-ghost"
+        disabled={runState.loading}
+        onClick={() => {
+          if (!open && runState.status === "idle") {
+            runState.run({ patientId, stayId, alertId });
+          }
+          setOpen(!open);
+        }}
+      >
+        {runState.loading ? "生成中…" : open ? "收起 AI 解释" : "AI 解释"}
+      </button>
+      {open && (
+        <>
+          <RunFeedback runState={runState} />
+          <DraftEditor runState={runState} rows={6} ariaLabel="预警解释草稿" withConfirm={false} />
+          {runState.status === "done" && (
             <button
               type="button"
-              className="btn"
-              disabled={nlQuery.loading || !nlQuestion.trim()}
-              onClick={() => submitNl(nlQuestion)}
+              className="btn btn-ghost mt-2"
+              disabled={runState.loading}
+              onClick={() => runState.run({ patientId, stayId, alertId })}
             >
-              {nlQuery.loading ? "查询中…" : "查询"}
+              重新生成
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 自然语言查询：顶栏搜索框入口，结果下拉展示，只查不改。 */
+export function NlQuerySearch() {
+  const runState = useFeatureRun("nl-query", "");
+  const [question, setQuestion] = useState("");
+  const [open, setOpen] = useState(false);
+
+  function submit() {
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    setOpen(true);
+    runState.run({ question: trimmed });
+  }
+
+  return (
+    <div className="relative hidden items-center xl:flex">
+      <input
+        type="search"
+        value={question}
+        onChange={(e) => setQuestion(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
+        onFocus={() => { if (runState.status !== "idle") setOpen(true); }}
+        className="w-48"
+        aria-label="自然语言查询"
+        placeholder="查：今天谁 SOFA 涨了"
+      />
+      <button
+        type="button"
+        className="btn ml-1.5"
+        disabled={runState.loading || !question.trim()}
+        onClick={submit}
+      >
+        {runState.loading ? "查询中…" : "查询"}
+      </button>
+      {open && runState.status !== "idle" && (
+        <div className="absolute right-0 top-full z-30 mt-2 max-h-[70vh] w-[520px] max-w-[90vw] overflow-y-auto border border-[#b9cde8] bg-white px-4 py-3 shadow-lg">
+          <div className="flex items-center">
+            <span className="text-[13px] font-semibold">查询结果</span>
+            {runState.result?.intent && (
+              <span className="ml-2 border border-[#bcd3f2] bg-[#e8f1fd] px-1.5 py-px text-[12px] font-semibold text-host-blue">
+                {runState.result.intent.label}
+              </span>
+            )}
+            <button
+              type="button"
+              className="ml-auto text-[13px] font-semibold text-host-blue hover:underline"
+              onClick={() => setOpen(false)}
+            >
+              关闭
             </button>
           </div>
-          <RunFeedback runState={nlQuery} />
-          {nlQuery.status === "done" && nlQuery.result && (
-            <div className="pt-3">
-              {nlQuery.result.intent && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="border border-[#bcd3f2] bg-[#e8f1fd] px-1.5 py-px text-[12px] font-semibold text-host-blue">
-                    {nlQuery.result.intent.label}
-                  </span>
-                </div>
-              )}
-              {nlQuery.result.draft && (
+          <RunFeedback runState={runState} />
+          {runState.status === "done" && runState.result && (
+            <>
+              {runState.result.draft && (
                 <p className="whitespace-pre-wrap pt-2 text-[13px] leading-6">
-                  {nlQuery.result.draft}
+                  {runState.result.draft}
                 </p>
               )}
-              {nlQuery.result.rows !== null && (
-                nlQuery.result.rows.length > 0 ? (
+              {runState.result.rows !== null && (
+                runState.result.rows.length > 0 ? (
                   <div className="overflow-x-auto pt-2">
                     <table className="data-table">
                       <thead>
-                        <tr>
-                          <th>床号</th>
-                          <th>姓名</th>
-                          <th>详情</th>
-                        </tr>
+                        <tr><th>床号</th><th>姓名</th><th>详情</th></tr>
                       </thead>
                       <tbody>
-                        {nlQuery.result.rows.map((row, idx) => (
+                        {runState.result.rows.map((row, idx) => (
                           <tr key={idx}>
                             <td>{row.bed || "—"}</td>
                             <td>{row.name || "—"}</td>
@@ -663,12 +453,288 @@ export default function AiFeaturesPanel({
                   <p className="pt-2 text-[13px] text-host-muted">无匹配记录。</p>
                 )
               )}
-              <ResultMeta result={nlQuery.result} />
+              <ResultMeta result={runState.result} />
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface HandoverEntry {
+  status: RunStatus;
+  draft: string;
+  result: FeatureResult | null;
+  error: string | null;
+  confirmed: boolean;
+}
+
+/**
+ * 科室交班清单：全科患者逐个生成交班草稿（顺序生成，不并发打模型），
+ * 每份可编辑、人工确认。默认折叠，交班时展开。
+ */
+export function DeptHandoverList({
+  patients, demo,
+}: {
+  patients: { patientId: string; bed: string | null; name: string | null }[];
+  demo: boolean;
+}) {
+  const { grantToken } = useHostAuthorization();
+  const tokenRef = useRef<string | null>(grantToken);
+  tokenRef.current = grantToken;
+  const [open, setOpen] = useState(false);
+  const [entries, setEntries] = useState<Record<string, HandoverEntry>>({});
+  const [busyAll, setBusyAll] = useState(false);
+  const busyRef = useRef<Set<string>>(new Set());
+
+  // 患者清单变化（刷新/换科）清掉已不在清单内的草稿，防串人
+  const idsKey = patients.map((p) => p.patientId).join(",");
+  useEffect(() => {
+    const ids = new Set(idsKey ? idsKey.split(",") : []);
+    setEntries((prev) => Object.fromEntries(
+      Object.entries(prev).filter(([id]) => ids.has(id)),
+    ));
+  }, [idsKey]);
+
+  async function generate(patientId: string) {
+    if (busyRef.current.has(patientId)) return;
+    busyRef.current.add(patientId);
+    setEntries((prev) => ({
+      ...prev,
+      [patientId]: {
+        status: "loading", draft: prev[patientId]?.draft ?? "",
+        result: prev[patientId]?.result ?? null, error: null, confirmed: false,
+      },
+    }));
+    try {
+      const outcome = await fetchFeature(tokenRef.current, "handover-draft", { patientId });
+      setEntries((prev) => ({
+        ...prev,
+        [patientId]: outcome.ok
+          ? { status: "done", draft: outcome.result.draft, result: outcome.result, error: null, confirmed: false }
+          : {
+              status: outcome.unconfigured ? "unconfigured" : "error",
+              draft: "", result: null, error: outcome.error, confirmed: false,
+            },
+      }));
+    } catch (err) {
+      setEntries((prev) => ({
+        ...prev,
+        [patientId]: {
+          status: "error", draft: "", result: null,
+          error: err instanceof Error ? err.message : "AI 调用失败", confirmed: false,
+        },
+      }));
+    } finally {
+      busyRef.current.delete(patientId);
+    }
+  }
+
+  async function generateAll() {
+    if (busyAll) return;
+    setBusyAll(true);
+    try {
+      for (const patient of patients) {
+        // 逐个顺序生成，任一失败不中断其余患者
+        await generate(patient.patientId);
+      }
+    } finally {
+      setBusyAll(false);
+    }
+  }
+
+  return (
+    <section className="panel mb-3">
+      <h2 className="panel-title">
+        科室交班清单
+        {demo && (
+          <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
+            演示
+          </span>
+        )}
+        <span className="text-[12.5px] font-normal text-host-muted">
+          全科 {patients.length} 人 · 草稿待人工审核
+        </span>
+        <span className="ml-auto flex gap-1.5">
+          {open && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busyAll || patients.length === 0}
+              onClick={() => void generateAll()}
+            >
+              {busyAll ? "逐个生成中…" : "逐个生成全部"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "收起" : "展开交班"}
+          </button>
+        </span>
+      </h2>
+      {open && (
+        patients.length === 0
+          ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无在院患者</p>
+          : (
+            <div className="divide-y divide-[#e3ecf8]">
+              {patients.map((patient) => {
+                const entry = entries[patient.patientId];
+                return (
+                  <div key={patient.patientId} className="px-4 py-2.5">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="font-semibold tabular-nums">{patient.bed || "床位未知"}</span>
+                      <span className="font-semibold">{patient.name || "未命名"}</span>
+                      {entry?.confirmed && (
+                        <span className="border border-[#c4e2d0] bg-[#e9f5ee] px-1.5 py-px text-[12px] font-semibold text-risk-stable">
+                          已人工确认
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost ml-auto"
+                        disabled={entry?.status === "loading" || busyAll}
+                        onClick={() => void generate(patient.patientId)}
+                      >
+                        {entry?.status === "loading"
+                          ? "生成中…"
+                          : entry?.status === "done" ? "重新生成" : "生成交班草稿"}
+                      </button>
+                    </div>
+                    {entry?.status === "unconfigured" && (
+                      <div className="mt-2 border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] text-[#92580a]">
+                        <strong>AI 未开通</strong>
+                      </div>
+                    )}
+                    {entry?.status === "error" && (
+                      <div className="mt-2 border border-[#f3c2c2] bg-[#fdecec] px-3 py-2 text-[13px] font-semibold text-risk-high">
+                        生成失败：{entry.error}
+                      </div>
+                    )}
+                    {entry?.status === "done" && entry.result && (
+                      <div className="pt-2">
+                        <textarea
+                          value={entry.draft}
+                          onChange={(e) => setEntries((prev) => ({
+                            ...prev,
+                            [patient.patientId]: {
+                              ...entry, draft: e.target.value, confirmed: false,
+                            },
+                          }))}
+                          rows={6}
+                          className={TEXTAREA_CLASS}
+                          aria-label={`${patient.bed || ""}交班草稿`}
+                        />
+                        <ResultMeta result={entry.result} />
+                        <div className="pt-2">
+                          <button
+                            type="button"
+                            className={entry.confirmed ? "btn btn-ghost" : "btn"}
+                            disabled={!entry.draft.trim()}
+                            onClick={() => setEntries((prev) => ({
+                              ...prev,
+                              [patient.patientId]: { ...entry, confirmed: !entry.confirmed },
+                            }))}
+                          >
+                            {entry.confirmed ? "已人工确认（点击撤销）" : "人工确认"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )
+      )}
+    </section>
+  );
+}
+
+/**
+ * AI 页（次级入口，导航已移除）：只留保留的患者类四项 + 预警解释，
+ * 与嵌入块同一组件，不再有日报/质控/家属/小结/医嘱核查。
+ */
+export default function AiFeaturesPanel({
+  patientId, stayId, alerts, demo,
+}: {
+  patientId: string;
+  stayId: string;
+  alerts: AiFeatureAlert[];
+  demo: boolean;
+}) {
+  const alertExplain = useFeatureRun("alert-explain", patientId);
+  const [selectedAlertId, setSelectedAlertId] = useState("");
+  const alertIdsKey = alerts.map((a) => a.id).join(",");
+  useEffect(() => {
+    setSelectedAlertId((prev) =>
+      alerts.some((a) => a.id === prev) ? prev : (alerts[0]?.id ?? ""));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertIdsKey]);
+
+  return (
+    <div className="space-y-3">
+      <AiDraftBlock
+        feature="patient-summary" title="患者病情摘要"
+        patientId={patientId} stayId={stayId} demo={demo}
+        buttonLabel="生成摘要" rows={8}
+      />
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        <AiDraftBlock
+          feature="handover-draft" title="交班草稿"
+          patientId={patientId} stayId={stayId} demo={demo}
+          buttonLabel="生成交班草稿" rows={8}
+        />
+        <AiDraftBlock
+          feature="rounds-points" title="查房要点"
+          patientId={patientId} stayId={stayId} demo={demo}
+          buttonLabel="生成查房要点" rows={7}
+        />
+      </div>
+      <AiDraftBlock
+        feature="lab-interpretation" title="检验异常解读"
+        patientId={patientId} stayId={stayId} demo={demo}
+        buttonLabel="生成检验解读" rows={7}
+      />
+      <section className="panel">
+        <h2 className="panel-title">预警解释</h2>
+        <div className="px-4 pb-3">
+          {alerts.length === 0 ? (
+            <p className="pt-2 text-[13px] text-host-muted">暂无预警</p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 pt-3">
+              <select
+                value={selectedAlertId}
+                onChange={(e) => {
+                  setSelectedAlertId(e.target.value);
+                  alertExplain.reset();
+                }}
+                className="min-w-[min(280px,100%)] flex-1"
+                aria-label="选择要解释的预警"
+              >
+                {alerts.map((alert) => (
+                  <option key={alert.id} value={alert.id}>
+                    {alert.title}（{RISK_LABEL[alert.level as keyof typeof RISK_LABEL] ?? "级别未知"} · {ALERT_STATUS_LABEL[alert.status as keyof typeof ALERT_STATUS_LABEL] ?? "状态未知"}）
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn"
+                disabled={!selectedAlertId || alertExplain.loading}
+                onClick={() => alertExplain.run({ patientId, stayId, alertId: selectedAlertId })}
+              >
+                {alertExplain.loading ? "生成中…" : alertExplain.status === "done" ? "重新生成" : "生成解释"}
+              </button>
             </div>
           )}
-        </BlockShell>
-        </>)}
-      </div>
-    </section>
+          <RunFeedback runState={alertExplain} />
+          <DraftEditor runState={alertExplain} rows={7} ariaLabel="预警解释草稿" withConfirm={false} />
+        </div>
+      </section>
+    </div>
   );
 }

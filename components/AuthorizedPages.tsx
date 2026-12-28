@@ -200,7 +200,7 @@ export function OverviewPageClient() {
                 ? <span>{dataQualityStateText(qualityReport)}</span>
                 : <span>未知（暂不可用，不按正常处理）</span>}
             </div>
-            <OverviewBoard cards={cards} emptyBeds={stats.emptyBeds} />
+            <OverviewBoard cards={cards} emptyBeds={stats.emptyBeds} demo={overview.datasource.mode === "demo"} />
           </div>
         );
       }}
