@@ -10,6 +10,8 @@ const NAV = [
   { href: "/labs", label: "检验" },
   { href: "/organ", label: "器官" },
   { href: "/sepsis", label: "脓毒症" },
+  { href: "/nutrition", label: "营养" },
+  { href: "/respiratory", label: "呼吸治疗" },
   { href: "/risk", label: "风险预测" },
   { href: "/alerts", label: "预警" },
   { href: "/quality", label: "质控" },

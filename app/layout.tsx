@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import "./globals.css";
 import PlatformNav from "@/components/PlatformNav";
+import EmbedChrome from "@/components/EmbedChrome";
 import { NlQuerySearch } from "@/components/AiFeaturesPanel";
 import RealtimeStatus from "@/components/RealtimeStatus";
 import {
@@ -64,6 +65,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </div>
             </div>
           </header>
+          <EmbedChrome />
           <HostAccessBanner mode={mode} />
           <main className="mx-auto max-w-[1440px] px-3 py-3 sm:px-4">{children}</main>
           <footer className="mx-auto max-w-[1440px] px-3 pb-6 text-[12px] text-host-muted sm:px-4">

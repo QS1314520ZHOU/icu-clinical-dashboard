@@ -34,7 +34,9 @@ type FeatureCode =
   | "lab-interpretation"
   | "antibiotic-timeliness"
   | "change-attribution"
-  | "similar-cases";
+  | "similar-cases"
+  | "nutrition-summary"
+  | "respiratory-summary";
 
 interface FeatureResult {
   mode: "llm" | "template";
@@ -297,7 +299,8 @@ export function AiDraftBlock({
   feature, title, patientId, stayId, demo, buttonLabel, rows = 7,
 }: {
   feature: "patient-summary" | "handover-draft" | "rounds-points" | "lab-interpretation"
-    | "antibiotic-timeliness" | "change-attribution" | "similar-cases";
+    | "antibiotic-timeliness" | "change-attribution" | "similar-cases"
+    | "nutrition-summary" | "respiratory-summary";
   title: string;
   patientId: string;
   stayId?: string;

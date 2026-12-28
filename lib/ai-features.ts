@@ -25,6 +25,10 @@ import { loadDepartment, loadQuality, type DepartmentLoadResult, type QualityLoa
 import type { QualitySummary } from "./quality-adapter";
 import { METRICS, RISK_LABEL, type Alert, type MetricCode } from "./types";
 import { antibioticTimeliness } from "./antibiotic-timeliness";
+import {
+  demoNutrition, demoVapRecorded, nutritionChecks, sbtScreen, vapChecks,
+  REAL_NUTRITION_MISSING,
+} from "./nutrition-respiratory";
 import { buildWorkspace } from "./workspace-data";
 
 export const AI_FEATURES = [
@@ -33,6 +37,7 @@ export const AI_FEATURES = [
   "handover-draft", "rounds-points", "order-check",
   "lab-interpretation", "transfer-summary", "family-communication",
   "antibiotic-timeliness", "change-attribution", "similar-cases",
+  "nutrition-summary", "respiratory-summary",
 ] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
@@ -1443,6 +1448,72 @@ async function assembleAntibioticTimeliness(
 }
 
 
+async function assembleNutritionSummary(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const input = demo
+    ? demoNutrition(ctx.detail.patient.id, ctx.detail.snapshot.hour)
+    : REAL_NUTRITION_MISSING;
+  const checks = nutritionChecks(input);
+  return finishPatientDraft(ctx, "营养评估摘要草稿", [
+    ctx.statusLine,
+    `营养核查（规则评估${demo ? "，演示派生数据" : ""}）：`
+      + checks.map((c) => `${c.label}——${c.detail}`).join("；") + "。",
+    "建议核查：启动时效、热量蛋白达标、喂养耐受与电解质；"
+      + "本项只汇总核查结果，不开营养处方、不调速率。",
+  ], "整理成营养评估摘要草稿，分段写启动与途径、达标、耐受与再喂养、建议核查；"
+    + "严禁给出配方、剂量或速率指令；",
+  demo ? [] : ["营养结构化数据未接入"]);
+}
+
+async function assembleRespiratorySummary(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { detail } = ctx;
+  const workspace = buildWorkspace({
+    mode: demo ? "demo" : "real",
+    patient: detail.patient, stay: detail.stay, series: detail.series,
+    interventions: detail.interventions, latestHour: detail.snapshot.hour,
+    stays: detail.stays,
+  });
+  const vent = detail.interventions.find((i) => i.type === "ventilation"
+    && (i.endHour === null || i.endHour >= detail.snapshot.hour));
+  const param = (label: string) => {
+    const m = workspace.vent.params.find((x) => x.label === label)?.value.match(/[\d.]+/);
+    return m ? Number(m[0]) : null;
+  };
+  const sbt = sbtScreen({
+    ventilated: demo || vent ? Boolean(vent) : null,
+    ventHours: vent ? detail.snapshot.hour - vent.startHour : null,
+    fio2: detail.snapshot.latest.fio2 ?? param("FiO₂"),
+    peep: demo ? param("PEEP") : null,
+    pfRatio: detail.snapshot.latest.pfRatio ?? null,
+    rr: detail.snapshot.latest.rr ?? null,
+    spo2: detail.snapshot.latest.spo2 ?? null,
+    map: detail.snapshot.latest.map ?? null,
+    rass: null,
+    onVasopressor: detail.interventions.some((i) =>
+      ["norepinephrine", "epinephrine", "dopamine"].includes(i.type)
+      && (i.endHour === null || i.endHour >= detail.snapshot.hour)),
+  });
+  const vap = vapChecks(Boolean(vent), demo ? demoVapRecorded(detail.patient.id) : null);
+  return finishPatientDraft(ctx, "呼吸支持评估摘要草稿", [
+    ctx.statusLine,
+    `通气状态：${workspace.vent.mode}；`
+      + workspace.vent.params.map((x) => `${x.label} ${x.value}`).join("，") + "。",
+    `脱机初筛（规则评估）：${sbt.status}；`
+      + sbt.checks.map((c) => c.detail).join("；") + "。",
+    `VAP预防核查：${vap.map((c) => `${c.label}${c.level === "ok" ? "已记录" : c.level === "warn" ? "未记录" : "待核实"}`).join("、")}。`,
+    "建议核查：氧合趋势、脱机条件与镇静深度、VAP预防逐项落实；"
+      + "本项只汇总评估，不下脱机或拔管决定。",
+  ], "整理成呼吸支持评估摘要草稿，分段写通气状态、脱机初筛、VAP预防、建议核查；"
+    + "严禁给出脱机、拔管或参数调整指令；",
+  demo ? [] : ["呼吸机参数接口未接入", "RASS未接入"]);
+}
 
 const ORGAN_LABEL: Record<string, string> = {
   respiratory: "呼吸", coagulation: "凝血", liver: "肝脏",
@@ -1669,6 +1740,12 @@ export async function runAiFeature(
       break;
     case "change-attribution":
       assembled = await assembleChangeAttribution(req, { adapter }, demo);
+      break;
+    case "nutrition-summary":
+      assembled = await assembleNutritionSummary(req, { adapter }, demo);
+      break;
+    case "respiratory-summary":
+      assembled = await assembleRespiratorySummary(req, { adapter }, demo);
       break;
     case "similar-cases":
       assembled = await assembleSimilarCases(req, { adapter }, demo);

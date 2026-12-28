@@ -17,6 +17,7 @@ import MonitorBoard from "./MonitorBoard";
 import LabsBoard from "./LabsBoard";
 import OrganBoard from "./OrganBoard";
 import SepsisBoard from "./SepsisBoard";
+import { NutritionBoard, RespiratoryBoard } from "./NutritionRespiratoryBoards";
 import RiskBoard from "./RiskBoard";
 import AiBoard from "./AiBoard";
 import { AuthorizedGate, useAuthorizedData } from "./AuthorizedData";
@@ -242,11 +243,12 @@ async function loadSelectedBundle(
 }
 
 export type SelectedPageKind =
-  | "monitor" | "labs" | "organ" | "sepsis" | "risk" | "ai";
+  | "monitor" | "labs" | "organ" | "sepsis" | "risk" | "ai" | "nutrition" | "respiratory";
 
 const SELECTED_BOARDS = {
   monitor: MonitorBoard, labs: LabsBoard, organ: OrganBoard,
   sepsis: SepsisBoard, risk: RiskBoard, ai: AiBoard,
+  nutrition: NutritionBoard, respiratory: RespiratoryBoard,
 } as const;
 
 export function SelectedPageClient({

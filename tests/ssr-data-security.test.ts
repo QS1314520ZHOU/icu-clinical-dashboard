@@ -65,6 +65,8 @@ describe("1/2 未授权页面 HTML/RSC 骨架无患者数据", () => {
       ["脓毒症", createElement(SelectedPageClient, { kind: "sepsis" })],
       ["风险", createElement(SelectedPageClient, { kind: "risk" })],
       ["AI", createElement(SelectedPageClient, { kind: "ai" })],
+      ["营养", createElement(SelectedPageClient, { kind: "nutrition" })],
+      ["呼吸治疗", createElement(SelectedPageClient, { kind: "respiratory" })],
       ["时间轴", createElement(TimelinePageClient, {
         fromHour: null, toHour: null,
       })],
