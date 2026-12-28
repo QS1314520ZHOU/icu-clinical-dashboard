@@ -32,6 +32,8 @@ export interface NutritionInput {
   route: "肠内" | "肠外" | "混合" | "未开始" | null;
   startHour: number | null;
   weightKg: number | null;
+  /** 计重体重（肥胖校正后）；缺失回退实际体重，见 dosingWeight */
+  dosingKg?: number | null;
   deliveredKcal24: number | null;
   deliveredProtein24: number | null;
   intolerance: string[] | null;
@@ -58,11 +60,12 @@ export function nutritionChecks(n: NutritionInput): RuleCheck[] {
   // 达标：目标区间中值作分母；体重/给予量缺失 = 未知不估算
   const t = nutritionTargets(days);
   const attain = (label: string, delivered: number | null, perKg: readonly [number, number] | undefined, unit: string) => {
-    if (!t || !perKg || n.weightKg === null || delivered === null) {
+    const dosingKg = n.dosingKg ?? n.weightKg;
+    if (!t || !perKg || dosingKg === null || delivered === null) {
       checks.push({ label, level: "unknown", detail: "体重或实际给予量缺失，达标率未知（不估算）" });
       return;
     }
-    const target = ((perKg[0] + perKg[1]) / 2) * n.weightKg;
+    const target = ((perKg[0] + perKg[1]) / 2) * dosingKg;
     const rate = Math.round((delivered / target) * 100);
     checks.push({
       label, level: rate > 110 ? "warn" : rate >= 80 ? "ok" : rate >= 60 ? "warn" : "danger",
@@ -273,18 +276,21 @@ export interface NutritionDetail {
   interruptions: { reason: string; hours: number }[] | null;
   tolerance: ToleranceRecord[] | null;
   days: NutritionDay[];
-  /** 非营养热量来源：丙泊酚 mL/h、葡萄糖/枸橼酸 kcal/24h；未接入为 null */
+  /** 非营养热量原始量：丙泊酚 mL/h、静脉葡萄糖 g/24h、枸橼酸 mmol/24h；未接入为 null */
   propofolMlH: number | null;
-  dextroseKcal24: number | null;
-  citrateKcal24: number | null;
+  dextroseG24: number | null;
+  citrateMmol24: number | null;
+  /** mNUTRIC 要素（年龄/SOFA 由页面另行传入）；未接入为 null */
+  mnutric: { apache2: number | null; comorbidities: number | null; preIcuDays: number | null };
 }
 
 export function demoNutritionDetail(patientId: string, icuHours: number | null, age: number | null): NutritionDetail {
   const base = demoNutrition(patientId, icuHours);
   const r = hash(patientId + "nrs");
-  const heightCm = Math.round(158 + hash(patientId + "h") * 24);
+  const heightCm = demoHeightCm(patientId);
   const bmi = base.weightKg ? Math.round((base.weightKg / ((heightCm / 100) ** 2)) * 10) / 10 : null;
   const started = base.route !== "未开始" && base.route !== null;
+  const dosingKg = dosingWeight(base.weightKg, heightCm).dosingKg ?? base.weightKg;
   const days: NutritionDay[] = [];
   const totalDays = Math.min(7, Math.max(1, Math.ceil((icuHours ?? 72) / 24)));
   for (let d = 1; d <= totalDays; d++) {
@@ -292,10 +298,10 @@ export function demoNutritionDetail(patientId: string, icuHours: number | null, 
     const ramp = started ? Math.min(1, 0.35 + d * 0.13 + hash(patientId + "d" + d) * 0.15) : 0;
     days.push({
       day: d,
-      kcalTarget: base.weightKg ? Math.round(((t.kcal[0] + t.kcal[1]) / 2) * base.weightKg) : null,
-      kcalDelivered: base.weightKg ? Math.round(((t.kcal[0] + t.kcal[1]) / 2) * base.weightKg * ramp) : null,
-      proteinTarget: base.weightKg ? Math.round(((t.protein[0] + t.protein[1]) / 2) * base.weightKg) : null,
-      proteinDelivered: base.weightKg ? Math.round(((t.protein[0] + t.protein[1]) / 2) * base.weightKg * Math.max(0, ramp - 0.07)) : null,
+      kcalTarget: dosingKg ? Math.round(((t.kcal[0] + t.kcal[1]) / 2) * dosingKg) : null,
+      kcalDelivered: dosingKg ? Math.round(((t.kcal[0] + t.kcal[1]) / 2) * dosingKg * ramp) : null,
+      proteinTarget: dosingKg ? Math.round(((t.protein[0] + t.protein[1]) / 2) * dosingKg) : null,
+      proteinDelivered: dosingKg ? Math.round(((t.protein[0] + t.protein[1]) / 2) * dosingKg * Math.max(0, ramp - 0.07)) : null,
     });
   }
   const intolerant = (base.intolerance?.length ?? 0) > 0;
@@ -323,8 +329,13 @@ export function demoNutritionDetail(patientId: string, icuHours: number | null, 
     })),
     days,
     propofolMlH: hash(patientId + "prop") > 0.55 ? Math.round(8 + hash(patientId + "pr2") * 22) : 0,
-    dextroseKcal24: Math.round(hash(patientId + "dex") * 240),
-    citrateKcal24: hash(patientId + "cit") > 0.82 ? Math.round(120 + hash(patientId + "cit2") * 200) : 0,
+    dextroseG24: Math.round(hash(patientId + "dex") * 70),
+    citrateMmol24: hash(patientId + "cit") > 0.82 ? Math.round(200 + hash(patientId + "cit2") * 340) : 0,
+    mnutric: {
+      apache2: Math.round(12 + hash(patientId + "ap") * 16),
+      comorbidities: Math.round(hash(patientId + "co") * 3),
+      preIcuDays: Math.round(hash(patientId + "pre") * 4),
+    },
   };
 }
 
@@ -333,7 +344,8 @@ export const REAL_NUTRITION_DETAIL: NutritionDetail = {
   nrs: { age: null, bmi: null, weightLossPct3m: null, intakePctNormal: null, diseaseSeverity: null },
   heightCm: null, enteralRateMlH: null, formula: null, parenteralPct: null,
   interruptions: null, tolerance: null, days: [],
-  propofolMlH: null, dextroseKcal24: null, citrateKcal24: null,
+  propofolMlH: null, dextroseG24: null, citrateMmol24: null,
+  mnutric: { apache2: null, comorbidities: null, preIcuDays: null },
 };
 
 /** 再喂养监测：磷较基线下降 >30% 或低于低限提示（规则核查）。 */
@@ -492,19 +504,36 @@ export interface DosingWeight {
   dosingKg: number | null;
   basis: string;
 }
-/** 计重体重：BMI≥30 用校正体重（理想+0.4×超重部分），避免按实际体重过度喂养。 */
-export function dosingWeight(weightKg: number | null, heightCm: number | null): DosingWeight {
+/** Devine 理想体重：男 50、女 45.5 kg 起，身高每超过 152.4 cm 加 2.3 kg/2.54 cm。 */
+export function idealBodyWeightDevine(sex: "男" | "女" | null, heightCm: number | null): number | null {
+  if (sex === null || heightCm === null || heightCm <= 0) return null;
+  const base = sex === "男" ? 50 : 45.5;
+  return Math.round((base + 2.3 * ((heightCm - 152.4) / 2.54)) * 10) / 10;
+}
+
+/**
+ * 计重体重 BMI 分档：BMI<30 按实际（干）体重；BMI≥30 按校正体重
+ * = 理想体重 + 0.4×（实际−理想），避免按实际体重过度喂养。
+ * 性别缺失时理想体重以 BMI 22 法估算并明示。
+ */
+export function dosingWeight(
+  weightKg: number | null, heightCm: number | null, sex: "男" | "女" | null = null,
+): DosingWeight {
   if (weightKg === null || heightCm === null || heightCm <= 0) {
     return { bmi: null, idealKg: null, dosingKg: weightKg, basis: "身高/体重不全，计重体重待核实（水肿/液体潴留时用干体重）" };
   }
   const h = heightCm / 100;
   const bmi = Math.round((weightKg / (h * h)) * 10) / 10;
-  const idealKg = Math.round(22 * h * h);
+  const devine = idealBodyWeightDevine(sex, heightCm);
+  const idealKg = devine ?? Math.round(22 * h * h * 10) / 10;
+  const idealNote = devine === null ? "（性别缺失，理想体重按 BMI 22 估算）" : "";
   if (bmi >= 30) {
-    const adj = Math.round(idealKg + 0.4 * (weightKg - idealKg));
-    return { bmi, idealKg, dosingKg: adj, basis: `BMI ${bmi} 肥胖，能量按校正体重 ${adj} kg（理想 ${idealKg} kg），蛋白按理想体重核查` };
+    const adj = Math.round((idealKg + 0.4 * (weightKg - idealKg)) * 10) / 10;
+    return { bmi, idealKg, dosingKg: adj,
+      basis: `BMI ${bmi} ≥30 肥胖，计重体重=校正体重 ${adj} kg（理想 ${idealKg} kg${idealNote}），蛋白按理想体重核查` };
   }
-  return { bmi, idealKg, dosingKg: weightKg, basis: `BMI ${bmi}，按实际（干）体重 ${weightKg} kg` };
+  return { bmi, idealKg, dosingKg: weightKg,
+    basis: `BMI ${bmi} ${bmi < 18.5 ? "<18.5 消瘦" : "18.5–<30"}，计重体重=实际（干）体重 ${weightKg} kg（理想 ${idealKg} kg${idealNote}）` };
 }
 
 export interface CumulativeGap {
@@ -527,11 +556,17 @@ export function cumulativeGap(days: NutritionDay[]): CumulativeGap {
   };
 }
 
-/** 非营养热量 kcal/24h：丙泊酚 1% 约 1.1 kcal/mL；任一来源未知返回 null 不低估。 */
+/** 非营养热量换算系数：丙泊酚 1%（10% 脂肪乳载体）1.1 kcal/mL；
+ *  静脉葡萄糖（一水合物）3.4 kcal/g；枸橼酸 0.59 kcal/mmol。 */
+export const NON_NUTRI_COEF = { propofolKcalMl: 1.1, dextroseKcalG: 3.4, citrateKcalMmol: 0.59 } as const;
+
+/** 非营养热量 kcal/24h；任一来源未知返回 null 不低估。 */
 export function nonNutritionalKcal(det: Pick<NutritionDetail,
-  "propofolMlH" | "dextroseKcal24" | "citrateKcal24">): number | null {
-  if (det.propofolMlH === null || det.dextroseKcal24 === null || det.citrateKcal24 === null) return null;
-  return Math.round(det.propofolMlH * 24 * 1.1 + det.dextroseKcal24 + det.citrateKcal24);
+  "propofolMlH" | "dextroseG24" | "citrateMmol24">): number | null {
+  if (det.propofolMlH === null || det.dextroseG24 === null || det.citrateMmol24 === null) return null;
+  return Math.round(det.propofolMlH * 24 * NON_NUTRI_COEF.propofolKcalMl
+    + det.dextroseG24 * NON_NUTRI_COEF.dextroseKcalG
+    + det.citrateMmol24 * NON_NUTRI_COEF.citrateKcalMmol);
 }
 
 export interface EnReadinessInput {
@@ -718,4 +753,458 @@ export function nutritionQcSummary(inputs: NutritionInput[]): NutritionQc {
     intolerancePct: pct(tolKnown.filter((n) => (n.intolerance?.length ?? 0) > 0).length, tolKnown.length),
     parenteralPct: pct(routeKnown.filter((n) => n.route === "肠外" || n.route === "混合").length, routeKnown.length),
   };
+}
+
+/* ---------- 计算口径清单（2026-12-28，Qin 要求公式可核查） ----------
+ * 每行：公式 + 本患者代入数值 + 结果 + 指南来源。缺失不代入、明示未知；
+ * 演示数据由页面标「演示派生」。公式与上方规则函数同源，不另算一套。 */
+
+export interface CalcRow {
+  item: string; formula: string; substitution: string; result: string; source: string;
+}
+const miss = (what: string) => `${what}缺失，不代入`;
+const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/** mNUTRIC 逐项计分（不含 IL-6 版，0–9 分，≥5 高营养风险）。 */
+export interface MnutricInput {
+  age: number | null; apache2: number | null; sofa: number | null;
+  comorbidities: number | null; preIcuDays: number | null;
+}
+export function mnutricScore(m: MnutricInput): {
+  score: number | null; parts: { label: string; band: string; value: number | null; points: number | null }[];
+} {
+  const part = (label: string, band: string, value: number | null,
+    score: (v: number) => number) => ({
+    label, band, value, points: value === null ? null : score(value),
+  });
+  const parts = [
+    part("年龄", "<50岁0分，50–74岁1分，≥75岁2分", m.age, (v) => v >= 75 ? 2 : v >= 50 ? 1 : 0),
+    part("APACHE II", "<15分0分，15–19分1分，20–27分2分，≥28分3分", m.apache2,
+      (v) => v >= 28 ? 3 : v >= 20 ? 2 : v >= 15 ? 1 : 0),
+    part("SOFA", "<6分0分，6–9分1分，≥10分2分", m.sofa, (v) => v >= 10 ? 2 : v >= 6 ? 1 : 0),
+    part("合并症数", "0–1个0分，≥2个1分", m.comorbidities, (v) => v >= 2 ? 1 : 0),
+    part("入ICU前住院天数", "0天0分，≥1天1分", m.preIcuDays, (v) => v >= 1 ? 1 : 0),
+  ];
+  const score = parts.some((p) => p.points === null)
+    ? null : parts.reduce((a, p) => a + (p.points ?? 0), 0);
+  return { score, parts };
+}
+
+export interface NutritionCalcInput {
+  sex: "男" | "女" | null;
+  weightKg: number | null; heightCm: number | null;
+  icuDays: number | null;
+  deliveredKcal24: number | null; deliveredProtein24: number | null;
+  days: NutritionDay[];
+  propofolMlH: number | null; dextroseG24: number | null; citrateMmol24: number | null;
+  nrs: NrsInput;
+  mnutric: MnutricInput;
+  phosphateSeries: { hour: number; value: number }[];
+}
+
+export function nutritionCalcRows(c: NutritionCalcInput): CalcRow[] {
+  const rows: CalcRow[] = [];
+  const dw = dosingWeight(c.weightKg, c.heightCm, c.sex);
+  const t = nutritionTargets(c.icuDays);
+  const targetKcal = t && dw.dosingKg !== null
+    ? Math.round(((t.kcal[0] + t.kcal[1]) / 2) * dw.dosingKg) : null;
+  const targetProtein = t && dw.dosingKg !== null
+    ? Math.round(((t.protein[0] + t.protein[1]) / 2) * dw.dosingKg) : null;
+  const nonNutri = nonNutritionalKcal(c);
+  const totalKcal = c.deliveredKcal24 !== null && nonNutri !== null
+    ? c.deliveredKcal24 + nonNutri : null;
+
+  rows.push({
+    item: "BMI",
+    formula: "BMI = 实际体重(kg) ÷ 身高(m)²",
+    substitution: c.weightKg !== null && c.heightCm !== null
+      ? `${c.weightKg} ÷ (${c.heightCm / 100})²` : miss("体重/身高"),
+    result: dw.bmi === null ? "未知" : `${dw.bmi} kg/m²`,
+    source: "通用定义；分档见计重体重",
+  });
+  rows.push({
+    item: "理想体重（Devine）",
+    formula: "男 = 50 + 2.3×(身高cm−152.4)÷2.54；女 = 45.5 + 2.3×(身高cm−152.4)÷2.54",
+    substitution: c.sex !== null && c.heightCm !== null
+      ? `${c.sex === "男" ? 50 : 45.5} + 2.3×(${c.heightCm}−152.4)÷2.54`
+      : miss(c.sex === null ? "性别" : "身高") + "（性别缺失时以 22×身高(m)² 估算并明示）",
+    result: dw.idealKg === null ? "未知" : `${dw.idealKg} kg`,
+    source: "Devine 公式；ESPEN 肥胖蛋白按理想体重",
+  });
+  rows.push({
+    item: "计重体重（BMI 分档）",
+    formula: "BMI<18.5 消瘦、18.5–<30：计重=实际（干）体重；BMI≥30 肥胖：计重=校正体重=理想+0.4×(实际−理想)",
+    substitution: dw.bmi === null ? miss("身高/体重")
+      : dw.bmi >= 30
+        ? `${dw.idealKg} + 0.4×(${c.weightKg}−${dw.idealKg})`
+        : `BMI ${dw.bmi} <30，取实际体重 ${c.weightKg} kg`,
+    result: dw.dosingKg === null ? "未知" : `${dw.dosingKg} kg`,
+    source: "ESPEN 2023 / ASPEN：肥胖低热卡、校正体重计能量",
+  });
+  rows.push({
+    item: "热量目标（分期）",
+    formula: "目标 kcal/d = 分期 kcal/kg/d 区间中值 × 计重体重。早期(入科≤3天) 10–20、急性后期(4–7天) 17.5–20、恢复期(>7天) 25–30 kcal/kg/d",
+    substitution: t && dw.dosingKg !== null
+      ? `${t.phase}：(${t.kcal[0]}+${t.kcal[1]})÷2 × ${dw.dosingKg} kg`
+      : miss(c.icuDays === null ? "入科天数" : "计重体重"),
+    result: targetKcal === null ? "未知" : `约 ${targetKcal} kcal/d`,
+    source: "ESPEN 2023：早期≤70%能量消耗渐进、3天后80–100%，无间接测热体重法20–25、恢复期25–30",
+  });
+  rows.push({
+    item: "蛋白目标（分期）",
+    formula: "目标 g/d = 分期 g/kg/d 区间中值 × 计重体重。早期 0.8–1.2、急性后期 1.0–1.3、恢复期 1.3–2.0 g/kg/d",
+    substitution: t && dw.dosingKg !== null
+      ? `${t.phase}：(${t.protein[0]}+${t.protein[1]})÷2 × ${dw.dosingKg} kg`
+      : miss(c.icuDays === null ? "入科天数" : "计重体重"),
+    result: targetProtein === null ? "未知" : `约 ${targetProtein} g/d`,
+    source: "ESPEN 2023 渐进至约1.3 g/kg/d；ASPEN 1.2–2.0，≥2.2 无获益",
+  });
+  const attainRow = (item: string, delivered: number | null, target: number | null, unit: string): CalcRow => ({
+    item,
+    formula: `达标率 = 近24h实际给予(${unit}) ÷ 分期目标(${unit}) × 100%`,
+    substitution: delivered !== null && target !== null
+      ? `${Math.round(delivered)} ÷ ${target} × 100%` : miss(delivered === null ? "实际给予量" : "目标"),
+    result: delivered === null || target === null ? "未知"
+      : `${Math.round((delivered / target) * 100)}%（80–110% 达标，60–<80% 不足，<60% 严重不足，>110% 过度）`,
+    source: "ESPEN 2023 达标区间；早期分期目标已含低热卡，不误读",
+  });
+  rows.push(attainRow("热量达标率", c.deliveredKcal24, targetKcal, "kcal"));
+  rows.push(attainRow("蛋白达标率", c.deliveredProtein24, targetProtein, "g"));
+
+  const gap = cumulativeGap(c.days);
+  const dayExpr = c.days.filter((d) => d.kcalTarget !== null && d.kcalDelivered !== null)
+    .map((d) => `(${d.kcalTarget}−${d.kcalDelivered})`).join("+");
+  rows.push({
+    item: "累计缺口",
+    formula: "累计缺口 = Σ逐日(当日分期目标 − 当日实际给予)，热量与蛋白分别累加；累计达标率 = Σ给予 ÷ Σ目标 × 100%",
+    substitution: dayExpr ? `热量 ${dayExpr}` : miss("逐日目标/给予量"),
+    result: gap.kcalDeficit === null ? "未知"
+      : `${gap.days} 天热量缺口 ${gap.kcalDeficit} kcal（累计达标 ${gap.kcalPct}%）、蛋白缺口 ${gap.proteinDeficit} g（${gap.proteinPct}%）`,
+    source: "ESPEN 2023 每日监测达标与累计缺口；负值即累计超目标",
+  });
+  rows.push({
+    item: "非营养热量",
+    formula: "丙泊酚1% 1.1 kcal/mL×mL/h×24h + 静脉葡萄糖 3.4 kcal/g×g/d + 枸橼酸 0.59 kcal/mmol×mmol/d",
+    substitution: c.propofolMlH !== null && c.dextroseG24 !== null && c.citrateMmol24 !== null
+      ? `${c.propofolMlH}×24×1.1 + ${c.dextroseG24}×3.4 + ${c.citrateMmol24}×0.59`
+      : miss("丙泊酚/葡萄糖/枸橼酸任一来源"),
+    result: nonNutri === null ? "未知（总热量可能低估）" : `${nonNutri} kcal/d，计入总热量`,
+    source: "ESPEN 2023 非营养热量计入总量防过度喂养",
+  });
+  rows.push({
+    item: "过度喂养判定",
+    formula: "总热量 = 营养给予 + 非营养热量；总热量 ÷ 分期目标 >110% 判过度喂养待复核（伴高血糖/高碳酸/尿素升高更支持）",
+    substitution: totalKcal !== null && targetKcal !== null
+      ? `(${c.deliveredKcal24}+${nonNutri}) ÷ ${targetKcal} × 100%`
+      : miss(totalKcal === null ? "给予量/非营养热量" : "目标"),
+    result: totalKcal === null || targetKcal === null ? "未知"
+      : `${Math.round((totalKcal / targetKcal) * 100)}%，${totalKcal / targetKcal > 1.1 ? "过度喂养待复核" : "未达过度喂养阈值"}`,
+    source: "ESPEN 2023 避免过度喂养；本页阈值 >110% 目标",
+  });
+
+  const nrs = nrs2002(c.nrs);
+  const impParts: string[] = [];
+  if (c.nrs.bmi !== null) impParts.push(`BMI ${c.nrs.bmi}${c.nrs.bmi < 18.5 ? "<18.5→3分" : "→0分"}`);
+  if (c.nrs.weightLossPct3m !== null) {
+    const v = c.nrs.weightLossPct3m;
+    impParts.push(`近3月体重下降 ${v}%→${v > 15 ? 3 : v > 10 ? 2 : v > 5 ? 1 : 0}分`);
+  }
+  if (c.nrs.intakePctNormal !== null) {
+    const v = c.nrs.intakePctNormal;
+    impParts.push(`近1周摄入 ${v}%→${v <= 25 ? 3 : v <= 50 ? 2 : v <= 75 ? 1 : 0}分`);
+  }
+  rows.push({
+    item: "NRS2002 评分",
+    formula: "总分 = 营养受损(0–3，取 BMI/体重下降/摄入三项最高) + 疾病严重程度(0–3，临床评定) + 年龄≥70岁加1分；≥3 有营养风险，≥5 高风险",
+    substitution: [
+      impParts.length ? `受损取最高：${impParts.join("，")}` : "受损要素缺失",
+      c.nrs.diseaseSeverity === null ? "严重程度缺失" : `严重程度 ${c.nrs.diseaseSeverity} 分`,
+      c.nrs.age === null ? "年龄缺失" : `${c.nrs.age} 岁→${c.nrs.age >= 70 ? 1 : 0}分`,
+    ].join("；"),
+    result: nrs.score === null ? "要素不全，待核实（不给假分）" : `${nrs.score} 分，${nrs.risk}`,
+    source: "NRS2002（Kondrup）；ESPEN 筛查推荐",
+  });
+
+  const mn = mnutricScore(c.mnutric);
+  rows.push({
+    item: "mNUTRIC 评分",
+    formula: "总分 = 年龄 + APACHE II + SOFA + 合并症数 + 入ICU前住院天数（逐项分档见代入列），0–9 分，≥5 高营养风险",
+    substitution: mn.parts.map((p) =>
+      `${p.label} ${p.value === null ? "缺失" : p.value}（${p.band}）→${p.points === null ? "?" : p.points}分`).join("；"),
+    result: mn.score === null ? "要素不全，待核实（不给假分）"
+      : `${mn.score} 分，${mn.score >= 5 ? "高营养风险" : "低营养风险"}`,
+    source: "mNUTRIC（Heyland，不含 IL-6 版）；ASPEN/SCCM 筛查推荐",
+  });
+
+  const phos = c.phosphateSeries;
+  const peak = phos.length ? Math.max(...phos.map((p) => p.value)) : null;
+  const lastPhos = phos.length ? phos[phos.length - 1].value : null;
+  const dropPct = peak !== null && lastPhos !== null && peak > 0
+    ? Math.round(((peak - lastPhos) / peak) * 100) : null;
+  rows.push({
+    item: "再喂养磷下降",
+    formula: "下降% = (喂养后血磷峰值 − 最新血磷) ÷ 峰值 × 100%；下降 10–20% 轻、20–30% 中、>30% 重；血磷 <0.65 mmol/L 亦判高危",
+    substitution: peak !== null && lastPhos !== null && phos.length >= 2
+      ? `(${peak}−${lastPhos}) ÷ ${peak} × 100%` : miss("血磷序列（不足2点）"),
+    result: dropPct === null ? "未知（不默认平稳）"
+      : `下降 ${dropPct}%${dropPct > 30 ? "（重度）" : dropPct >= 20 ? "（中度）" : dropPct >= 10 ? "（轻度）" : ""}，最新血磷 ${lastPhos} mmol/L`,
+    source: "ASPEN 再喂养共识 2020 分级；ESPEN 磷 <0.65 界值",
+  });
+  return rows;
+}
+
+export interface RespiratoryCalcInput {
+  sex: "男" | "女" | null;
+  heightCm: number | null;
+  ventilated: boolean | null;
+  vtMl: number | null;
+  pplat: number | null;
+  peep: number | null;
+  fio2: number | null; // %
+  pao2: number | null; // mmHg
+  pfRatio: number | null;
+  rr: number | null;
+  sbt: SbtFullInput;
+  vapRecorded: Partial<Record<string, boolean>> | null;
+}
+
+export function respiratoryCalcRows(c: RespiratoryCalcInput): CalcRow[] {
+  const rows: CalcRow[] = [];
+  const pbw = idealBodyWeightDevine(c.sex, c.heightCm);
+  const driving = c.pplat !== null && c.peep !== null ? r1(c.pplat - c.peep) : null;
+  const pfCalc = c.pao2 !== null && c.fio2 !== null && c.fio2 > 0
+    ? Math.round(c.pao2 / (c.fio2 / 100)) : null;
+  const mp = mechanicalPower(c.rr, c.vtMl, c.pplat, driving);
+
+  rows.push({
+    item: "预测体重 PBW",
+    formula: "男 = 50 + 2.3×(身高cm−152.4)÷2.54；女 = 45.5 + 2.3×(身高cm−152.4)÷2.54（按身高性别，不用实际体重）",
+    substitution: c.sex !== null && c.heightCm !== null
+      ? `${c.sex === "男" ? 50 : 45.5} + 2.3×(${c.heightCm}−152.4)÷2.54`
+      : miss(c.sex === null ? "性别" : "身高"),
+    result: pbw === null ? "未知" : `${pbw} kg`,
+    source: "ARDSNet 预测体重公式",
+  });
+  rows.push({
+    item: "潮气量（mL/kg PBW）",
+    formula: "潮气量 mL/kg = 潮气量(mL) ÷ PBW(kg)；肺保护目标约 6、范围 4–8 mL/kg PBW",
+    substitution: c.vtMl !== null && pbw !== null
+      ? `${c.vtMl} ÷ ${pbw}（6 mL/kg 对应 ${Math.round(pbw * 6)} mL，4–8 对应 ${Math.round(pbw * 4)}–${Math.round(pbw * 8)} mL）`
+      : miss(c.vtMl === null ? "潮气量" : "PBW"),
+    result: c.vtMl === null || pbw === null ? "未知"
+      : `${r1(c.vtMl / pbw)} mL/kg PBW${c.vtMl / pbw > 8 ? "，超过 8 待复核" : c.vtMl / pbw < 4 ? "，低于 4 待复核" : "，在 4–8 范围"}`,
+    source: "ARDSNet 低潮气量策略；ATS ARDS 指南 2024",
+  });
+  rows.push({
+    item: "平台压",
+    formula: "吸气末屏气测得（无自主呼吸努力时）；判定 <30 cmH₂O",
+    substitution: c.pplat === null ? miss("平台压（呼吸机参数未接入）") : `实测 ${c.pplat} cmH₂O`,
+    result: c.pplat === null ? "未知" : c.pplat < 30 ? `${c.pplat} cmH₂O，<30 达标` : `${c.pplat} cmH₂O，≥30 待复核`,
+    source: "ARDSNet / ATS 2024 肺保护",
+  });
+  rows.push({
+    item: "驱动压",
+    formula: "驱动压 = 平台压 − PEEP（cmH₂O）；观察性界值 15，越低越好，非随机验证目标",
+    substitution: c.pplat !== null && c.peep !== null
+      ? `${c.pplat} − ${c.peep}` : miss(c.pplat === null ? "平台压" : "PEEP"),
+    result: driving === null ? "未知"
+      : `${driving} cmH₂O${driving > 15 ? "，>15 待复核" : "，≤15"}`,
+    source: "Amato 2015 观察性分析；ATS 2024 引用",
+  });
+  const pfConsistent = pfCalc !== null && c.pfRatio !== null
+    && Math.abs(pfCalc - c.pfRatio) <= Math.max(10, c.pfRatio * 0.1);
+  rows.push({
+    item: "氧合指数",
+    formula: "氧合指数 = PaO₂(mmHg) ÷ FiO₂(小数)；ARDS 分级：≤100 重度、100–200 中度、200–300 轻度（PEEP≥5 前提）",
+    substitution: pfCalc !== null && (c.pfRatio === null || pfConsistent)
+      ? `${c.pao2} ÷ ${(c.fio2 ?? 0) / 100}`
+      : c.pfRatio !== null
+        ? "同截面 PaO₂ 未接入（现有 PaO₂ 与 FiO₂ 非同一时点，不复算），氧合指数由适配层直接给出"
+        : miss(c.pao2 === null ? "PaO₂" : "FiO₂"),
+    result: c.pfRatio !== null ? `${Math.round(c.pfRatio)} mmHg`
+      : pfCalc !== null ? `${pfCalc} mmHg` : "未知",
+    source: "柏林定义 ARDS 分级",
+  });
+  rows.push({
+    item: "机械功估算",
+    formula: "机械功(J/min) ≈ 0.098 × 呼吸频率(/min) × 潮气量(L) × (平台压 − 0.5×驱动压)",
+    substitution: c.rr !== null && c.vtMl !== null && c.pplat !== null && driving !== null
+      ? `0.098 × ${c.rr} × ${c.vtMl / 1000} × (${c.pplat} − 0.5×${driving})`
+      : miss("呼吸频率/潮气量/平台压/驱动压任一"),
+    result: mp === null ? "未知" : `${mp} J/min（观察性标记，无验证阈值，不作调参目标）`,
+    source: "Gattinoni 机械功简化公式（容控恒流假设）",
+  });
+
+  const sbtChecks = sbtFullChecks(c.sbt);
+  rows.push({
+    item: "SBT 脱机初筛标准",
+    formula: "逐项全过才进入 SBT 试验：FiO₂≤50%、PEEP≤8 cmH₂O、氧合指数≥150、RASS −2~+1、未用/低剂量血管活性药、GCS≥13、体温<38.5℃、血红蛋白≥70 g/L、咳嗽强、分泌物少、MAP≥65；缺失=待核实不放行",
+    substitution: c.ventilated === false ? "未通气，不适用"
+      : sbtChecks.map((x) => `${x.label}：${x.detail}（${x.level === "ok" ? "过" : x.level === "unknown" ? "待核实" : "不过"}）`).join("；"),
+    result: c.ventilated === null ? "通气状态未知" : c.ventilated === false ? "未通气"
+      : sbtScreen(c.sbt).status,
+    source: "ATS/ACCP 脱机指南每日 SBT 筛查；初筛过≠可拔管，须 SBT 试验+医生判断",
+  });
+
+  const vap = vapChecks(c.ventilated, c.vapRecorded);
+  rows.push({
+    item: "VAP 预防核查判定",
+    formula: "五项逐项判定：近24h有结构化记录=已完成，未记录=待补做/补记，无结构化接口=待床旁核实（不以关键词冒充完成）；完成率=已完成项÷5",
+    substitution: c.ventilated !== true ? (c.ventilated === null ? "通气状态未知" : "未通气，不适用")
+      : vap.map((x) => `${x.label}：${x.level === "ok" ? "已完成" : x.level === "warn" ? "未记录" : "待核实"}`).join("；"),
+    result: c.ventilated !== true ? "不适用/未知"
+      : `已完成 ${vap.filter((x) => x.level === "ok").length}/5`,
+    source: "VAP 预防 bundle：床头抬高30–45°、口腔护理、气囊压20–30、镇静中断评估、声门下吸引",
+  });
+  return rows;
+}
+
+/* ---------- 呼吸治疗指南流程（2026-12-28 重构） ----------
+ * 通气启动与肺保护 → 氧合目标与 PEEP/FiO₂ → 俯卧位/肌松指征 →
+ * 每日镇静中断+自主呼吸试验筛查 → SBT 实施与失败标准 → 拔管评估 →
+ * 拔管后支持 → 再插管风险分层 → VAP 预防全程。
+ * 每步核查，缺失待核实不放行；只提示核查，不下医嘱。 */
+
+export interface RespProcessExtras {
+  age: number | null;
+  sex: "男" | "女" | null;
+  heightCm: number | null;
+  vtMl: number | null;
+  pplat: number | null;
+  onNeuromuscularBlockade: boolean | null;
+  sedationInterruptionToday: boolean | null;
+  cuffLeakTest: "通过" | "未通过" | null;
+  postExtubationSupport: string | null; // HFNC/NIV 记录
+  vapRecorded: Partial<Record<string, boolean>> | null;
+  fluidBalance24: number | null;
+}
+export interface RespProcessStep {
+  step: string; level: CheckLevel; checks: RuleCheck[];
+}
+const worstLevel = (checks: RuleCheck[]): CheckLevel =>
+  checks.some((c) => c.level === "danger") ? "danger"
+    : checks.some((c) => c.level === "warn") ? "warn"
+    : checks.some((c) => c.level === "unknown") ? "unknown" : "ok";
+
+/** DEMO 身高与流程记录派生（与营养页同源身高）；真实模式不调用。 */
+export function demoHeightCm(patientId: string): number {
+  return Math.round(158 + hash(patientId + "h") * 24);
+}
+export function demoRespExtras(patientId: string, ventilated: boolean, pfRatio: number | null) {
+  if (!ventilated) {
+    return { onNeuromuscularBlockade: null, sedationInterruptionToday: null,
+      cuffLeakTest: null, postExtubationSupport: null };
+  }
+  return {
+    onNeuromuscularBlockade: pfRatio !== null && pfRatio < 150 && hash(patientId + "nmb") > 0.5,
+    sedationInterruptionToday: hash(patientId + "sat") > 0.4,
+    cuffLeakTest: (hash(patientId + "leak") > 0.25 ? "通过" : "未通过") as "通过" | "未通过",
+    postExtubationSupport: hash(patientId + "post") > 0.5 ? "高流量氧疗（HFNC）" : "无创通气（NIV）",
+  };
+}
+
+export function respiratoryProcessSteps(
+  r: SbtFullInput, x: RespProcessExtras,
+): RespProcessStep[] {
+  const pbw = idealBodyWeightDevine(x.sex, x.heightCm);
+  const driving = x.pplat !== null && r.peep !== null ? Math.round((x.pplat - r.peep) * 10) / 10 : null;
+  const vtPerKg = x.vtMl !== null && pbw !== null ? Math.round((x.vtMl / pbw) * 10) / 10 : null;
+  const sbt = sbtScreen(r);
+  const extub = extubationRiskChecks({
+    age: x.age, ventHours: r.ventHours, cough: r.cough, secretions: r.secretions,
+    fluidBalance24: x.fluidBalance24, pfRatio: r.pfRatio,
+  });
+  const riskHits = extub.filter((c) => c.level === "warn").length;
+  const riskUnknown = extub.filter((c) => c.level === "unknown").length;
+  const vap = vapChecks(r.ventilated, x.vapRecorded);
+  const notVent: RuleCheck = { label: "通气状态", level: r.ventilated === null ? "unknown" : "ok",
+    detail: r.ventilated === null ? "通气记录未接入" : "未记录有创机械通气，本步不适用" };
+  const step = (name: string, checks: RuleCheck[]): RespProcessStep =>
+    ({ step: name, level: worstLevel(checks), checks });
+  if (!r.ventilated) {
+    return ["通气启动与肺保护", "氧合目标与 PEEP/FiO₂", "俯卧位/肌松指征",
+      "每日镇静中断与脱机筛查", "SBT 实施与失败标准", "拔管评估",
+      "拔管后支持", "再插管风险分层", "VAP 预防全程"]
+      .map((name) => step(name, [notVent]));
+  }
+  return [
+    step("通气启动与肺保护", [
+      { label: "潮气量", level: vtPerKg === null ? "unknown" : vtPerKg > 8 || vtPerKg < 4 ? "warn" : "ok",
+        detail: vtPerKg === null ? "潮气量/PBW 缺失，肺保护待核实"
+          : `${x.vtMl} mL ÷ PBW ${pbw} kg = ${vtPerKg} mL/kg（目标约6，范围4–8）` },
+      { label: "平台压", level: x.pplat === null ? "unknown" : x.pplat >= 30 ? "danger" : "ok",
+        detail: x.pplat === null ? "平台压未接入" : `平台压 ${x.pplat} cmH₂O（<30）` },
+      { label: "驱动压", level: driving === null ? "unknown" : driving > 15 ? "warn" : "ok",
+        detail: driving === null ? "驱动压无法计算（平台压/PEEP 缺失）"
+          : `驱动压 ${x.pplat}−${r.peep} = ${driving} cmH₂O（观察性界值15）` },
+    ]),
+    step("氧合目标与 PEEP/FiO₂", [
+      { label: "血氧饱和度", level: r.spo2 === null ? "unknown" : r.spo2 < 88 ? "danger" : r.spo2 > 95 && (r.fio2 ?? 21) > 21 ? "warn" : "ok",
+        detail: r.spo2 === null ? "SpO₂ 缺失" : `SpO₂ ${Math.round(r.spo2)}%（ARDS 目标 88–95%，避免高氧）` },
+      { label: "FiO₂", level: r.fio2 === null ? "unknown" : r.fio2 >= 60 ? "warn" : "ok",
+        detail: r.fio2 === null ? "FiO₂ 缺失" : `FiO₂ ${Math.round(r.fio2)}%${r.fio2 >= 60 ? "，高浓度氧核查 PEEP 滴定与俯卧位" : ""}` },
+      { label: "PEEP", level: r.peep === null ? "unknown" : "ok",
+        detail: r.peep === null ? "PEEP 未接入，PEEP/FiO₂ 配对无法核查"
+          : `PEEP ${r.peep} cmH₂O，按 ARDSNet PEEP/FiO₂ 表与氧合滴定（核查血流动力学耐受）` },
+      { label: "氧合指数", level: r.pfRatio === null ? "unknown" : r.pfRatio <= 100 ? "danger" : r.pfRatio <= 200 ? "warn" : "ok",
+        detail: r.pfRatio === null ? "氧合指数缺失"
+          : `氧合指数 ${Math.round(r.pfRatio)} mmHg（≤100重度、100–200中度、200–300轻度 ARDS）` },
+    ]),
+    step("俯卧位/肌松指征", [
+      proneCheck(r.pfRatio, r.fio2, r.peep),
+      { label: "肌松", level: x.onNeuromuscularBlockade === null ? "unknown"
+          : x.onNeuromuscularBlockade ? "warn" : "ok",
+        detail: x.onNeuromuscularBlockade === null
+          ? "肌松药使用未接入；重度 ARDS 早期短程肌松须医生评估（48h 内、氧合指数<150）"
+          : x.onNeuromuscularBlockade
+            ? "肌松使用中，核查指征、时限（一般≤48h）与镇静镇痛深度"
+            : "未使用肌松" },
+    ]),
+    step("每日镇静中断与脱机筛查", [
+      { label: "镇静中断", level: x.sedationInterruptionToday === null ? "unknown"
+          : x.sedationInterruptionToday ? "ok" : "warn",
+        detail: x.sedationInterruptionToday === null ? "每日镇静中断记录未接入，待床旁核实"
+          : x.sedationInterruptionToday ? "今日已行镇静中断评估" : "今日未记录镇静中断，核查禁忌后评估" },
+      { label: "RASS", level: r.rass === null ? "unknown" : r.rass >= -2 && r.rass <= 1 ? "ok" : "warn",
+        detail: r.rass === null ? "RASS 未接入，镇静深度待核实" : `RASS ${r.rass}（脱机筛查参考 −2~+1）` },
+      { label: "脱机筛查", level: sbt.status === "可进入初筛" ? "ok" : sbt.status === "暂不适合" ? "warn" : "unknown",
+        detail: `筛查结论：${sbt.status}（FiO₂≤50%、PEEP≤8、氧合≥150、循环稳定逐项见计算口径）` },
+    ]),
+    step("SBT 实施与失败标准", [
+      { label: "实施条件", level: sbt.status === "可进入初筛" ? "ok" : sbt.status === "暂不适合" ? "warn" : "unknown",
+        detail: sbt.status === "可进入初筛"
+          ? "筛查通过，可评估行 SBT（T管/低水平压力支持 30–120 分钟）"
+          : `筛查${sbt.status}，暂不实施 SBT，处理原发病因后每日复筛` },
+      { label: "失败标准", level: "ok",
+        detail: "试验中任一出现即判失败并恢复通气：呼吸频率>35、SpO₂<90%、心率>140或变化>20%、收缩压>180或<90 mmHg、明显焦虑/出汗/呼吸窘迫" },
+      { label: "失败后", level: "ok",
+        detail: "SBT 失败查因（心源性肺水肿、呼吸肌无力、分泌物、代谢），24h 后复试，不反复同日强试" },
+    ]),
+    step("拔管评估", [
+      { label: "咳嗽力量", level: r.cough === null ? "unknown" : r.cough === "强" ? "ok" : "warn",
+        detail: r.cough === null ? "咳嗽反射未接入，床旁评估" : `咳嗽反射${r.cough}` },
+      { label: "气道分泌物", level: r.secretions === null ? "unknown" : r.secretions === "少" ? "ok" : "warn",
+        detail: r.secretions === null ? "分泌物量未接入" : `分泌物${r.secretions}` },
+      { label: "意识", level: r.gcs === null ? "unknown" : r.gcs >= 13 ? "ok" : "warn",
+        detail: r.gcs === null ? "GCS 缺失，意识与气道保护待核实" : `GCS ${r.gcs}（参考≥13 且能配合保护气道）` },
+      { label: "气囊漏气试验", level: x.cuffLeakTest === null ? "unknown" : x.cuffLeakTest === "通过" ? "ok" : "warn",
+        detail: x.cuffLeakTest === null
+          ? "气囊漏气试验未记录；喉头水肿高危（插管>6天/困难插管/女性/再插管史）拔管前核查"
+          : `气囊漏气试验${x.cuffLeakTest}${x.cuffLeakTest === "未通过" ? "，核查激素预处理与拔管时机" : ""}` },
+    ]),
+    step("拔管后支持", [
+      { label: "序贯支持", level: x.postExtubationSupport === null ? "unknown" : "ok",
+        detail: x.postExtubationSupport === null
+          ? "拔管后支持计划未记录；高危者拔管后即刻 HFNC 或 NIV 序贯（COPD/心衰优先 NIV）"
+          : `计划/记录：${x.postExtubationSupport}，拔管后即刻衔接并监测 48h` },
+      { label: "再插管准备", level: "ok",
+        detail: "拔管后床旁备再插管条件，氧合/呼吸频率/意识恶化及时评估，不以 NIV 延迟必要再插管" },
+    ]),
+    step("再插管风险分层", [
+      ...extub,
+      { label: "风险分层", level: riskHits >= 3 ? "danger" : riskHits >= 1 ? "warn" : riskUnknown ? "unknown" : "ok",
+        detail: `命中风险因素 ${riskHits} 项${riskUnknown ? `、${riskUnknown} 项待核实` : ""}：${riskHits >= 3 ? "高危" : riskHits >= 1 ? "中危" : "低危"}（因素计数分层，非预测模型）` },
+    ]),
+    step("VAP 预防全程", vap),
+  ];
 }

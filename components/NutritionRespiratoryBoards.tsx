@@ -12,14 +12,15 @@ import { AiDraftBlock } from "./AiFeaturesPanel";
 import type { SelectedBundle } from "@/lib/platform-data";
 import type { LabItem, Point } from "@/lib/workspace-data";
 import {
-  demoAirway, demoNutrition, demoNutritionDetail, demoVapRecorded, demoVentSeries, mechanicalPower, proneCheck,
-  extubationRiskChecks, airwayChecks, nrs2002, nutritionChecks, refeedingCheck,
+  demoAirway, demoNutrition, demoNutritionDetail, demoVapRecorded, demoVentSeries, mechanicalPower,
+  airwayChecks, nrs2002, nutritionChecks, refeedingCheck,
   cumulativeGap, dosingWeight, enReadinessChecks, intolerancePathwayChecks,
   nonNutritionalKcal, nutritionQcSummary, pnDecisionCheck, refeedingRiskCheck,
-  specialPopulationChecks,
-  sbtFullChecks, sbtScreen, vapChecks,
+  specialPopulationChecks, nutritionCalcRows, respiratoryCalcRows,
+  respiratoryProcessSteps, demoHeightCm, demoRespExtras,
+  sbtScreen,
   REAL_AIRWAY_MISSING, REAL_NUTRITION_DETAIL,
-  type CheckLevel, type RuleCheck,
+  type CalcRow, type CheckLevel, type RuleCheck,
 } from "@/lib/nutrition-respiratory";
 
 const LEVEL_STYLE: Record<CheckLevel, string> = {
@@ -60,6 +61,28 @@ function Fold({ title, demo, children, open }: {
       </summary>
       <div className="px-4 py-3">{children}</div>
     </details>
+  );
+}
+
+/** 计算口径表：公式 + 本患者代入 + 结果 + 指南来源，缺失不代入。 */
+function CalcTable({ rows }: { rows: CalcRow[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="data-table">
+        <thead><tr><th>项目</th><th>公式</th><th>代入数值</th><th>结果</th><th>指南来源</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.item}>
+              <td className="font-semibold whitespace-nowrap">{r.item}</td>
+              <td>{r.formula}</td>
+              <td className="tabular-nums">{r.substitution}</td>
+              <td className="tabular-nums">{r.result}</td>
+              <td className="text-host-muted">{r.source}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -185,7 +208,7 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
     magnesium: latestLab("mg") ?? det.base.magnesium,
     glucose: latestLab("glu") ?? det.base.glucose,
   };
-  const checks = nutritionChecks(input);
+  let checks = nutritionChecks(input);
   const nrs = nrs2002(det.nrs);
   const phosSeries = lab(workspace.labs, "phos")?.points ?? [];
   const attain = (label: string) => checks.find((c) => c.label === label);
@@ -200,7 +223,10 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
   const active = (types: string[]) => detail.interventions.filter((i) =>
     types.includes(i.type) && (i.endHour === null || i.endHour >= detail.snapshot.hour));
   const vaso = active(["norepinephrine", "epinephrine", "dopamine"]);
-  const dosing = dosingWeight(input.weightKg, det.heightCm);
+  const sex = detail.patient.sex === "未知" ? null : detail.patient.sex;
+  const dosing = dosingWeight(input.weightKg, det.heightCm, sex);
+  input.dosingKg = dosing.dosingKg;
+  checks = nutritionChecks(input);
   const gap = cumulativeGap(det.days);
   const nonNutri = nonNutritionalKcal(det);
   const attainPct = attain("热量达标")?.detail.match(/达标 (\d+)%/)
@@ -281,6 +307,22 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
               : `丙泊酚、葡萄糖与枸橼酸合计约 ${nonNutri} kcal/日，计入总热量防过度喂养` },
           { label: "能量测定", level: "unknown", detail: "间接测热未接入，目标为体重法估算（每周复评）" },
         ]} />
+      </Fold>
+      <Fold title="计算口径（公式与代入数值）" demo={demo} open>
+        <CalcTable rows={nutritionCalcRows({
+          sex, weightKg: input.weightKg, heightCm: det.heightCm, icuDays,
+          deliveredKcal24: input.deliveredKcal24, deliveredProtein24: input.deliveredProtein24,
+          days: det.days, propofolMlH: det.propofolMlH, dextroseG24: det.dextroseG24,
+          citrateMmol24: det.citrateMmol24, nrs: det.nrs,
+          mnutric: { age: detail.patient.age, apache2: det.mnutric.apache2,
+            sofa: detail.snapshot.sofa.complete ? detail.snapshot.sofa.total : null,
+            comorbidities: det.mnutric.comorbidities, preIcuDays: det.mnutric.preIcuDays },
+          phosphateSeries: phosSeries,
+        })} />
+        <p className="pt-2 text-[13px] text-host-muted">
+          {demo ? "演示数据代入，数值随演示患者变化。" : "真实模式缺失项不代入、不估算。"}
+          目标为体重法估算，间接测热未接入。
+        </p>
       </Fold>
       <Fold title="特殊人群营养要点" demo={demo}>
         <CheckList checks={special} />
@@ -457,23 +499,8 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
       && (i.endHour === null || i.endHour >= detail.snapshot.hour)),
   };
   const sbt = sbtScreen(input);
-  const vap = vapChecks(ventilated, demo ? demoVapRecorded(detail.patient.id) : null);
   const airway = demo ? demoAirway(detail.patient.id, Boolean(ventilated)) : REAL_AIRWAY_MISSING;
   const hgbPts = lab(workspace.labs, "hgb")?.points ?? [];
-  const sbtFull = sbtFullChecks({
-    ...input,
-    gcs: latest.gcs ?? null, temp: latest.temp ?? null,
-    hgb: hgbPts.length ? hgbPts[hgbPts.length - 1].value : null,
-    cough: demo && ventilated ? (airway.suctionPerDay !== null && airway.suctionPerDay >= 10 ? "弱" : "强") : null,
-    secretions: demo && ventilated ? ((airway.suctionPerDay ?? 0) >= 8 ? "多" : "少") : null,
-  });
-  const extubation = extubationRiskChecks({
-    age: detail.patient.age, ventHours: input.ventHours,
-    cough: demo && ventilated ? (airway.suctionPerDay !== null && airway.suctionPerDay >= 10 ? "弱" : "强") : null,
-    secretions: demo && ventilated ? ((airway.suctionPerDay ?? 0) >= 8 ? "多" : "少") : null,
-    fluidBalance24: workspace.fluidTotals.balance24,
-    pfRatio: input.pfRatio,
-  });
   // 通气参数序列：FiO₂/氧合取真实序列，PEEP/潮气量/平台压/驱动压演示派生
   const fio2Pts = detail.series.fio2 ?? [];
   const pfPts = detail.series.pfRatio ?? [];
@@ -497,6 +524,27 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
       })} />
   );
   const lastVent = ventSeries[ventSeries.length - 1];
+  const sex = detail.patient.sex === "未知" ? null : detail.patient.sex;
+  const heightCm = demo ? demoHeightCm(detail.patient.id) : null;
+  const vtMl = (demo ? parseNum(workspace.vent.params, "潮气量") : null) ?? lastVent?.vtMl ?? null;
+  const extras = demo ? demoRespExtras(detail.patient.id, Boolean(ventilated), input.pfRatio)
+    : { onNeuromuscularBlockade: null, sedationInterruptionToday: null,
+        cuffLeakTest: null, postExtubationSupport: null };
+  const sbtFullInput = {
+    ...input,
+    gcs: latest.gcs ?? null, temp: latest.temp ?? null,
+    hgb: hgbPts.length ? hgbPts[hgbPts.length - 1].value : null,
+    cough: demo && ventilated ? (airway.suctionPerDay !== null && airway.suctionPerDay >= 10 ? "弱" as const : "强" as const) : null,
+    secretions: demo && ventilated ? ((airway.suctionPerDay ?? 0) >= 8 ? "多" as const : "少" as const) : null,
+  };
+  const processSteps = respiratoryProcessSteps(sbtFullInput, {
+    age: detail.patient.age, sex, heightCm, vtMl,
+    pplat: lastVent?.pplat ?? null,
+    ...extras,
+    vapRecorded: demo ? demoVapRecorded(detail.patient.id) : null,
+    fluidBalance24: workspace.fluidTotals.balance24,
+  });
+  const pao2Pts = lab(workspace.labs, "pao2")?.points ?? [];
   const rows = overview.items.map((item) => ({
     item,
     fio2: item.snapshot.latest.fio2 ?? null,
@@ -506,6 +554,15 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
   return (
     <div className="space-y-3">
       <PageHead bundle={bundle} title="呼吸治疗" basePath="/respiratory" />
+      <div className="panel flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 text-[13px]">
+        <span className="font-semibold">管理流程</span>
+        {processSteps.map((st, i) => (
+          <span key={st.step} className="flex items-center gap-2">
+            {i > 0 && <span className="text-host-muted">→</span>}
+            <span className={LEVEL_STYLE[st.level]}>{st.step}</span>
+          </span>
+        ))}
+      </div>
       <KpiStrip items={[
         { label: "通气方式", value: workspace.vent.mode.replace(/（.*?）/g, "") },
         { label: "FiO₂", value: input.fio2 === null ? "缺失" : `${Math.round(input.fio2)}%` },
@@ -541,20 +598,45 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
           </div>
         </div>
       </section>
-      <section className="panel">
-        <h2 className="panel-title">肺保护与俯卧位核查</h2>
-        <CheckList checks={[
-          proneCheck(input.pfRatio, input.fio2, input.peep),
-          { label: "平台压", level: lastVent?.pplat == null ? "unknown" : lastVent.pplat > 30 ? "danger" : "ok",
-            detail: lastVent?.pplat == null ? "平台压未接入" : `平台压 ${lastVent.pplat} cmH₂O（ARDSNet 参考 <30）` },
-          { label: "驱动压", level: lastVent?.driving == null ? "unknown" : lastVent.driving > 15 ? "warn" : "ok",
-            detail: lastVent?.driving == null ? "驱动压未接入" : `驱动压 ${lastVent.driving} cmH₂O（观察性界值 15，非验证目标）` },
-        ]} />
-      </section>
-      <section className="panel">
-        <h2 className="panel-title">脱机初筛 · {sbt.status}</h2>
-        <CheckList checks={sbt.checks} />
-      </section>
+      {processSteps.map((st, i) => (
+        <Fold key={st.step} title={`${i + 1}. ${st.step} · ${LEVEL_LABEL[st.level]}`} demo={demo}
+          open={i === processSteps.findIndex((x) => x.level === "danger" || x.level === "warn")}>
+          <CheckList checks={st.checks} />
+          {st.step === "氧合目标与 PEEP/FiO₂" && (
+            <div className="pt-3">
+              <AiDraftBlock feature="respiratory-oxygenation" title="氧合恶化归因"
+                patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+                buttonLabel="生成归因" />
+            </div>
+          )}
+          {st.step === "SBT 实施与失败标准" && (
+            <div className="pt-3">
+              <AiDraftBlock feature="respiratory-weaning" title="脱机就绪度解读"
+                patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+                buttonLabel="生成解读" />
+            </div>
+          )}
+          {st.step === "VAP 预防全程" && (
+            <div className="pt-3">
+              <AiDraftBlock feature="respiratory-vap" title="VAP 风险核查清单"
+                patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+                buttonLabel="生成清单" />
+            </div>
+          )}
+        </Fold>
+      ))}
+      <Fold title="计算口径（公式与代入数值）" demo={demo} open>
+        <CalcTable rows={respiratoryCalcRows({
+          sex, heightCm, ventilated, vtMl,
+          pplat: lastVent?.pplat ?? null, peep: input.peep,
+          fio2: input.fio2, pao2: pao2Pts.length ? pao2Pts[pao2Pts.length - 1].value : null,
+          pfRatio: input.pfRatio, rr: input.rr, sbt: sbtFullInput,
+          vapRecorded: demo ? demoVapRecorded(detail.patient.id) : null,
+        })} />
+        <p className="pt-2 text-[13px] text-host-muted">
+          {demo ? "演示数据代入（身高/通气参数为演示派生）。" : "真实模式身高与呼吸机参数未接入，缺失项不代入。"}
+        </p>
+      </Fold>
       <Fold title="通气参数与氧合趋势" demo={demo}>
         {ventSeries.length === 0
           ? <p className="text-[13px] text-host-muted">
@@ -581,21 +663,8 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
             refRange={[0.5, 2]} decimals={1} />
         </div>
       </Fold>
-      <Fold title="SBT 脱机评估全项" demo={demo}>
-        <CheckList checks={sbtFull} />
-        <p className="pt-2 text-[13px] text-host-muted">
-          全项通过仍须床旁 SBT 试验与医生判断；缺失项待核实，不自动放行。
-        </p>
-      </Fold>
-      <Fold title="拔管后风险因素" demo={demo}>
-        <CheckList checks={extubation} />
-        <p className="pt-2 text-[13px] text-host-muted">因素清单（非预测模型），多项命中考虑拔管后无创通气/高流量序贯。</p>
-      </Fold>
       <Fold title="气道管理" demo={demo}>
         <CheckList checks={airwayChecks(airway)} />
-      </Fold>
-      <Fold title="VAP 预防核查" demo={demo}>
-        <CheckList checks={vap} />
       </Fold>
       <Fold title="全科氧合概览">
         <div className="overflow-x-auto">
@@ -626,19 +695,6 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
       <AiDraftBlock feature="respiratory-summary" title="呼吸支持评估摘要"
         patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
         buttonLabel="生成摘要" />
-      <Fold title="AI 草稿（脱机就绪度 / 氧合恶化归因 / VAP 核查清单）">
-        <div className="space-y-3">
-          <AiDraftBlock feature="respiratory-weaning" title="脱机就绪度解读"
-            patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-            buttonLabel="生成解读" />
-          <AiDraftBlock feature="respiratory-oxygenation" title="氧合恶化归因"
-            patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-            buttonLabel="生成归因" />
-          <AiDraftBlock feature="respiratory-vap" title="VAP 风险核查清单"
-            patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-            buttonLabel="生成清单" />
-        </div>
-      </Fold>
     </div>
   );
 }
