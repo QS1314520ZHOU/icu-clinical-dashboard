@@ -124,3 +124,66 @@ describe("指南口径", () => {
     expect(mechanicalPower(null, 420, 26, 16)).toBeNull();
   });
 });
+
+import {
+  cumulativeGap, dosingWeight, enReadinessChecks, intolerancePathwayChecks,
+  nonNutritionalKcal, nutritionQcSummary, pnDecisionCheck, refeedingRiskCheck,
+  specialPopulationChecks,
+} from "@/lib/nutrition-respiratory";
+
+describe("重症营养完整管理", () => {
+  it("肥胖按校正体重计重，缺身高待核实", () => {
+    const d = dosingWeight(110, 170);
+    expect(d.bmi).toBeGreaterThanOrEqual(30);
+    expect(d.dosingKg!).toBeLessThan(110);
+    expect(dosingWeight(70, null).bmi).toBeNull();
+  });
+  it("累计缺口与非营养热量，未知不低估", () => {
+    const gap = cumulativeGap([
+      { day: 1, kcalTarget: 1000, kcalDelivered: 500, proteinTarget: 60, proteinDelivered: 30 },
+      { day: 2, kcalTarget: 1500, kcalDelivered: 1200, proteinTarget: 80, proteinDelivered: 64 },
+    ]);
+    expect(gap.kcalDeficit).toBe(800); expect(gap.kcalPct).toBe(68);
+    expect(cumulativeGap([]).kcalDeficit).toBeNull();
+    expect(nonNutritionalKcal({ propofolMlH: 10, dextroseKcal24: 100, citrateKcal24: 0 })).toBe(364);
+    expect(nonNutritionalKcal({ propofolMlH: null, dextroseKcal24: 0, citrateKcal24: 0 })).toBeNull();
+  });
+  it("启动门控：低血压暂缓、胃肠禁忌待核实", () => {
+    const c = enReadinessChecks({ map: 58, lactate: 5, vasopressorDose: 0.5, onVasopressor: true });
+    expect(c[0].level).toBe("danger");
+    expect(c.find((x) => x.label === "胃肠禁忌")?.level).toBe("unknown");
+    expect(enReadinessChecks({ map: 80, lactate: 1, vasopressorDose: null, onVasopressor: false })[0].level).toBe("ok");
+  });
+  it("肠外时机分风险层", () => {
+    expect(pnDecisionCheck({ icuDays: 4, route: "未开始", attainmentPct: null, nrsScore: 6, parenteralPct: 0 }).level).toBe("warn");
+    expect(pnDecisionCheck({ icuDays: 8, route: "肠内", attainmentPct: 45, nrsScore: 3, parenteralPct: 0 }).detail).toContain("补充性肠外");
+    expect(pnDecisionCheck({ icuDays: 5, route: "肠内", attainmentPct: 90, nrsScore: 3, parenteralPct: 0 }).level).toBe("ok");
+    expect(pnDecisionCheck({ icuDays: null, route: null, attainmentPct: null, nrsScore: null, parenteralPct: null }).level).toBe("unknown");
+  });
+  it("不耐受路径与再喂养分层", () => {
+    const c = intolerancePathwayChecks(
+      [{ hourAgo: 4, gastricResidualMl: 650, bloating: true, diarrheaStools: 5, vomiting: true }],
+      [{ reason: "暂停", hours: 8 }]);
+    expect(c.filter((x) => x.level === "warn").length).toBeGreaterThanOrEqual(3);
+    expect(intolerancePathwayChecks(null, null)[0].level).toBe("unknown");
+    expect(refeedingRiskCheck({ age: 70, bmi: 15, weightLossPct3m: 20, intakePctNormal: 20, diseaseSeverity: 3 }, true).level).toBe("danger");
+    expect(refeedingRiskCheck({ age: null, bmi: null, weightLossPct3m: null, intakePctNormal: null, diseaseSeverity: null }, null).level).toBe("unknown");
+  });
+  it("特殊人群命中与未知", () => {
+    const c = specialPopulationChecks({ age: 85, bmi: 33, diagnosis: "脓毒性休克", pfRatio: 180, onRrt: true, creatinineMgDl: 3, bilirubinMgDl: 1 });
+    expect(c.map((x) => x.label)).toEqual(expect.arrayContaining(["脓毒症", "ARDS/低氧", "CRRT", "肥胖", "高龄"]));
+    expect(specialPopulationChecks({ age: null, bmi: null, diagnosis: null, pfRatio: null, onRrt: null, creatinineMgDl: null, bilirubinMgDl: null })[0].level).toBe("unknown");
+  });
+  it("全科质控分母只含可判定者", () => {
+    const qc = nutritionQcSummary([demoNutrition("p1", 120), REAL_NUTRITION_MISSING]);
+    expect(qc.total).toBe(2);
+    expect(nutritionQcSummary([REAL_NUTRITION_MISSING]).startedWithin48Pct).toBeNull();
+  });
+  it("低血糖异常、过度喂养待复核", () => {
+    const low = nutritionChecks({ ...REAL_NUTRITION_MISSING, glucose: 3.2 });
+    expect(low.find((c) => c.label === "血糖")?.level).toBe("danger");
+    const over = nutritionChecks({ ...REAL_NUTRITION_MISSING, icuHours: 240, route: "肠内",
+      weightKg: 60, deliveredKcal24: 2400, deliveredProtein24: 120 });
+    expect(over.find((c) => c.label === "热量达标")?.level).toBe("warn");
+  });
+});

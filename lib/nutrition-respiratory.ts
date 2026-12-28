@@ -65,7 +65,7 @@ export function nutritionChecks(n: NutritionInput): RuleCheck[] {
     const target = ((perKg[0] + perKg[1]) / 2) * n.weightKg;
     const rate = Math.round((delivered / target) * 100);
     checks.push({
-      label, level: rate >= 80 ? "ok" : rate >= 60 ? "warn" : "danger",
+      label, level: rate > 110 ? "warn" : rate >= 80 ? "ok" : rate >= 60 ? "warn" : "danger",
       detail: `近24h给予 ${Math.round(delivered)} ${unit}，${t.phase}目标约 ${Math.round(target)} ${unit}，达标 ${rate}%`,
     });
   };
@@ -94,9 +94,11 @@ export function nutritionChecks(n: NutritionInput): RuleCheck[] {
       ? { label: "再喂养风险", level: "unknown", detail: "磷/钾/镁不全，无法判定再喂养风险（不默认平稳）" }
       : { label: "再喂养风险", level: "ok", detail: "磷/钾/镁均在低限以上" });
   if (n.glucose !== null) {
-    checks.push(n.glucose > 10
-      ? { label: "血糖", level: "warn", detail: `血糖 ${n.glucose} mmol/L 偏高，复核营养配方与血糖管理` }
-      : { label: "血糖", level: "ok", detail: `血糖 ${n.glucose} mmol/L` });
+    checks.push(n.glucose < 3.9
+      ? { label: "血糖", level: "danger", detail: `血糖 ${n.glucose} mmol/L 偏低，立即复核喂养中断与胰岛素` }
+      : n.glucose > 10
+        ? { label: "血糖", level: "warn", detail: `血糖 ${n.glucose} mmol/L 偏高（上限约 10），复核营养配方与血糖管理` }
+        : { label: "血糖", level: "ok", detail: `血糖 ${n.glucose} mmol/L` });
   }
   return checks;
 }
@@ -271,6 +273,10 @@ export interface NutritionDetail {
   interruptions: { reason: string; hours: number }[] | null;
   tolerance: ToleranceRecord[] | null;
   days: NutritionDay[];
+  /** 非营养热量来源：丙泊酚 mL/h、葡萄糖/枸橼酸 kcal/24h；未接入为 null */
+  propofolMlH: number | null;
+  dextroseKcal24: number | null;
+  citrateKcal24: number | null;
 }
 
 export function demoNutritionDetail(patientId: string, icuHours: number | null, age: number | null): NutritionDetail {
@@ -316,6 +322,9 @@ export function demoNutritionDetail(patientId: string, icuHours: number | null, 
       vomiting: false,
     })),
     days,
+    propofolMlH: hash(patientId + "prop") > 0.55 ? Math.round(8 + hash(patientId + "pr2") * 22) : 0,
+    dextroseKcal24: Math.round(hash(patientId + "dex") * 240),
+    citrateKcal24: hash(patientId + "cit") > 0.82 ? Math.round(120 + hash(patientId + "cit2") * 200) : 0,
   };
 }
 
@@ -324,6 +333,7 @@ export const REAL_NUTRITION_DETAIL: NutritionDetail = {
   nrs: { age: null, bmi: null, weightLossPct3m: null, intakePctNormal: null, diseaseSeverity: null },
   heightCm: null, enteralRateMlH: null, formula: null, parenteralPct: null,
   interruptions: null, tolerance: null, days: [],
+  propofolMlH: null, dextroseKcal24: null, citrateKcal24: null,
 };
 
 /** 再喂养监测：磷较基线下降 >30% 或低于低限提示（规则核查）。 */
@@ -469,4 +479,243 @@ export function proneCheck(pfRatio: number | null, fio2: number | null, peep: nu
       detail: `氧合指数 ${Math.round(pfRatio)}、FiO₂ ${Math.round(fio2)}%，达重度 ARDS 俯卧位评估条件（PROSEVA），请医生评估禁忌与时机` };
   }
   return { label: "俯卧位评估", level: "ok", detail: "未达俯卧位评估条件（氧合指数 <150 且 FiO₂ ≥60%）" };
+}
+
+/* ---------- 重症营养完整管理补齐（2026-12-28 指南调研第二轮） ----------
+ * 依据 ESPEN 2023、ASPEN/SCCM、中国急诊危重症肠内营养共识 2022、
+ * 中国重症肠外营养共识 2024。规则只提示核查，不开处方、不调速率；
+ * 结构化数据未接入项一律未知，不编造。 */
+
+export interface DosingWeight {
+  bmi: number | null;
+  idealKg: number | null;
+  dosingKg: number | null;
+  basis: string;
+}
+/** 计重体重：BMI≥30 用校正体重（理想+0.4×超重部分），避免按实际体重过度喂养。 */
+export function dosingWeight(weightKg: number | null, heightCm: number | null): DosingWeight {
+  if (weightKg === null || heightCm === null || heightCm <= 0) {
+    return { bmi: null, idealKg: null, dosingKg: weightKg, basis: "身高/体重不全，计重体重待核实（水肿/液体潴留时用干体重）" };
+  }
+  const h = heightCm / 100;
+  const bmi = Math.round((weightKg / (h * h)) * 10) / 10;
+  const idealKg = Math.round(22 * h * h);
+  if (bmi >= 30) {
+    const adj = Math.round(idealKg + 0.4 * (weightKg - idealKg));
+    return { bmi, idealKg, dosingKg: adj, basis: `BMI ${bmi} 肥胖，能量按校正体重 ${adj} kg（理想 ${idealKg} kg），蛋白按理想体重核查` };
+  }
+  return { bmi, idealKg, dosingKg: weightKg, basis: `BMI ${bmi}，按实际（干）体重 ${weightKg} kg` };
+}
+
+export interface CumulativeGap {
+  kcalDeficit: number | null; proteinDeficit: number | null;
+  kcalPct: number | null; proteinPct: number | null; days: number;
+}
+/** 累计缺口：逐日目标-给予求和；早期低热卡目标已含分期，不误读。 */
+export function cumulativeGap(days: NutritionDay[]): CumulativeGap {
+  const valid = days.filter((d) => d.kcalTarget !== null && d.kcalDelivered !== null);
+  if (!valid.length) return { kcalDeficit: null, proteinDeficit: null, kcalPct: null, proteinPct: null, days: 0 };
+  const sum = (pick: (d: NutritionDay) => number | null) =>
+    valid.reduce((a, d) => a + (pick(d) ?? 0), 0);
+  const kcalT = sum((d) => d.kcalTarget), kcalD = sum((d) => d.kcalDelivered);
+  const proT = sum((d) => d.proteinTarget), proD = sum((d) => d.proteinDelivered);
+  return {
+    kcalDeficit: Math.round(kcalT - kcalD), proteinDeficit: Math.round(proT - proD),
+    kcalPct: kcalT ? Math.round((kcalD / kcalT) * 100) : null,
+    proteinPct: proT ? Math.round((proD / proT) * 100) : null,
+    days: valid.length,
+  };
+}
+
+/** 非营养热量 kcal/24h：丙泊酚 1% 约 1.1 kcal/mL；任一来源未知返回 null 不低估。 */
+export function nonNutritionalKcal(det: Pick<NutritionDetail,
+  "propofolMlH" | "dextroseKcal24" | "citrateKcal24">): number | null {
+  if (det.propofolMlH === null || det.dextroseKcal24 === null || det.citrateKcal24 === null) return null;
+  return Math.round(det.propofolMlH * 24 * 1.1 + det.dextroseKcal24 + det.citrateKcal24);
+}
+
+export interface EnReadinessInput {
+  map: number | null; lactate: number | null;
+  vasopressorDose: number | null; // 去甲肾上腺素 µg/kg/min，未接入 null
+  onVasopressor: boolean | null;
+}
+/** 肠内启动门控：休克未控制暂缓、低剂量滋养启动；胃肠禁忌无结构化记录待核实。 */
+export function enReadinessChecks(r: EnReadinessInput): RuleCheck[] {
+  const checks: RuleCheck[] = [];
+  if (r.map === null) {
+    checks.push({ label: "血流动力学", level: "unknown", detail: "平均动脉压缺失，启动门控待核实" });
+  } else if (r.map < 65) {
+    checks.push({ label: "血流动力学", level: "danger", detail: `平均动脉压 ${Math.round(r.map)} mmHg <65，休克未控制，未启动者暂缓、已启动者低剂量并警惕肠缺血` });
+  } else {
+    checks.push({ label: "血流动力学", level: "ok", detail: `平均动脉压 ${Math.round(r.map)} mmHg ≥65` });
+  }
+  if (r.vasopressorDose !== null) {
+    checks.push(r.vasopressorDose > 0.3
+      ? { label: "血管活性药", level: "warn", detail: `去甲肾上腺素约 ${r.vasopressorDose} µg/kg/min 剂量较高，肠内宜低剂量并警惕肠缺血` }
+      : { label: "血管活性药", level: "ok", detail: `去甲肾上腺素约 ${r.vasopressorDose} µg/kg/min，减量中可滋养型启动` });
+  } else if (r.onVasopressor === null) {
+    checks.push({ label: "血管活性药", level: "unknown", detail: "血管活性药剂量未接入，待核实" });
+  } else {
+    checks.push({ label: "血管活性药", level: r.onVasopressor ? "warn" : "ok",
+      detail: r.onVasopressor ? "血管活性药使用中（剂量未接入），低剂量启动并观察耐受" : "未使用血管活性药" });
+  }
+  checks.push(r.lactate === null
+    ? { label: "灌注", level: "unknown", detail: "乳酸缺失，灌注待核实" }
+    : r.lactate >= 4
+      ? { label: "灌注", level: "warn", detail: `乳酸 ${r.lactate} mmol/L 明显升高，警惕肠道低灌注` }
+      : { label: "灌注", level: "ok", detail: `乳酸 ${r.lactate} mmol/L` });
+  checks.push({ label: "胃肠禁忌", level: "unknown",
+    detail: "肠梗阻/肠缺血/活动性消化道出血/腹腔间隔室无结构化记录，启动前床旁核实" });
+  return checks;
+}
+
+export interface PnDecisionInput {
+  icuDays: number | null;
+  route: NutritionInput["route"];
+  attainmentPct: number | null; // 热量达标 %
+  nrsScore: number | null;
+  parenteralPct: number | null;
+}
+/** 肠外/补充性肠外时机（中国重症肠外共识 2024 / ESPEN / ASPEN）：只提示评估。 */
+export function pnDecisionCheck(r: PnDecisionInput): RuleCheck {
+  const label = "肠外营养时机";
+  if (r.route === null || r.icuDays === null) {
+    return { label, level: "unknown", detail: "途径或入科天数未接入，无法判定肠外时机" };
+  }
+  const highRisk = r.nrsScore !== null && r.nrsScore >= 5;
+  if (r.route === "未开始") {
+    if (highRisk && r.icuDays >= 3) {
+      return { label, level: "warn", detail: `高营养风险（筛查 ${r.nrsScore} 分）且入科 ${r.icuDays} 天未启动，若肠内禁忌应在入科 3–7 天内评估肠外` };
+    }
+    if (r.icuDays >= 7) {
+      return { label, level: "warn", detail: `入科 ${r.icuDays} 天仍未启动营养，评估肠外指征（低风险可延迟至 1 周后）` };
+    }
+    return { label, level: "ok", detail: "优先肠内；肠外时机未到（高风险肠内禁忌 3–7 天、低风险延迟 1 周）" };
+  }
+  if ((r.parenteralPct ?? 0) > 0 && r.attainmentPct !== null && r.attainmentPct >= 80) {
+    return { label, level: "warn", detail: `肠内已达标 ${r.attainmentPct}% 且仍含肠外 ${r.parenteralPct}%，核查逐步减停肠外防过度喂养` };
+  }
+  if (r.icuDays >= 7 && r.attainmentPct !== null && r.attainmentPct < 60) {
+    return { label, level: "warn", detail: `入科 ${r.icuDays} 天肠内达标仅 ${r.attainmentPct}%（<60%），评估补充性肠外` };
+  }
+  if (r.attainmentPct === null) {
+    return { label, level: "unknown", detail: "达标率未知，补充性肠外时机待核实" };
+  }
+  return { label, level: "ok", detail: `肠内达标 ${r.attainmentPct}%，暂无补充性肠外指征信号` };
+}
+
+/** 不耐受处理路径：按信号触发阶梯核查（床头/促动力/幽门后/腹泻处理），不下医嘱。 */
+export function intolerancePathwayChecks(
+  tolerance: ToleranceRecord[] | null,
+  interruptions: { reason: string; hours: number }[] | null,
+): RuleCheck[] {
+  if (tolerance === null) {
+    return [{ label: "不耐受路径", level: "unknown", detail: "耐受记录未接入，处理路径待核实" }];
+  }
+  const maxGrv = Math.max(0, ...tolerance.map((t) => t.gastricResidualMl ?? 0));
+  const vomiting = tolerance.some((t) => t.vomiting);
+  const bloating = tolerance.some((t) => t.bloating);
+  const diarrhea = Math.max(0, ...tolerance.map((t) => t.diarrheaStools ?? 0));
+  const interruptedH = interruptions?.reduce((a, x) => a + x.hours, 0) ?? null;
+  const checks: RuleCheck[] = [];
+  checks.push(maxGrv > 500 || vomiting
+    ? { label: "胃排空", level: "warn", detail: `胃残余最高 ${maxGrv} mL${vomiting ? "伴呕吐" : ""}，核查促胃肠动力药、镇静镇痛与血糖电解质，持续不耐受评估幽门后喂养` }
+    : { label: "胃排空", level: "ok", detail: `胃残余最高 ${maxGrv} mL（≤500 不单独停喂）` });
+  checks.push(bloating
+    ? { label: "腹胀", level: "warn", detail: "腹胀记录，核查腹腔压力、便秘与喂养速率递增节奏" }
+    : { label: "腹胀", level: "ok", detail: "无腹胀记录" });
+  checks.push(diarrhea >= 3
+    ? { label: "腹泻", level: "warn", detail: `腹泻最多 ${diarrhea} 次/日，核查抗生素、渗透压负荷与艰难梭菌，评估可溶性纤维` }
+    : { label: "腹泻", level: "ok", detail: `腹泻最多 ${diarrhea} 次/日` });
+  checks.push({ label: "误吸预防", level: "unknown", detail: "床头抬高 30–45°、管路位置确认无结构化记录，床旁核实" });
+  if (interruptedH !== null) {
+    checks.push(interruptedH >= 6
+      ? { label: "中断补偿", level: "warn", detail: `近24h中断 ${interruptedH} 小时，核查容量导向补足（不单次大剂量追赶）` }
+      : { label: "中断补偿", level: "ok", detail: `近24h中断 ${interruptedH} 小时` });
+  }
+  return checks;
+}
+
+/** 再喂养风险分层（启动前）：要素不全待核实；高危提示低热量启动+硫胺素核查。 */
+export function refeedingRiskCheck(n: NrsInput, electrolytesLow: boolean | null): RuleCheck {
+  const label = "再喂养风险分层";
+  const factors: string[] = [];
+  if (n.bmi !== null && n.bmi < 16) factors.push(`BMI ${n.bmi} <16`);
+  if (n.weightLossPct3m !== null && n.weightLossPct3m > 15) factors.push(`体重下降 ${n.weightLossPct3m}%`);
+  if (n.intakePctNormal !== null && n.intakePctNormal <= 25) factors.push("摄入极少");
+  if (electrolytesLow) factors.push("启动前电解质偏低");
+  const known = [n.bmi, n.weightLossPct3m, n.intakePctNormal].filter((v) => v !== null).length;
+  if (factors.length >= 2) {
+    return { label, level: "danger", detail: `高危因素：${factors.join("、")}，低热量启动、缓慢递增，核查硫胺素与磷钾镁每日监测（启动后 5 天）` };
+  }
+  if (factors.length === 1) {
+    return { label, level: "warn", detail: `风险因素：${factors.join("、")}，核查硫胺素与电解质监测频次` };
+  }
+  if (known < 2 || electrolytesLow === null) {
+    return { label, level: "unknown", detail: "体重下降/摄入/启动前电解质不全，再喂养分层待核实" };
+  }
+  return { label, level: "ok", detail: "未见再喂养高危因素，常规监测电解质" };
+}
+
+export interface SpecialPopulationInput {
+  age: number | null; bmi: number | null; diagnosis: string | null;
+  pfRatio: number | null; onRrt: boolean | null;
+  creatinineMgDl: number | null; bilirubinMgDl: number | null;
+}
+/** 特殊人群要点：只对命中人群给核查提示；诊断缺失不臆测。 */
+export function specialPopulationChecks(r: SpecialPopulationInput): RuleCheck[] {
+  const checks: RuleCheck[] = [];
+  const dx = r.diagnosis ?? "";
+  if (/脓毒|感染性休克|sepsis/i.test(dx)) {
+    checks.push({ label: "脓毒症", level: "warn", detail: "休克控制后早期肠内、低热卡渐进；不常规用精氨酸免疫营养，蛋白渐进至约 1.3 g/kg/d" });
+  }
+  if (r.pfRatio !== null && r.pfRatio < 300) {
+    checks.push({ label: "ARDS/低氧", level: "warn", detail: `氧合指数 ${Math.round(r.pfRatio)}，避免过度喂养增二氧化碳负荷，液体与能量密度一并核查` });
+  }
+  if (r.onRrt) {
+    checks.push({ label: "CRRT", level: "warn", detail: "CRRT 氨基酸与微量营养素丢失，蛋白目标上调（约 1.5–1.7 g/kg/d）并核查枸橼酸热量与磷镁补充" });
+  } else if (r.creatinineMgDl !== null && r.creatinineMgDl >= 2) {
+    checks.push({ label: "AKI", level: "warn", detail: `肌酐 ${r.creatinineMgDl} mg/dL，不因 AKI 限制蛋白，渐进约 1.0–1.3 g/kg/d 并监测尿素与电解质` });
+  }
+  if (/肝衰|肝硬化|肝功能衰竭/.test(dx) || (r.bilirubinMgDl !== null && r.bilirubinMgDl >= 6)) {
+    checks.push({ label: "肝功能不全", level: "warn", detail: "不常规限制蛋白（约 1.2–1.5 g/kg/d），肝性脑病核查支链氨基酸与夜间加餐" });
+  }
+  if (r.bmi !== null && r.bmi >= 30) {
+    checks.push({ label: "肥胖", level: "warn", detail: `BMI ${r.bmi}，低热卡高蛋白：能量按校正体重、蛋白按理想体重，避免实际体重全量喂养` });
+  }
+  if (r.age !== null && r.age >= 80) {
+    checks.push({ label: "高龄", level: "warn", detail: `${r.age} 岁，核查吞咽、肌少症与蛋白摄入，出科后营养与康复衔接` });
+  }
+  if (!checks.length) {
+    checks.push(r.diagnosis === null && r.pfRatio === null && r.onRrt === null
+      ? { label: "特殊人群", level: "unknown", detail: "诊断/氧合/肾替代信息不全，特殊人群要点待核实" }
+      : { label: "特殊人群", level: "ok", detail: "未命中脓毒症/ARDS/AKI-CRRT/肝衰/肥胖/高龄特殊核查" });
+  }
+  return checks;
+}
+
+export interface NutritionQc {
+  total: number; startedWithin48Pct: number | null;
+  attainment80Pct: number | null; intolerancePct: number | null;
+  parenteralPct: number | null;
+}
+/** 全科营养质控汇总：分母只含可判定者，未知不计入也不冒充达标。 */
+export function nutritionQcSummary(inputs: NutritionInput[]): NutritionQc {
+  const pct = (num: number, den: number) => den ? Math.round((num / den) * 100) : null;
+  const startKnown = inputs.filter((n) => n.route !== null && n.route !== "未开始" && n.startHour !== null);
+  const attainKnown = inputs.filter((n) => n.weightKg !== null && n.deliveredKcal24 !== null && n.icuHours !== null);
+  const attain80 = attainKnown.filter((n) => {
+    const t = nutritionTargets(Math.max(1, Math.ceil((n.icuHours ?? 24) / 24)))!;
+    const target = ((t.kcal[0] + t.kcal[1]) / 2) * (n.weightKg ?? 1);
+    return (n.deliveredKcal24 ?? 0) / target >= 0.8;
+  }).length;
+  const tolKnown = inputs.filter((n) => n.intolerance !== null);
+  const routeKnown = inputs.filter((n) => n.route !== null);
+  return {
+    total: inputs.length,
+    startedWithin48Pct: pct(startKnown.filter((n) => (n.startHour ?? 999) <= 48).length, startKnown.length),
+    attainment80Pct: pct(attain80, attainKnown.length),
+    intolerancePct: pct(tolKnown.filter((n) => (n.intolerance?.length ?? 0) > 0).length, tolKnown.length),
+    parenteralPct: pct(routeKnown.filter((n) => n.route === "肠外" || n.route === "混合").length, routeKnown.length),
+  };
 }

@@ -27,7 +27,8 @@ import { METRICS, RISK_LABEL, type Alert, type MetricCode } from "./types";
 import { antibioticTimeliness } from "./antibiotic-timeliness";
 import {
   airwayChecks, demoAirway, demoNutrition, demoNutritionDetail, demoVapRecorded,
-  extubationRiskChecks, nrs2002, nutritionChecks, proneCheck, refeedingCheck,
+  cumulativeGap, extubationRiskChecks, nonNutritionalKcal, nrs2002,
+  nutritionChecks, pnDecisionCheck, proneCheck, refeedingCheck,
   sbtFullChecks, sbtScreen, vapChecks,
   REAL_AIRWAY_MISSING, REAL_NUTRITION_MISSING,
 } from "./nutrition-respiratory";
@@ -1572,6 +1573,8 @@ async function assembleNutritionGap(req: AiFeatureRequest,
     det?.interruptions?.length
       ? `中断因素：${det.interruptions.map((x) => `${x.reason} ${x.hours} 小时`).join("、")}。`
       : "中断记录无或未接入。",
+    det ? `累计缺口：热量 ${cumulativeGap(det.days).kcalDeficit ?? "未知"} 千卡、蛋白 ${cumulativeGap(det.days).proteinDeficit ?? "未知"} 克；非营养热量约 ${nonNutritionalKcal(det) ?? "未知"} 千卡每日。` : "累计缺口与非营养热量未接入。",
+    det ? `肠外时机核查：${pnDecisionCheck({ icuDays: Math.max(1, Math.ceil((ctx.detail.snapshot.hour ?? 24) / 24)), route: det.base.route, attainmentPct: null, nrsScore: nrs2002(det.nrs).score, parenteralPct: det.parenteralPct }).detail}。` : "肠外时机待核实。",
     "建议核查：早期低热卡分期是否被误读为未达标、中断时长、途径与速率；只分析差距，不开处方不调速率。",
   ], "整理成达标差距分析草稿，分段写差距幅度、可能因素、建议核查；严禁配方剂量速率指令；",
   demo ? [] : ["营养结构化数据未接入"]);

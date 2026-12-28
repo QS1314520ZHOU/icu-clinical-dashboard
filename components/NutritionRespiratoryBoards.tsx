@@ -14,6 +14,9 @@ import type { LabItem, Point } from "@/lib/workspace-data";
 import {
   demoAirway, demoNutrition, demoNutritionDetail, demoVapRecorded, demoVentSeries, mechanicalPower, proneCheck,
   extubationRiskChecks, airwayChecks, nrs2002, nutritionChecks, refeedingCheck,
+  cumulativeGap, dosingWeight, enReadinessChecks, intolerancePathwayChecks,
+  nonNutritionalKcal, nutritionQcSummary, pnDecisionCheck, refeedingRiskCheck,
+  specialPopulationChecks,
   sbtFullChecks, sbtScreen, vapChecks,
   REAL_AIRWAY_MISSING, REAL_NUTRITION_DETAIL,
   type CheckLevel, type RuleCheck,
@@ -193,9 +196,48 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
       : c.some((x) => x.level === "danger") ? "异常"
       : c.some((x) => x.level === "warn") ? "待复核" : "正常" };
   });
+  const latest = detail.snapshot.latest;
+  const active = (types: string[]) => detail.interventions.filter((i) =>
+    types.includes(i.type) && (i.endHour === null || i.endHour >= detail.snapshot.hour));
+  const vaso = active(["norepinephrine", "epinephrine", "dopamine"]);
+  const dosing = dosingWeight(input.weightKg, det.heightCm);
+  const gap = cumulativeGap(det.days);
+  const nonNutri = nonNutritionalKcal(det);
+  const attainPct = attain("热量达标")?.detail.match(/达标 (\d+)%/)
+    ? Number(attain("热量达标")!.detail.match(/达标 (\d+)%/)![1]) : null;
+  const icuDays = icuHours === null ? null : Math.max(1, Math.ceil(icuHours / 24));
+  const readiness = enReadinessChecks({
+    map: latest.map ?? null, lactate: latest.lactate ?? null,
+    vasopressorDose: vaso.find((i) => i.type === "norepinephrine")?.dose ?? null,
+    onVasopressor: vaso.length > 0,
+  });
+  const pnDecision = pnDecisionCheck({
+    icuDays, route: input.route, attainmentPct: attainPct,
+    nrsScore: nrs.score, parenteralPct: det.parenteralPct,
+  });
+  const special = specialPopulationChecks({
+    age: detail.patient.age, bmi: dosing.bmi, diagnosis: detail.patient.diagnosis,
+    pfRatio: latest.pfRatio ?? null, onRrt: active(["rrt"]).length > 0,
+    creatinineMgDl: latest.creatinine ?? null, bilirubinMgDl: latest.bilirubin ?? null,
+  });
+  const electrolytesLow = [input.phosphate, input.potassium, input.magnesium]
+    .some((v) => v !== null && v < 0.8) ? true
+    : [input.phosphate, input.potassium, input.magnesium].every((v) => v !== null) ? false : null;
+  const qc = nutritionQcSummary(overview.items.map((item) =>
+    demo ? demoNutrition(item.patient.id, item.snapshot.hour)
+      : { ...input, route: null, startHour: null, weightKg: null,
+          deliveredKcal24: null, intolerance: null }));
   return (
     <div className="space-y-3">
       <PageHead bundle={bundle} title="营养支持" basePath="/nutrition" />
+      <div className="panel flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 text-[13px]">
+        <span className="font-semibold">管理流程</span>
+        {["筛查评估", "启动门控", "途径选择", "分期递增", "耐受与代谢监测", "肠外时机", "过渡经口"].map((step, i) => (
+          <span key={step} className="flex items-center gap-2">
+            {i > 0 && <span className="text-host-muted">→</span>}<span>{step}</span>
+          </span>
+        ))}
+      </div>
       {!demo && (
         <div className="panel px-4 py-3 text-[13px] text-host-muted">
           营养结构化数据（途径/给予量/耐受/体重）接口未接入，以下均为未知，不编造；检验趋势取适配层已有指标。
@@ -211,6 +253,9 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
           level: attain("蛋白达标")?.level },
         { label: "体重", value: input.weightKg ? `${input.weightKg} kg` : "未知" },
         { label: "肠内速率", value: det.enteralRateMlH === null ? "未知" : `${det.enteralRateMlH} mL/h` },
+        { label: "累计热量缺口", value: gap.kcalDeficit === null ? "未知" : `${gap.kcalDeficit} kcal`,
+          level: gap.kcalPct === null ? "unknown" : gap.kcalPct >= 80 ? "ok" : gap.kcalPct >= 60 ? "warn" : "danger" },
+        { label: "非营养热量", value: nonNutri === null ? "未知" : `${nonNutri} kcal/日` },
       ]} />
       <section className="panel">
         <h2 className="panel-title">
@@ -219,6 +264,27 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
         </h2>
         <CheckList checks={checks} />
       </section>
+      <Fold title="启动门控与肠外营养时机" demo={demo}>
+        <CheckList checks={[...readiness, pnDecision]} />
+      </Fold>
+      <Fold title="计重体重与累计缺口" demo={demo}>
+        <CheckList checks={[
+          { label: "计重体重", level: dosing.dosingKg === null ? "unknown" : "ok", detail: dosing.basis },
+          { label: "累计热量", level: gap.kcalPct === null ? "unknown" : gap.kcalPct > 110 ? "warn" : gap.kcalPct >= 80 ? "ok" : "warn",
+            detail: gap.kcalDeficit === null ? "逐日给予量未接入，累计缺口未知"
+              : `${gap.days} 天累计给予达目标 ${gap.kcalPct}%，缺口 ${gap.kcalDeficit} kcal（早期目标已按低热卡分期）` },
+          { label: "累计蛋白", level: gap.proteinPct === null ? "unknown" : gap.proteinPct >= 80 ? "ok" : "warn",
+            detail: gap.proteinDeficit === null ? "逐日蛋白给予量未接入"
+              : `${gap.days} 天累计蛋白达目标 ${gap.proteinPct}%，缺口 ${gap.proteinDeficit} g` },
+          { label: "非营养热量", level: nonNutri === null ? "unknown" : nonNutri >= 300 ? "warn" : "ok",
+            detail: nonNutri === null ? "丙泊酚/葡萄糖/枸橼酸热量未接入，总热量可能低估"
+              : `丙泊酚、葡萄糖与枸橼酸合计约 ${nonNutri} kcal/日，计入总热量防过度喂养` },
+          { label: "能量测定", level: "unknown", detail: "间接测热未接入，目标为体重法估算（每周复评）" },
+        ]} />
+      </Fold>
+      <Fold title="特殊人群营养要点" demo={demo}>
+        <CheckList checks={special} />
+      </Fold>
       <Fold title="营养风险筛查（NRS2002 要素）" demo={demo}>
         <CheckList checks={nrs.elements} />
         <p className="pt-2 text-[13px] text-host-muted">
@@ -287,8 +353,11 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
             </div>
           )}
       </Fold>
+      <Fold title="不耐受处理路径" demo={demo}>
+        <CheckList checks={intolerancePathwayChecks(det.tolerance, det.interruptions)} />
+      </Fold>
       <Fold title="再喂养电解质与血糖监测" demo={demo}>
-        <CheckList checks={[refeedingCheck(phosSeries),
+        <CheckList checks={[refeedingRiskCheck(det.nrs, electrolytesLow), refeedingCheck(phosSeries),
           ...checks.filter((c) => c.label === "再喂养风险" || c.label === "血糖")]} />
         <div className="grid gap-3 pt-3 sm:grid-cols-2 lg:grid-cols-4">
           {labTrend(workspace.labs, "phos", "血磷")}
@@ -304,7 +373,19 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
         </div>
         <p className="pt-2 text-[13px] text-host-muted">白蛋白受炎症与液体分布影响，不单独作营养判定。</p>
       </Fold>
-      <Fold title="全科营养概览">
+      <Fold title="全科营养概览与质控">
+        <div className="flex flex-wrap gap-x-8 gap-y-2 pb-3">
+          {[
+            ["48小时内启动", qc.startedWithin48Pct], ["热量达标≥80%", qc.attainment80Pct],
+            ["不耐受发生", qc.intolerancePct], ["含肠外营养", qc.parenteralPct],
+          ].map(([label, v]) => (
+            <div key={label as string}>
+              <div className="text-[12px] text-host-muted">{label}</div>
+              <div className="text-[15px] font-semibold tabular-nums">{v === null ? "未知" : `${v}%`}</div>
+            </div>
+          ))}
+          <div className="text-[12px] text-host-muted self-end">分母只含可判定患者{!demo && "，真实模式营养结构化数据未接入故未知"}</div>
+        </div>
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead><tr><th>床位 / 患者</th><th>途径</th><th>核查</th></tr></thead>
