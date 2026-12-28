@@ -246,6 +246,10 @@ describe("模型输出校验", () => {
       "该患者确诊脓毒症。", "筛查触发。").ok).toBe(false);
     expect(validateLlmDraft(
       "王建国病情稳定。", "该患者病情稳定。", ["王建国"]).ok).toBe(false);
+    expect(validateLlmDraft(
+      "待人工审核 pending_review 不进分母。", "待复核不进分母。").ok).toBe(false);
+    expect(validateLlmDraft(
+      "SOFA 9 分，Bundle 未完成。", "SOFA 9 分。").ok).toBe(true);
     // 核查类建议不误伤
     expect(validateLlmDraft(
       "建议人工复核乳酸 4.1 mmol/L，建议核查是否使用血管活性药。",
@@ -265,7 +269,7 @@ describe("五项模板生成（DEMO 未配置 LLM）", () => {
       intent: null, rows: null,
     });
     expect(summary.label).toContain("模板生成");
-    expect(summary.label).toContain("DEMO");
+    expect(summary.label).toContain("演示");
     expect(summary.draft).toContain("SOFA");
     expect(summary.draft).toContain("待人工审核");
 
@@ -283,11 +287,11 @@ describe("五项模板生成（DEMO 未配置 LLM）", () => {
     const weekly = await runAiFeature(
       { feature: "dept-report", reportType: "weekly" }, demoDeps);
     expect(weekly.draft).toContain("科室周报");
-    expect(weekly.draft).toMatch(/DEMO 派生|数据窗受限/);
+    expect(weekly.draft).toMatch(/演示 派生|数据窗受限/);
 
     const quality = await runAiFeature(
       { feature: "quality-attribution" }, demoDeps);
-    expect(quality.draft).toContain("pending_review 不进正式分母");
+    expect(quality.draft).toContain("待人工审核 不进正式分母");
     expect(quality.draft).toContain("待复核");
   });
 
@@ -528,7 +532,7 @@ describe("POST /api/ai/features 路由", () => {
       requiresReview: true, demo: true, intent: null, rows: null,
     });
     expect(body.label).toContain("模板生成");
-    expect(body.label).toContain("DEMO");
+    expect(body.label).toContain("演示");
     expect(Array.isArray(body.citations)).toBe(true);
     expect(Array.isArray(body.missing)).toBe(true);
     expect(typeof body.draft).toBe("string");

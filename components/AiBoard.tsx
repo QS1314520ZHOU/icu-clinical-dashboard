@@ -2,7 +2,7 @@
 
 /**
  * AI 工作台：规则摘要（确定性生成，标注「规则生成，待人工审核」）
- * 与 LLM 问答（既有 AgentClient 适配层）严格分开。
+ * 与 AI 问答（既有 AgentClient 适配层）严格分开。
  * LLM 未配置明确未配置；已配置调用失败明确报错，不编造、不自动医嘱。
  */
 import Link from "next/link";
@@ -136,7 +136,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">AI 工作台{demo ? "（DEMO）" : ""}</h1>
+          <h1 className="text-[18px] font-bold">AI 工作台{demo ? "（演示）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
@@ -158,8 +158,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
           />
         </div>
         <p className="pt-3 text-[13px] leading-6 text-host-muted">
-          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · {patient.diagnosis || "诊断未知"}。
-          规则摘要待人工审核；AI 仅辅助整理，医疗判断由医护负责，不自动生成医嘱。
+          {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · {patient.diagnosis || "诊断未知"}
         </p>
         <div className="flex flex-wrap gap-1.5 pt-2">
           {AI_QUERY_ENTRIES.map((entry) => (
@@ -182,12 +181,9 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
             </h2>
             <div className="space-y-1 px-4 py-3 text-[13px] leading-6">
               {section.lines.map((line, idx) => <p key={idx}>{line}</p>)}
-              {section.citations.map((citation) => (
-                <p key={citation} className="text-[12.5px] text-host-muted">引用：{citation}</p>
-              ))}
               {section.missing.length > 0 && (
                 <p className="text-[12.5px] font-semibold text-risk-warn">
-                  缺失/未接入：{section.missing.join("；")}
+                  缺失：{section.missing.join("；")}
                 </p>
               )}
             </div>
@@ -205,17 +201,12 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
       />
 
       <section className="panel">
-        <h2 className="panel-title">LLM 问答</h2>
+        <h2 className="panel-title">AI 问答</h2>
         <div className="px-4 py-3">
-          {!agent.configured ? (
+          {!agent.configured && (
             <div className="border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]">
-              <strong>AI 未开通</strong>（{agent.label}），LLM 问答不可用。
-              上方规则摘要可用，AI 功能各块以其提示为准。
+              <strong>AI 未开通</strong>
             </div>
-          ) : (
-            <p className="text-[13px] text-host-muted">
-              提问携带当前患者上下文摘要；回答待人工审核，不自动生成医嘱。
-            </p>
           )}
           <div className="flex flex-wrap gap-1.5 pt-3">
             {PRESET_QUESTIONS.map((preset) => (
@@ -242,20 +233,15 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
           </div>
           {ask.status === "error" && (
             <div className="mt-3 border border-[#f3c2c2] bg-[#fdecec] px-3 py-2 text-[13px] font-semibold text-risk-high">
-              AI 调用失败：{ask.error}（请重试或使用上方规则摘要）
+              AI 调用失败：{ask.error}
             </div>
           )}
           {ask.status === "done" && (
             <div className="mt-3 border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2 text-[13px] leading-6">
               <div className="font-semibold">
-                LLM 回答（模型 {ask.model}，待人工审核）
+                AI 回答 · {ask.model} · 待人工审核
               </div>
               <p className="whitespace-pre-wrap pt-1">{ask.answer}</p>
-              {ask.citations && ask.citations.length > 0 && (
-                <p className="pt-1 text-[12.5px] text-host-muted">
-                  引用来源：{ask.citations.join("、")}
-                </p>
-              )}
             </div>
           )}
         </div>

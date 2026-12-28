@@ -101,9 +101,7 @@ export function AuthorizedDataPlaceholder({
         <p className="font-semibold text-risk-high">
           {error?.message ?? "数据加载失败"}
         </p>
-        <p className="pt-2 text-[13px] text-host-muted">
-          未显示旧数据；请确认宿主授权与数据源状态后刷新。
-        </p>
+        <p className="pt-2 text-[13px] text-host-muted">请刷新重试</p>
       </div>
     );
   }

@@ -132,7 +132,7 @@ describe("AI 工作台：规则摘要与 LLM 分开", () => {
     const sections = buildAiSections(aiInputFor("p01", "real"));
     const sepsis = sections.find((s) => s.code === "sepsis")!;
     expect(sepsis.lines.join("")).toContain("正式判定不可用");
-    expect(sepsis.missing).toContain("Java 后端脓毒症评估");
+    expect(sepsis.missing).toContain("后端脓毒症评估");
   });
 });
 

@@ -166,9 +166,6 @@ export default function AlertsBoard({
             </button>
           ))}
         </div>
-        <p className="pt-2 text-[12.5px] text-host-muted">
-          {mode === "demo" ? "演示处置落盘，重启恢复" : "处置回写后端，失败报错"}
-        </p>
         <div className="flex flex-wrap items-center gap-3 pt-2">
           <label className="text-[13px] text-host-muted">
             分级
@@ -284,9 +281,6 @@ export default function AlertsBoard({
                         {alert.evidence.map !== null && alert.evidence.map !== undefined && Number.isFinite(alert.evidence.map) && ` · MAP ${Math.round(alert.evidence.map)} mmHg`}
                         {alert.evidence.qsofa !== null && ` · qSOFA ${alert.evidence.qsofa}`}
                         {alert.evidence.missing.length > 0 && ` · 缺失：${alert.evidence.missing.join("、")}`}
-                      </span>
-                      <span className="block text-[12px] text-host-muted">
-                        评估窗：{alert.evidence.window || "未知"}
                       </span>
                     </td>
                     <td className="whitespace-nowrap">

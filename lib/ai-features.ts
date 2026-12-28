@@ -134,6 +134,47 @@ function humanTime(iso: string | null | undefined): string {
 
 const unique = (items: string[]): string[] => [...new Set(items.filter(Boolean))];
 
+/** 生成文本人话化：英文状态码/字段名/集合名一律改中文，通用缩写保留。 */
+export function humanizeGeneratedText(text: string): string {
+  const MAP: [RegExp, string][] = [
+    [/pending_review/g, "待人工审核"],
+    [/denominatorComplete/g, "分项完整标记"],
+    [/strictDenominator/g, "正式分母"],
+    [/formalCompleted/g, "正式完成数"],
+    [/formalIncomplete/g, "正式未完成数"],
+    [/rawDenominator/g, "原始分母"],
+    [/formal_\*/g, "正式分项"],
+    [/dept_code/g, "科室编码"],
+    [/data_available/g, "数据可用标记"],
+    [/ruleVersion/g, "规则版本"],
+    [/icu-quality-dashboard/g, "质控规则源"],
+    [/undetermined/g, "不可评估"],
+    [/confirmed/g, "已确认"],
+    [/candidate/g, "候选"],
+    [/finish/g, "完成状态"],
+    [/trend/g, "趋势"],
+    [/active/g, "启用"],
+    [/shadow/g, "影子"],
+    [/denominator/g, "分母"],
+    [/value/g, "完成率值"],
+    [/DEMO/g, "演示"],
+    [/ADT/g, "入出转"],
+    [/Java/g, "后端"],
+    [/=true/g, "为是"],
+    [/=false/g, "为否"],
+    [/\btrue\b/g, "是"],
+    [/\bfalse\b/g, "否"],
+    [/[A-Za-z]+(?:_[A-Za-z]+)+/g, "相关字段"],
+    [/[a-z]+(?:[A-Z][a-z]+)+/g, "相关字段"],
+  ];
+  const PROTECTED = ["mmHg", "mmol/L", "mg/dL", "mL/h", "qSOFA", "SpO₂", "PaO₂", "FiO₂"];
+  let out = text;
+  PROTECTED.forEach((token, i) => { out = out.split(token).join(`\uE000${i}\uE001`); });
+  out = MAP.reduce((acc, [re, rep]) => acc.replace(re, rep), out);
+  PROTECTED.forEach((token, i) => { out = out.split(`\uE000${i}\uE001`).join(token); });
+  return out;
+}
+
 /**
  * 提取文本数字并归一化：去千分位逗号、小数尾零；百分号同时登记
  * 原值与 /100 两种形态（如 40% 登记 40 与 0.4），使 0.4 与 40% 互认。
@@ -187,6 +228,15 @@ export function validateLlmDraft(
   for (const forbidden of forbiddenStrings) {
     if (forbidden && forbidden.length >= 2 && text.includes(forbidden)) {
       return { ok: false, reason: "AI 输出校验未通过：出现患者标识" };
+    }
+  }
+  const ALLOWED_ENGLISH = new Set([
+    "SOFA", "qSOFA", "Bundle", "ICU", "MAP", "GCS", "SpO", "PaO", "FiO",
+    "CRRT", "mmHg", "mmol", "mg", "dL", "mL", "bpm", "L", "h",
+  ]);
+  for (const match of text.matchAll(/[A-Za-z][A-Za-z0-9_-]*/g)) {
+    if (!ALLOWED_ENGLISH.has(match[0])) {
+      return { ok: false, reason: "AI 输出校验未通过：出现英文或字段名" };
     }
   }
   const factNumbers = extractNumbers(factsText);
@@ -271,7 +321,7 @@ async function assemblePatientSummary(
   demo: boolean,
 ): Promise<AssembledFacts> {
   if (!req.patientId) {
-    throw new AiFeatureError("patient-summary 须提供 patientId", 400, "bad_request");
+    throw new AiFeatureError("须提供患者标识", 400, "bad_request");
   }
   const detail = await deps.adapter.getPatientDetail(
     req.patientId, req.stayId ? { stayId: req.stayId } : undefined);
@@ -383,7 +433,7 @@ async function assembleAlertExplain(
   demo: boolean,
 ): Promise<AssembledFacts> {
   if (!req.alertId) {
-    throw new AiFeatureError("alert-explain 须提供 alertId", 400, "bad_request");
+    throw new AiFeatureError("须提供预警标识", 400, "bad_request");
   }
   const alerts = await deps.adapter.getAlerts({});
   const alert = alerts.find((a) => a.id === req.alertId);
@@ -504,7 +554,7 @@ async function assembleDeptReport(
   ]);
   const title = reportType === "weekly" ? "科室周报" : "科室日报";
   const factLines = [
-    `${title}汇总（${demo ? "DEMO 演示数据" : "真实截面聚合"}）：`
+    `${title}汇总（${demo ? "演示数据" : "真实截面聚合"}）：`
       + `总床位 ${stats.totalBeds}，在科 ${stats.occupied} 人，空床 ${stats.emptyBeds}，`
       + `床位使用率 ${stats.usageRate === null ? "未知" : `${stats.usageRate}%`}。`,
     stats.admissionsToday === null
@@ -586,7 +636,7 @@ function qualityFacts(summary: QualitySummary): {
     `${label} ${value === null ? "未返回" : value}`;
   const lines = [
     `ICU-05 质控汇总（${summary.source === "demo" ? "DEMO 派生，非正式统计" : "规则源正式统计"}），`
-      + `周期 ${summary.periodLabel}，规则版本 ${summary.ruleVersion ?? "未知"}。`,
+      + `周期 ${summary.periodLabel}，规则版本${summary.ruleVersion ? "已记录" : "未返回"}。`,
     `严格口径：pending_review 不进正式分母、单独统计。${summary.denominatorBasis}。`,
     `${count("正式分母", summary.denominator)}，${count("完成", summary.completed)}，`
       + `${count("未完成", summary.incomplete)}，完成率 `
@@ -653,7 +703,7 @@ async function assembleQualityAttribution(
       result.summary.source === "demo"
         ? "演示质控派生（DEMO，非正式统计）" : "icu-quality-dashboard 规则源",
       "严格口径：pending_review 不进正式分母、单独统计",
-      `规则版本 ${result.summary.ruleVersion ?? "未知"}`,
+      "规则版本已记录",
     ]),
     missing,
     intent: null,
@@ -978,7 +1028,7 @@ async function assembleNlQuery(
 ): Promise<AssembledFacts> {
   const question = (req.question ?? "").trim();
   if (!question) {
-    throw new AiFeatureError("nl-query 须提供 question", 400, "bad_request");
+    throw new AiFeatureError("须提供查询问题", 400, "bad_request");
   }
   if (isWriteQuestion(question)) {
     const draft = "该问题属于写操作，已拒绝：自然语言查询只查不改，"
@@ -1093,9 +1143,16 @@ export async function runAiFeature(
       assembled = await assembleQualityAttribution(req, { loadQualityFn }, demo);
       break;
     default:
-      throw new AiFeatureError("feature 不合法", 400, "bad_request");
+      throw new AiFeatureError("功能不合法", 400, "bad_request");
   }
 
+  assembled = {
+    ...assembled,
+    factsText: humanizeGeneratedText(assembled.factsText),
+    templateDraft: humanizeGeneratedText(assembled.templateDraft),
+    citations: assembled.citations.map(humanizeGeneratedText),
+    missing: assembled.missing.map(humanizeGeneratedText),
+  };
   const base = {
     feature: req.feature,
     citations: assembled.citations,
@@ -1103,17 +1160,17 @@ export async function runAiFeature(
     requiresReview: true as const,
     demo,
     intent: assembled.intent,
-    rows: assembled.rows,
+    rows: assembled.rows?.map((r) => ({ ...r, detail: humanizeGeneratedText(r.detail) })) ?? null,
   };
   const templateResult = (fallbackReason: string | null): AiFeatureResult => ({
     ...base,
     mode: "template",
     model: null,
     label: demo
-      ? "模板生成草稿（DEMO）·待人工审核"
+      ? "模板生成草稿（演示）·待人工审核"
       : "模板生成草稿·待人工审核",
     draft: assembled.templateDraft,
-    fallbackReason,
+    fallbackReason: fallbackReason ? humanizeGeneratedText(fallbackReason) : null,
   });
 
   if (assembled.deterministic) return templateResult(null);
@@ -1130,11 +1187,8 @@ export async function runAiFeature(
             AI_ALLOW_EXTERNAL_ENDPOINT: process.env.AI_ALLOW_EXTERNAL_ENDPOINT,
           })
         : null;
-      const detail = resolution?.state === "unconfigured"
-        ? resolution.detail
-        : "AI 未开通（AI_ENABLED/AI_BASE_URL/AI_MODEL/AI_API_KEY 未配置）";
       throw new AiFeatureError(
-        `${detail}，真实模式不生成模板冒充 AI 结果`, 503, "ai_unconfigured");
+        "AI 未开通，真实模式不生成模板冒充 AI 结果", 503, "ai_unconfigured");
     }
     const resolution = deps.llm === undefined
       ? resolveLlmConfig({
@@ -1146,9 +1200,7 @@ export async function runAiFeature(
           AI_ALLOW_EXTERNAL_ENDPOINT: process.env.AI_ALLOW_EXTERNAL_ENDPOINT,
         })
       : null;
-    return templateResult(resolution?.state === "unconfigured"
-      ? `${resolution.detail}；DEMO 模式已回退模板生成`
-      : "AI 未开通，DEMO 模式使用模板生成");
+    return templateResult(null);
   }
 
   try {
@@ -1172,7 +1224,7 @@ export async function runAiFeature(
       mode: "llm",
       model: result.model,
       label: `AI生成草稿（模型 ${result.model}）·待人工审核`
-        + (demo ? "·DEMO数据" : ""),
+        + (demo ? "·演示数据" : ""),
       draft: result.content,
       fallbackReason: null,
     };

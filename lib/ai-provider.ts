@@ -69,6 +69,10 @@ export const AI_SYSTEM_PROMPT =
   + "不得补充事实中没有的数字、诊断或处置；数字必须与事实完全一致；"
   + "不得下医嘱、不得给出用药剂量或治疗指令、不得作出确诊表述；"
   + "筛查/规则结果不是诊断。缺失项明说缺失，不得按正常处理。"
+  + "只输出中文临床表述：禁止英文单词、英文缩写以外的字段名、编码、"
+  + "集合名、环境变量名与状态代码，指标一律用中文名；仅 SOFA、qSOFA、"
+  + "Bundle、ICU-05、MAP、GCS、SpO₂、PaO₂/FiO₂、FiO₂、CRRT 及计量单位可保留。"
+  + "待人工审核、已确认等状态必须写中文。"
   + "输出为待人工审核的草稿，医疗判断由医护负责。";
 
 export class AiNotConfiguredError extends Error {
@@ -120,28 +124,55 @@ export class DemoAiProvider implements AiProvider {
   status(): AiStatus {
     return {
       state: "demo", configured: true, demo: true,
-      label: "DEMO 模拟 AI 已启用（非真实模型）",
+      label: "演示模拟 AI 已启用（非真实模型）",
       detail: "确定性整理传入上下文，不生成临床判断",
     };
   }
 
   async ask(request: AiRequest): Promise<AiResult> {
+    const LABELS: Record<string, string> = {
+      mode: "数据模式", bed: "床位", diagnosis: "诊断",
+      snapshotHour: "截面小时", snapshotTime: "截面时间", risk: "综合风险",
+      sofa: "器官功能评分", qsofa: "快速器官功能评分",
+      sepsisTriggered: "脓毒症筛查", latest: "最新指标",
+      earlyWarningSignals: "趋势信号", missing: "缺失项",
+    };
+    const RISK: Record<string, string> = {
+      high: "高风险", warn: "警告", watch: "关注", stable: "稳定",
+    };
+    const METRIC: Record<string, string> = {
+      hr: "心率", sbp: "收缩压", dbp: "舒张压", map: "MAP", rr: "呼吸",
+      spo2: "SpO₂", temp: "体温", gcs: "GCS", lactate: "乳酸",
+      creatinine: "肌酐", bilirubin: "胆红素", platelets: "血小板",
+      pfRatio: "PaO₂/FiO₂", urine: "尿量", fio2: "FiO₂",
+    };
+    const render = (key: string, value: unknown): string => {
+      if (key === "mode") return value === "demo" ? "演示" : "真实";
+      if (key === "risk") return RISK[String(value)] ?? "未知";
+      if (key === "sepsisTriggered") return value ? "已触发" : "未触发";
+      if (key === "sofa" && value && typeof value === "object") {
+        const v = value as { total?: unknown; complete?: unknown };
+        return `总分 ${String(v.total ?? "未知")}${v.complete ? "" : "（不完整）"}`;
+      }
+      if (key === "latest" && value && typeof value === "object") {
+        return Object.entries(value as Record<string, unknown>)
+          .map(([k, v]) => `${METRIC[k] ?? "指标"} ${String(v)}`).join("；") || "无";
+      }
+      if (Array.isArray(value)) return value.map(String).join("；") || "无";
+      if (value && typeof value === "object") return "已记录";
+      return String(value);
+    };
     const entries = Object.entries(request.context)
-      .filter(([, v]) => v !== null && v !== undefined && v !== "")
-      .sort(([a], [b]) => a.localeCompare(b));
+      .filter(([, v]) => v !== null && v !== undefined && v !== "");
     const lines = [
-      `【DEMO 模拟回答，非真实模型】针对问题「${request.question}」，`
-        + `以下仅整理传入的患者 ${request.patientId} 上下文，待人工审核，不自动生成医嘱。`,
-      ...(request.stayId
-        ? [`住院记录范围：${request.stayId}（已验证 stay，不跨住院）`] : []),
+      `【演示模拟回答，非真实模型】针对问题「${request.question}」，`
+        + "以下仅整理传入的患者上下文，待人工审核，不自动生成医嘱。",
     ];
     if (!entries.length) {
       lines.push("传入上下文为空，资料不足，无法整理；请先确认患者数据已加载。");
     } else {
       for (const [key, value] of entries.slice(0, 20)) {
-        const text = typeof value === "object"
-          ? JSON.stringify(value).slice(0, 200) : String(value).slice(0, 200);
-        lines.push(`${key}：${text}`);
+        lines.push(`${LABELS[key] ?? "其他信息"}：${render(key, value)}`);
       }
       if (entries.length > 20) {
         lines.push(`其余 ${entries.length - 20} 项上下文未展开。`);
@@ -151,8 +182,8 @@ export class DemoAiProvider implements AiProvider {
     return {
       state: "demo",
       answer: lines.join("\n"),
-      citations: ["DEMO 模拟上下文（调用方传入 context）"],
-      model: "demo-deterministic",
+      citations: ["演示模拟上下文"],
+      model: "演示模拟",
       requiresReview: true,
     };
   }

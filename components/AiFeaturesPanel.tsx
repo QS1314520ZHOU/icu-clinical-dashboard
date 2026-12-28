@@ -192,8 +192,8 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
   };
 }
 
-/** 结果元信息：生成方式标签（后端 label 原样）、降级原因、引用与缺失。 */
-function ResultMeta({ result, isDraft = true }: { result: FeatureResult; isDraft?: boolean }) {
+/** 结果元信息：只留生成方式标签、回退与缺失状态。 */
+function ResultMeta({ result }: { result: FeatureResult }) {
   return (
     <div className="pt-2">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -209,23 +209,13 @@ function ResultMeta({ result, isDraft = true }: { result: FeatureResult; isDraft
             演示数据
           </span>
         )}
-        <span className="text-[12.5px] text-host-muted">
-          {isDraft ? "草稿待人工审核，不自动保存、不进病历" : "只查不改，结果待人工核对"}
-        </span>
       </div>
       {result.fallbackReason && (
-        <p className="pt-1.5 text-[12.5px] font-semibold text-risk-warn">
-          降级提示：{result.fallbackReason}
-        </p>
-      )}
-      {result.citations.length > 0 && (
-        <p className="pt-1 text-[12.5px] leading-5 text-host-muted">
-          引用来源：{result.citations.join("、")}
-        </p>
+        <p className="pt-1.5 text-[12.5px] font-semibold text-risk-warn">已回退模板</p>
       )}
       {result.missing.length > 0 && (
         <p className="pt-1 text-[12.5px] font-semibold leading-5 text-risk-warn">
-          缺失/未接入：{result.missing.join("；")}
+          缺失：{result.missing.join("；")}
         </p>
       )}
     </div>
@@ -237,14 +227,14 @@ function RunFeedback({ runState }: { runState: FeatureRun }) {
   if (runState.status === "unconfigured") {
     return (
       <div className="mt-3 border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]">
-        <strong>AI 未开通</strong>：{runState.error ?? "真实模式下 AI 尚未开通"}。上方规则摘要可用。
+        <strong>AI 未开通</strong>
       </div>
     );
   }
   if (runState.status === "error") {
     return (
       <div className="mt-3 border border-[#f3c2c2] bg-[#fdecec] px-3 py-2 text-[13px] font-semibold leading-6 text-risk-high">
-        生成失败：{runState.error ?? "AI 调用失败"}（请重试，未生成任何草稿）
+        生成失败：{runState.error ?? "AI 调用失败"}
       </div>
     );
   }
@@ -288,11 +278,6 @@ function DraftEditor({
           >
             {runState.confirmed ? "已人工确认（点击撤销）" : "人工确认"}
           </button>
-          <span className="text-[12.5px] text-host-muted">
-            {runState.confirmed
-              ? "已确认，仅在本页标记；不自动保存、不进病历，需医护自行处置。"
-              : "确认仅在本页标记，不自动保存、不进病历。"}
-          </span>
         </div>
       )}
     </div>
@@ -301,19 +286,16 @@ function DraftEditor({
 
 function BlockShell({
   title,
-  note,
   children,
   wide = false,
 }: {
   title: string;
-  note: string;
   children: React.ReactNode;
   wide?: boolean;
 }) {
   return (
     <section className={`border border-[#d3e0f0] bg-white px-4 py-3 ${wide ? "xl:col-span-2" : ""}`}>
       <h3 className="text-[14px] font-semibold">{title}</h3>
-      <p className="pt-0.5 text-[12.5px] leading-5 text-host-muted">{note}</p>
       {children}
     </section>
   );
@@ -397,16 +379,14 @@ export default function AiFeaturesPanel({
         AI 功能
         {demo && (
           <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
-            DEMO
+            演示
           </span>
         )}
-        <span className="text-[12.5px] font-normal text-host-muted">
-          均为草稿，待人工审核；AI 仅辅助整理，不自动生成医嘱
-        </span>
+        <span className="text-[12.5px] font-normal text-host-muted">草稿待人工审核</span>
       </h2>
       <div className="grid grid-cols-1 gap-3 px-4 py-3 xl:grid-cols-2">
         {/* 1. 患者病情摘要 */}
-        <BlockShell title="患者病情摘要" note="一键生成当前患者病情摘要草稿，可编辑后人工确认。">
+        <BlockShell title="患者病情摘要">
           <div className="pt-2">
             <GenerateButton
               runState={summary}
@@ -420,9 +400,9 @@ export default function AiFeaturesPanel({
         </BlockShell>
 
         {/* 2. 预警解释 */}
-        <BlockShell title="预警解释" note="选择一条预警，生成触发依据与核查项草稿。">
+        <BlockShell title="预警解释">
           {alerts.length === 0 ? (
-            <p className="pt-2 text-[13px] text-host-muted">当前患者暂无预警，无可解释项。</p>
+            <p className="pt-2 text-[13px] text-host-muted">暂无预警</p>
           ) : (
             <div className="flex flex-wrap items-center gap-2 pt-2">
               <select
@@ -454,7 +434,7 @@ export default function AiFeaturesPanel({
         </BlockShell>
 
         {/* 3. 科室日报/周报 */}
-        <BlockShell title="科室日报 / 周报" note="生成科室运行情况报告草稿，可编辑后由人工处置。">
+        <BlockShell title="科室日报 / 周报">
           <div className="flex flex-wrap items-center gap-2 pt-2">
             <div className="flex gap-1.5" role="group" aria-label="报告周期">
               <button
@@ -494,7 +474,7 @@ export default function AiFeaturesPanel({
         </BlockShell>
 
         {/* 5. 质控归因（与日报同行，查询块整行在下） */}
-        <BlockShell title="质控归因" note="分析 ICU-05 完成率变化原因，生成归因草稿。">
+        <BlockShell title="质控归因">
           <div className="pt-2">
             <GenerateButton
               runState={quality}
@@ -508,7 +488,7 @@ export default function AiFeaturesPanel({
         </BlockShell>
 
         {/* 4. 自然语言查询 */}
-        <BlockShell title="自然语言查询" note="用一句话查科室数据，只查不改，不修改任何记录。" wide>
+        <BlockShell title="自然语言查询" wide>
           <div className="flex flex-wrap gap-1.5 pt-2">
             {NL_EXAMPLES.map((example) => (
               <button
@@ -551,7 +531,6 @@ export default function AiFeaturesPanel({
             <div className="pt-3">
               {nlQuery.result.intent && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[12.5px] text-host-muted">识别为</span>
                   <span className="border border-[#bcd3f2] bg-[#e8f1fd] px-1.5 py-px text-[12px] font-semibold text-host-blue">
                     {nlQuery.result.intent.label}
                   </span>
@@ -588,7 +567,7 @@ export default function AiFeaturesPanel({
                   <p className="pt-2 text-[13px] text-host-muted">无匹配记录。</p>
                 )
               )}
-              <ResultMeta result={nlQuery.result} isDraft={false} />
+              <ResultMeta result={nlQuery.result} />
             </div>
           )}
         </BlockShell>

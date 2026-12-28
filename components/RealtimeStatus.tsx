@@ -90,9 +90,9 @@ export default function RealtimeStatus({
   const label = mode === "real" ? "推送未接入"
     : !authorized ? "推送待宿主授权"
     : mode === "invalid" ? "推送不可用"
-      : state === "connected" ? "DEMO模拟推送已连接"
-        : state === "reconnecting" ? "DEMO模拟推送重连中"
-          : state === "connecting" ? "DEMO模拟推送连接中" : "DEMO模拟推送已断开";
+      : state === "connected" ? "演示模拟推送已连接"
+        : state === "reconnecting" ? "演示模拟推送重连中"
+          : state === "connecting" ? "演示模拟推送连接中" : "演示模拟推送已断开";
   const title = lastEvent
     ? `最近事件：${REALTIME_EVENT_LABEL[lastEvent.type]} ${lastEvent.occurredAt}`
     : label;

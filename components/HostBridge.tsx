@@ -222,10 +222,10 @@ export function HostBridgeStatus({
     return (
       <label className="flex items-center gap-1.5 text-[12px] text-host-muted">
         <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px font-semibold text-risk-warn">
-          DEMO模拟宿主
+          演示模拟宿主
         </span>
         <select
-          aria-label="DEMO 模拟宿主授权"
+          aria-label="演示模拟宿主授权"
           value={presetId}
           disabled={busy}
           onChange={(e) => switchPreset(e.target.value)}
@@ -234,7 +234,6 @@ export function HostBridgeStatus({
           {DEMO_HOST_PRESETS.map((preset) => (
             <option key={preset.id} value={preset.id}>
               {preset.label}
-              {preset.deptCodes.length ? `（${preset.deptCodes.join("/")}）` : ""}
             </option>
           ))}
         </select>

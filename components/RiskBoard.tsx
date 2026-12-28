@@ -99,26 +99,9 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
             ? "border-[#c4e2d0] bg-[#e9f5ee] text-[#1e6b3c]"
             : "border-[#f0dcbb] bg-[#fdf3e3] text-[#92580a]"
         }`}>
-          {modelAvailable ? (
-            <>
-              模型状态：{modelStatus?.label}
-              {modelStatus?.version ? `（版本 ${modelStatus.version}）` : ""}
-              {modelStatus?.detail ? `；${modelStatus.detail}` : ""}
-              。单患者预测接口未接入，下方为趋势规则信号。
-            </>
-          ) : (
-            <>
-              <strong>模型未启用，暂无有效预测。</strong>
-              {demo
-                ? "演示模式无 ML 模型；"
-                : `后端 models/status：${modelStatus ? `${modelStatus.label}${modelStatus.detail ? `（${modelStatus.detail}）` : ""}` : "未返回模型状态"}；`}
-              下方为趋势规则信号，非 ML 预测。
-            </>
-          )}
-          <span className="block">
-            模型版本：{modelStatus?.version ?? "未知"} · 预测时间：{modelAvailable ? "接口未接入" : "无"}
-            · 规则评估：{formatDateTime(snapshot.time)}
-          </span>
+          {modelAvailable
+            ? <>模型：{modelStatus?.label}{modelStatus?.version ? `（${modelStatus.version}）` : ""} · 单患者预测未接入</>
+            : <><strong>模型未启用</strong> · 下方为规则信号</>}
         </div>
         <div className="pt-3">
           <PatientPicker
@@ -251,11 +234,6 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
             </ul>
             <h3 className="pt-3 font-semibold">相关数据</h3>
             <p>{current.relatedData.join("；")}。</p>
-            {!demo && (
-              <p className="pt-2 text-[12.5px] text-host-muted">
-                正式临床判定以 Java 后端为准，本页为趋势参考。
-              </p>
-            )}
           </div>
           <div className="space-y-4">
             <div>

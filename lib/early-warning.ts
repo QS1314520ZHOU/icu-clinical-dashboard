@@ -46,12 +46,12 @@ export function evaluateEarlyWarning(inputs: EarlyWarningInputs): EarlyWarning {
     if (delta >= 2) {
       signals.push({
         code: "sofa-rise-6h", label: "SOFA 6 小时快速升高", level: "warn",
-        evidence: `SOFA ${inputs.sofa6hAgo} → ${inputs.sofaNow}（6h Δ+${delta}）`,
+        evidence: `SOFA ${inputs.sofa6hAgo} → ${inputs.sofaNow}（6 小时 Δ+${delta}）`,
       });
     } else if (delta === 1) {
       signals.push({
         code: "sofa-rise-6h", label: "SOFA 6 小时升高", level: "watch",
-        evidence: `SOFA ${inputs.sofa6hAgo} → ${inputs.sofaNow}（6h Δ+1）`,
+        evidence: `SOFA ${inputs.sofa6hAgo} → ${inputs.sofaNow}（6 小时 Δ+1）`,
       });
     }
   }
@@ -60,12 +60,12 @@ export function evaluateEarlyWarning(inputs: EarlyWarningInputs): EarlyWarning {
     if (delta >= 3) {
       signals.push({
         code: "sofa-rise-24h", label: "SOFA 24 小时显著升高", level: "warn",
-        evidence: `SOFA ${inputs.sofa24hAgo} → ${inputs.sofaNow}（24h Δ+${delta}）`,
+        evidence: `SOFA ${inputs.sofa24hAgo} → ${inputs.sofaNow}（24 小时 Δ+${delta}）`,
       });
     } else if (delta === 2) {
       signals.push({
         code: "sofa-rise-24h", label: "SOFA 24 小时升高", level: "watch",
-        evidence: `SOFA ${inputs.sofa24hAgo} → ${inputs.sofaNow}（24h Δ+2）`,
+        evidence: `SOFA ${inputs.sofa24hAgo} → ${inputs.sofaNow}（24 小时 Δ+2）`,
       });
     }
   }
@@ -74,7 +74,7 @@ export function evaluateEarlyWarning(inputs: EarlyWarningInputs): EarlyWarning {
     if (inputs.lactateNow >= 2 && delta >= 1) {
       signals.push({
         code: "lactate-rise", label: "乳酸升高", level: inputs.lactateNow >= 4 ? "high" : "warn",
-        evidence: `乳酸 ${inputs.lactate6hAgo.toFixed(1)} → ${inputs.lactateNow.toFixed(1)} mmol/L（6h Δ+${delta.toFixed(1)}）`,
+        evidence: `乳酸 ${inputs.lactate6hAgo.toFixed(1)} → ${inputs.lactateNow.toFixed(1)} mmol/L（6 小时 Δ+${delta.toFixed(1)}）`,
       });
     } else if (delta >= 0.5 && inputs.lactateNow >= 2) {
       signals.push({
@@ -97,7 +97,7 @@ export function evaluateEarlyWarning(inputs: EarlyWarningInputs): EarlyWarning {
     if (inputs.urineAvg6h < 30 && ratio <= 0.6) {
       signals.push({
         code: "urine-fall", label: "尿量进行性减少", level: "warn",
-        evidence: `尿量均值 ${Math.round(inputs.urineAvgPrev6h)} → ${Math.round(inputs.urineAvg6h)} mL/h（近 6h vs 前 6h）`,
+        evidence: `尿量均值 ${Math.round(inputs.urineAvgPrev6h)} → ${Math.round(inputs.urineAvg6h)} mL/h（近 6 小时比前 6 小时）`,
       });
     } else if (ratio <= 0.6) {
       signals.push({
@@ -111,7 +111,7 @@ export function evaluateEarlyWarning(inputs: EarlyWarningInputs): EarlyWarning {
     if (inputs.mapNow < 70 && delta <= -10) {
       signals.push({
         code: "map-fall", label: "MAP 进行性下降", level: "watch",
-        evidence: `MAP ${Math.round(inputs.map6hAgo)} → ${Math.round(inputs.mapNow)} mmHg（6h Δ${Math.round(delta)}）`,
+        evidence: `MAP ${Math.round(inputs.map6hAgo)} → ${Math.round(inputs.mapNow)} mmHg（6 小时 Δ${Math.round(delta)}）`,
       });
     }
   }

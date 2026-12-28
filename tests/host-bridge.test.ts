@@ -350,9 +350,9 @@ describe("DEMO 模拟宿主与后端授权边界", () => {
 
   it("页脚文案按模式动态，真实模式不含演示模拟", () => {
     expect(modeFooterText("demo"))
-      .toBe("规则评估（非机器学习模型）· 演示数据模拟生成");
+      .toBe("演示数据 · 规则评估");
     expect(modeFooterText("real"))
-      .toBe("规则评估（非机器学习模型）· 真实数据以来源标识为准");
+      .toBe("规则评估");
     expect(modeFooterText("real")).not.toContain("演示");
     expect(modeFooterText("real")).not.toContain("模拟");
     expect(modeFooterText("invalid")).toContain("配置错误");

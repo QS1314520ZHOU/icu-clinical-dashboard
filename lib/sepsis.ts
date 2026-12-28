@@ -157,7 +157,7 @@ export function overallRisk(args: {
     reasons.push(reason);
   };
 
-  if (args.sepsisTriggered) raise(args.sepsisLevel, `脓毒症预警触发（${args.sepsisLevel}）`);
+  if (args.sepsisTriggered) raise(args.sepsisLevel, `脓毒症预警触发（${{ high: "高风险", warn: "警告", watch: "关注", stable: "稳定" }[args.sepsisLevel]}）`);
   if (args.sofaTotal >= 10) raise("high", `SOFA ${args.sofaTotal} ≥10`);
   else if (args.sofaTotal >= 6) raise("warn", `SOFA ${args.sofaTotal} ≥6`);
   else if (args.sofaTotal >= 3) raise("watch", `SOFA ${args.sofaTotal} ≥3`);

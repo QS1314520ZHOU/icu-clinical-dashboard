@@ -122,10 +122,10 @@ describe("AI Provider 四状态", () => {
     const first = await provider.ask(request);
     const second = await provider.ask(request);
     expect(first.answer).toBe(second.answer);
-    expect(first.answer).toContain("DEMO 模拟回答");
+    expect(first.answer).toContain("演示模拟回答");
     expect(first.answer).toContain("待人工审核");
     expect(first.requiresReview).toBe(true);
-    expect(first.citations.join()).toContain("DEMO");
+    expect(first.citations.join()).toContain("演示");
     // 切患者后新上下文不残留上一位患者内容（AiBoard 清问答的逻辑前提）
     const other = await provider.ask({
       patientId: "p02", question: "概述风险", context: { bed: "ICU-02" },

@@ -458,8 +458,8 @@ describe("11 DEMO 模式保持功能（模拟宿主授权后加载）", () => {
     });
     expect(ok.status).toBe(200);
     const okBody = await ok.json();
-    expect(okBody.answer).toContain(detailA.stay.id);
-    expect(okBody.answer).toContain("DEMO");
+    expect(okBody.answer).not.toContain(detailA.stay.id);
+    expect(okBody.answer).toContain("演示");
     const wrong = await ask({
       patientId: a.id, stayId: detailB.stay.id, question: "概况",
     });

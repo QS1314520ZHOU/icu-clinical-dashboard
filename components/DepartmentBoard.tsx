@@ -10,7 +10,7 @@ import type { QualityTrendPoint } from "@/lib/quality-adapter";
 import { ALERT_STATUS_LABEL, RISK_LABEL, type AlertStatus } from "@/lib/types";
 
 export default function DepartmentBoard({
-  stats, qualityTrend, qualityTrendLabel,
+  stats, qualityTrend,
 }: {
   stats: DepartmentStats;
   qualityTrend: QualityTrendPoint[];
@@ -44,7 +44,7 @@ export default function DepartmentBoard({
             ICU-05 质控 →
           </Link>
         </div>
-        <p className="pt-2 text-[13px] leading-6 text-host-muted">{stats.flowNote}。</p>
+        {!demo && <p className="pt-2 text-[13px] text-host-muted">流量未接通</p>}
       </div>
 
       <section className="panel">
@@ -116,9 +116,6 @@ export default function DepartmentBoard({
               </div>
             ))}
           </div>
-          {!demo && (
-            <p className="px-4 pb-3 text-[12.5px] text-host-muted">未映射时可能低估</p>
-          )}
         </section>
       </div>
 
@@ -155,8 +152,7 @@ export default function DepartmentBoard({
         <section className="panel">
           <h2 className="panel-title">质量趋势（ICU-05）</h2>
           <div className="px-4 py-3 text-[13px] leading-6">
-            <p className="text-host-muted">{qualityTrendLabel}</p>
-            <p className="pt-1">{stats.qualityNote}</p>
+            <p>{stats.qualityNote}</p>
             {qualityTrend.length > 0 && (
               <div className="space-y-1.5 pt-3">
                 {qualityTrend.map((point) => (

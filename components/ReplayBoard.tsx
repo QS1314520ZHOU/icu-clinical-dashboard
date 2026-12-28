@@ -99,9 +99,6 @@ export default function ReplayBoard() {
     return (
       <div className="panel px-4 py-10 text-center">
         <p className="font-semibold text-risk-high">{error}</p>
-        <p className="pt-2 text-[13px] text-host-muted">
-          真实模式请选择绝对截面；演示为相对小时（DEMO）
-        </p>
         <label className="mt-3 inline-block text-[13px] text-host-muted">
           绝对截面
           <input type="datetime-local" className="ml-2" value={asOf}

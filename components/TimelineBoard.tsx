@@ -154,8 +154,7 @@ export default function TimelineBoard({
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">时间轴回放{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            {demo ? "演示相对小时" : "真实绝对时间"}
-            {" · "}截面 {formatDateTime(overview.asOf ?? overview.time)}
+            截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
           <Link href="/replay" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             全科时间回放 →
@@ -338,7 +337,6 @@ export default function TimelineBoard({
                     <span className="ml-2 font-semibold">{event.title}</span>
                   </button>
                   <div className="pt-0.5 leading-6">{event.detail}</div>
-                  <div className="text-[12px] text-host-muted">来源：{event.source}</div>
                 </li>
               );
             })}

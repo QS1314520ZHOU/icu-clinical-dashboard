@@ -110,7 +110,7 @@ function section(
 
 export function buildAiSections(input: AiWorkspaceInput): AiSection[] {
   const sections: AiSection[] = [];
-  const sourceLabel = input.mode === "demo" ? "演示种子数据（DEMO）" : "真实适配层数据";
+  const sourceLabel = input.mode === "demo" ? "演示数据" : "真实适配层数据";
   const nowLabel = input.mode === "demo"
     ? `演示截面第 ${input.snapshotHour} 小时`
     : `截面 ${input.snapshotTime}`;
@@ -139,7 +139,7 @@ export function buildAiSections(input: AiWorkspaceInput): AiSection[] {
       .filter((x): x is string => x !== null);
     const missing = codes
       .filter((c) => !changeLine(input, c, 24))
-      .map((c) => `${METRICS[c].label} 24h 对比数据不足`);
+      .map((c) => `${METRICS[c].label} 24 小时对比数据不足`);
     sections.push(section("change24h", "24 小时变化",
       lines.length ? lines : ["24 小时对比数据不足，无法生成变化摘要（不编造趋势）。"],
       [`对比窗：${input.formatHour(Math.max(0, input.snapshotHour - 24))} → ${input.formatHour(input.snapshotHour)}，来源：${sourceLabel}`],
@@ -177,11 +177,11 @@ export function buildAiSections(input: AiWorkspaceInput): AiSection[] {
     const lines = abnormalLabs.slice(0, 12).map((lab) => {
       const latest = labLatest(lab)!;
       return `${lab.label} ${latest.value.toFixed(lab.decimals)} ${lab.unit}`
-        + `（参考 ${lab.ref ? `${lab.ref[0]}–${lab.ref[1]}` : "无"}，${input.formatHour(latest.hour)}，${lab.source}）异常。`;
+        + `（参考 ${lab.ref ? `${lab.ref[0]}–${lab.ref[1]}` : "无"}，${input.formatHour(latest.hour)}）异常。`;
     });
     sections.push(section("labs", "检验分析",
       lines.length ? lines : ["已知检验未见参考范围外异常（缺失项见下，不判定为正常）。"],
-      [`检验来源：${input.mode === "demo" ? "种子观测 + DEMO 派生（已逐项标注）" : "适配层观测"}`],
+      [`检验来源：${input.mode === "demo" ? "演示派生" : "真实观测"}`],
       [
         ...missingLabs.map((l) => `${l.label}缺失`),
         ...(input.mode === "real" ? input.unavailable.filter((u) => u.includes("检验")) : []),
@@ -207,17 +207,17 @@ export function buildAiSections(input: AiWorkspaceInput): AiSection[] {
     if (input.mode === "real") {
       if (input.backendAssessment) {
         lines.push(input.backendAssessment.sepsis === true
-          ? "Java 后端评估触发（权威判定），需床旁复核。"
+          ? "后端评估触发，需床旁复核。"
           : input.backendAssessment.sepsis === false
-            ? "Java 后端评估未触发（权威判定）。"
-            : "Java 后端评估不可用/数据不足，不用本地规则冒充正式判定。");
+            ? "后端评估未触发。"
+            : "后端评估不可用或数据不足。");
         lines.push(...input.backendAssessment.evidence.map((e) => `后端证据：${e}。`));
         if (input.backendAssessment.ruleVersion) {
-          lines.push(`后端规则版本：${input.backendAssessment.ruleVersion}。`);
+          lines.push("后端规则版本已记录。");
         }
       } else {
         lines.push("真实模式后端评估未取得，正式判定不可用；以下本地规则仅作参考。");
-        missing.push("Java 后端脓毒症评估");
+        missing.push("后端脓毒症评估");
       }
     }
     lines.push(...input.sepsis.reasons.map((r) => `本地规则证据：${r}。`));
@@ -227,15 +227,15 @@ export function buildAiSections(input: AiWorkspaceInput): AiSection[] {
         ? "感染弱信号（培养/抗生素未配对），不作为脓毒症触发依据。"
         : "评估窗内无疑似感染事件记录。");
     sections.push(section("sepsis", "脓毒症解释", lines,
-      [`规则筛查非 Sepsis-3 诊断；来源：${sourceLabel}`], missing));
+      [`规则筛查非诊断；来源：${sourceLabel}`], missing));
   }
 
   // SBAR（R 只写人工复核事项，不自动医嘱）
-  sections.push(section("sbar", "SBAR 交班（规则草稿）", [
-    `S（现状）：${input.bed ?? "床位未知"} ${input.patientName ?? "姓名未知"}，${input.diagnosis || "诊断未知"}，综合风险${RISK_LABEL[input.risk]}，SOFA ${input.sofa.complete ? input.sofa.total : `≥${input.sofa.total}`}。`,
-    `B（背景）：${input.medicalGroup ?? "医疗组未知"}；${input.infectionPaired ? "疑似感染已配对" : "无配对疑似感染事件"}；在用药 ${input.medications.length} 项（${input.medications.slice(0, 5).map((m) => m.name).join("、") || "无记录"}）。`,
-    `A（评估）：${val(input, "map")}，${val(input, "lactate")}，${val(input, "spo2")}，${val(input, "urine")}；趋势信号 ${input.earlyWarning.signals.length} 条。`,
-    "R（建议）：请责任医护人工复核上述异常与缺失项后决定处置；本草稿不生成医嘱、不替代临床判断。",
+  sections.push(section("sbar", "交班草稿", [
+    `现状：${input.bed ?? "床位未知"} ${input.patientName ?? "姓名未知"}，${input.diagnosis || "诊断未知"}，综合风险${RISK_LABEL[input.risk]}，SOFA ${input.sofa.complete ? input.sofa.total : `≥${input.sofa.total}`}。`,
+    `背景：${input.medicalGroup ?? "医疗组未知"}；${input.infectionPaired ? "疑似感染已配对" : "无配对疑似感染事件"}；在用药 ${input.medications.length} 项（${input.medications.slice(0, 5).map((m) => m.name).join("、") || "无记录"}）。`,
+    `评估：${val(input, "map")}，${val(input, "lactate")}，${val(input, "spo2")}，${val(input, "urine")}；趋势信号 ${input.earlyWarning.signals.length} 条。`,
+    "建议：请责任医护人工复核上述异常与缺失项后决定处置；本草稿不生成医嘱、不替代临床判断。",
   ], [`草稿生成依据：${nowLabel} 截面数据，来源：${sourceLabel}`],
   input.sofa.missingOrgans.map((o) => `SOFA ${o}项缺失，交班须注明`)));
 
@@ -247,7 +247,7 @@ export function buildAiSections(input: AiWorkspaceInput): AiSection[] {
         ? `该患者预警共 ${input.alerts.length} 条，待签收 ${pending.length} 条。`
         : "该患者暂无预警记录（无预警不等于无风险，须结合趋势信号）。",
       ...input.alerts.slice(0, 5).map((a) =>
-        `${a.title}（${RISK_LABEL[a.level]}，状态 ${a.status}，触发 ${a.time || "时间未知"}）：${a.evidenceReason || "证据缺失"}。`),
+        `${a.title}（${RISK_LABEL[a.level]}，状态 ${{ pending: "未处理", acknowledged: "已确认", ignored: "已忽略", resolved: "已处置" }[a.status] ?? "未知"}，触发 ${a.time ? new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(a.time)) : "时间未知"}）：${a.evidenceReason || "证据缺失"}。`),
     ], ["预警来源：本地规则生成/后端回写状态（见预警中心）"], []));
   }
 

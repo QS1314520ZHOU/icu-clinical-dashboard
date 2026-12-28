@@ -129,7 +129,7 @@ export interface QualitySummary {
 }
 
 export const K01_CONFLICT_NOTICE =
-  "严格口径：pending_review 不进正式分母，单独统计；分项不全时不展示完成率。";
+  "待人工审核不进分母；分项不全不展示完成率。";
 
 export function qualityConfigured(): boolean {
   return Boolean(process.env.QUALITY_API_BASE_URL?.trim());

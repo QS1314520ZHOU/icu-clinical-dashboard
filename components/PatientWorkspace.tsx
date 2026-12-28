@@ -372,7 +372,6 @@ export default function PatientWorkspace({
                   {detail.backendAssessment.evidence.map((e, i) => <li key={i}>{e}</li>)}
                 </ul>
               )}
-              <p className="text-host-muted">本地规则仅作参考。</p>
             </div>
           </section>
         )}
@@ -574,7 +573,7 @@ export default function PatientWorkspace({
             ))}
           </div>
           <p className="px-4 pb-3 text-[12.5px] text-host-muted">
-            {workspace.vent.note} · 来源：{workspace.vent.source}
+            {workspace.vent.note}
           </p>
         </section>
         <section className="panel">
@@ -746,14 +745,12 @@ export default function PatientWorkspace({
               机器学习模型：
               <strong>{model?.available ? `已启用（${model.label}）` : "未启用"}</strong>
               {model?.detail ? <span className="ml-2 text-host-muted">{model.detail}</span> : null}
-              {!model && <span className="ml-2 text-host-muted">不输出预测概率</span>}
             </div>
           </div>
         </section>
         <section className="panel">
           <h2 className="panel-title">
             趋势规则信号
-            <span className="ml-auto text-[12px] font-normal text-host-muted">{snapshot.earlyWarning.disclaimer}</span>
           </h2>
           {snapshot.earlyWarning.signals.length === 0
             ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无趋势预警信号</p>
@@ -888,11 +885,6 @@ export default function PatientWorkspace({
           <div className="px-4 py-3 text-[13px] leading-6">
             <div>临床 AI Agent：<strong>{agent.configured ? "已配置" : "未配置"}</strong>
               <span className="ml-2 text-host-muted">{agent.label}</span></div>
-            {!agent.configured && (
-              <p className="text-host-muted">
-                不生成 AI 结果。以下为规则摘要；医疗判断由医护负责。
-              </p>
-            )}
           </div>
         </section>
         <section className="panel">

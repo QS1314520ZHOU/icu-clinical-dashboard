@@ -167,8 +167,8 @@ export function demoHostContext(preset: DemoHostPreset): HostAuthorizationContex
 
 /** 模式页脚文案与宿主/数据源模式同源，避免页脚与实际模式不一致 */
 export function modeFooterText(mode: DataMode | "invalid"): string {
-  if (mode === "demo") return "规则评估（非机器学习模型）· 演示数据模拟生成";
-  if (mode === "real") return "规则评估（非机器学习模型）· 真实数据以来源标识为准";
+  if (mode === "demo") return "演示数据 · 规则评估";
+  if (mode === "real") return "规则评估";
   return "数据源配置错误：DATA_MODE 只能是 demo 或 real";
 }
 

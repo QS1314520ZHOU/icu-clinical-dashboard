@@ -26,7 +26,7 @@ const STATUS_FILTERS: (SepsisStatus | "all")[] = [
 ];
 
 export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
-  const { overview, detail, workspace, mode, agent } = bundle;
+  const { overview, detail, workspace, mode } = bundle;
   const [statusFilter, setStatusFilter] = useState<SepsisStatus | "all">("all");
   if (!detail || !workspace) {
     return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
@@ -88,8 +88,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">脓毒症专科{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            规则筛查状态，非 Sepsis-3 诊断 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
-            {demo ? "" : " · 列表为本地规则参考，正式判定认 Java 后端"}
+            规则筛查，非诊断 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
           <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=sepsis`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
@@ -201,12 +200,9 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
             </div>
           ) : (
             <p className="text-host-muted">
-              {demo ? "本地规则筛查，需床旁复核。" : "后端评估未返回，数据不足。"}
+              {demo ? "本地规则筛查" : "后端评估未返回"}
             </p>
           )}
-          <p className="text-host-muted">
-            AI：{agent.configured ? "已配置" : "未配置"}，不参与判定。
-          </p>
         </div>
       </section>
 
@@ -265,9 +261,6 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
                 {reviewItems.map((item) => <li key={item}>{item}</li>)}
               </ul>
             )}
-          <p className="border-t border-[#e3ecf8] px-4 py-2 text-[12px] text-host-muted">
-            本地规则提示，非 ICU-05 正式判定。
-          </p>
         </section>
       </div>
     </div>

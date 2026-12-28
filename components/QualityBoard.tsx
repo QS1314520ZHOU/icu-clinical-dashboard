@@ -63,7 +63,7 @@ export default function QualityBoard({
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-bold">ICU-05 质控{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
-            感染性休克 Bundle · 规则源 icu-quality-dashboard
+            感染性休克 Bundle
           </span>
           {demo && (
             <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
@@ -76,9 +76,8 @@ export default function QualityBoard({
         </div>
         {summary && (
           <p className="pt-2 text-[13px] text-host-muted">
-            数据来源：{summary.source === "demo" ? "DEMO 派生" : "icu-quality-dashboard"}
-            {" · "}规则版本：{summary.ruleVersion ?? "未知"}
-            {" · "}统计周期：{summary.periodLabel}
+            规则版本：{summary.ruleVersion ?? "未知"}
+            {" · "}周期：{summary.periodLabel}
           </p>
         )}
       </div>
@@ -87,40 +86,33 @@ export default function QualityBoard({
         <section className="panel px-4 py-10 text-center">
           <div className="text-[16px] font-bold text-risk-high">质控规则源未接通</div>
           <p className="pt-2 text-[13px] leading-6 text-host-muted">
-            {unavailableReason ?? "真实模式未配置 QUALITY_API_BASE_URL，ICU-05 正式统计未接通。"}
-            不回退演示数据。配置 QUALITY_API_BASE_URL 后由服务端转发。
+            {unavailableReason ?? "ICU-05 正式统计未接通。"}不回退演示数据。
           </p>
         </section>
       ) : (
         <>
           <section className="panel">
             <h2 className="panel-title">
-              {demo ? "演示质控汇总" : "严格口径汇总（pending_review 不进分母）"}
+              {demo ? "演示质控汇总" : "严格口径汇总"}
             </h2>
             <div className="grid grid-cols-2 gap-2 px-4 py-3 md:grid-cols-3 xl:grid-cols-6">
-              {stat(demo ? "演示分母" : "正式分母（严格口径）", numText(summary.denominator),
-                demo ? "已确认纳入" : summary.denominatorBasis)}
+              {stat(demo ? "演示分母" : "正式分母", numText(summary.denominator))}
               {stat("正式完成", numText(summary.completed))}
               {stat("正式未完成", numText(summary.incomplete))}
               {stat("完成率",
                 summary.rateSuppressed ? "暂不展示" : summary.rate === null ? "不可评估" : `${summary.rate}%`,
-                summary.rateNote, summary.rateSuppressed)}
+                undefined, summary.rateSuppressed)}
               {stat("待人工审核", numText(summary.pendingReview),
-                "单独统计，不进分母", (summary.pendingReview ?? 0) > 0)}
-              {stat("不可评估", numText(summary.notEvaluable),
-                "不等于正常")}
-              {stat("数据缺失", numText(summary.missingData),
-                "单独统计，不判阴性")}
+                "不进分母", (summary.pendingReview ?? 0) > 0)}
+              {stat("不可评估", numText(summary.notEvaluable))}
+              {stat("数据缺失", numText(summary.missingData))}
               {stat("不纳入", numText(summary.excluded))}
               {!demo && stat("规则源原始分母", numText(summary.rawDenominator ?? summary.sourceDenominator),
                 summary.denominatorComplete === true
-                  ? "分项齐全，严格口径"
+                  ? "分项齐全"
                   : summary.denominatorComplete === false
-                    ? "分项不全，完成率抑制"
-                    : summary.candidateMode
-                      ? `模式 ${summary.candidateMode}`
-                        + (summary.candidateMode === "active" ? "（含待人工审核）" : "")
-                      : "完整性/模式未返回")}
+                    ? "分项不全"
+                    : undefined)}
             </div>
             {summary.dataQualityIssues.length > 0 && (
               <p className="px-4 pb-3 text-[12.5px] font-semibold text-risk-warn">
@@ -181,11 +173,6 @@ export default function QualityBoard({
                       </span>
                     </div>
                   ))}
-                  {!demo && (
-                    <p className="pt-1 text-[12.5px] text-host-muted">
-                      比率含待人工审核时不展示。
-                    </p>
-                  )}
                 </div>
               ) : (
                 <p className="px-4 py-4 text-[13px] text-host-muted">时间趋势未返回</p>

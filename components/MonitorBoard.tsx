@@ -90,7 +90,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
           <h1 className="text-[18px] font-bold">多参数监护{demo ? "（DEMO）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 更新时间 {formatDateTime(snapshot.asOf ?? snapshot.time)}
-            {" · "}来源 {demo ? "DEMO 种子观测" : "适配层观测（设备参数未接入）"}
+            {demo ? "" : " · 设备未接入"}
           </span>
           <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=monitor`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
@@ -161,7 +161,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
         <section className="panel">
           <h2 className="panel-title">异常事件（近 {range}h）</h2>
           {events.length === 0
-            ? <p className="px-4 py-3 text-[13px] text-host-muted">范围内无正常转异常事件（缺失时段不判定）</p>
+            ? <p className="px-4 py-3 text-[13px] text-host-muted">无异常事件</p>
             : (
               <ul className="divide-y divide-[#e3ecf8]">
                 {events.length > 30 && (
@@ -179,9 +179,6 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
                 ))}
               </ul>
             )}
-          <p className="border-t border-[#e3ecf8] px-4 py-2 text-[12px] text-host-muted">
-            仅标记正常转异常时刻，缺失断线。
-          </p>
         </section>
       </div>
     </div>
