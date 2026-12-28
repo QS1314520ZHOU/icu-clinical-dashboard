@@ -88,7 +88,7 @@ export type SnapshotPoint = { hour: number } | { asOf: Date };
 export function overviewFromEngine(
   engine: ClinicalEngine, alerts: Alert[], point: SnapshotPoint | number,
 ): {
-  hour: number; time: string; asOf: string | null; totalBeds: number; occupied: number;
+  hour: number; time: string; asOf: string | null; totalBeds: number | null; occupied: number;
   highRisk: number; pendingAlerts: number; items: OverviewItem[];
   dataQuality: import("./types").DataQuality | null;
   modelStatus: import("./types").ModelStatus | null;

@@ -8,6 +8,8 @@
  */
 import Link from "next/link";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
+import { assessmentLevelText, ruleVersionText } from "@/lib/display-text";
+import { interventionLabel } from "@/lib/types";
 import { useMemo, useState } from "react";
 import RiskBadge from "./RiskBadge";
 import { AiDraftBlock, AlertExplainInline } from "./AiFeaturesPanel";
@@ -661,7 +663,7 @@ export default function PatientWorkspace({
             <h2 className="panel-title">
               Java 后端评估
               <span className="ml-auto text-[12px] font-normal text-host-muted">
-                规则 {detail.backendAssessment.ruleVersion ?? "未知"} · 评估时间{" "}
+                {ruleVersionText(detail.backendAssessment.ruleVersion)} · 评估时间{" "}
                 {formatDateTime(detail.backendAssessment.assessedAt)}
               </span>
             </h2>
@@ -670,7 +672,8 @@ export default function PatientWorkspace({
                 {detail.backendAssessment.sepsis === true ? "需复核"
                   : detail.backendAssessment.sepsis === false ? "未触发" : "数据不足/不可用"}
               </strong>
-              {detail.backendAssessment.level ? `（${detail.backendAssessment.level}）` : ""}
+              {assessmentLevelText(detail.backendAssessment.level)
+                ? `（${assessmentLevelText(detail.backendAssessment.level)}）` : ""}
               {" · "}qSOFA {detail.backendAssessment.qsofa ?? "缺失"}
               {" · "}SOFA 后端未提供自动评分
               {detail.backendAssessment.bundle
@@ -1093,7 +1096,7 @@ export default function PatientWorkspace({
   function timelineTab() {
     const events = [
       ...detail.interventions.map((i) => ({
-        hour: i.startHour, kind: "干预", title: i.label,
+        hour: i.startHour, kind: "干预", title: interventionLabel(i),
         detail: `${i.dose !== null ? `${i.dose} ${i.doseUnit ?? ""}；` : ""}${i.note}`,
       })),
       ...detail.alerts.map((a) => ({

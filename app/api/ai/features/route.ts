@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  AI_FEATURES, AiFeatureError, runAiFeature,
-  type AiFeature, type AiFeatureRequest,
+  AI_FEATURES, AiFeatureError, isWriteQuestion, parseNlIntentByRules,
+  runAiFeature, type AiFeature, type AiFeatureRequest,
 } from "@/lib/ai-features";
 import { getAdapter } from "@/lib/adapters";
 import { handleAdapterError, scopeGuard, writeGuard } from "@/lib/api-helpers";
@@ -19,11 +19,15 @@ export const dynamic = "force-dynamic";
  * 错误：400 参数、403 范围/权限、404 患者/预警不存在、
  * 503 ai_unconfigured（真实模式 AI 未开通）/ quality_unavailable。
  *
- * 授权：宿主 agent:use（writeGuard）；聚合类（dept-report/
- * quality-attribution/nl-query）患者限定授权拒绝（aggregate 口径）；
- * 患者类功能/alert-explain 做 scopeGuard + stay 对应校验
- * （参照 /api/agent）；quality-attribution 额外要求 quality:read。
- * 事实服务端组装，不接受前端 context。
+ * 授权：宿主 agent:use（writeGuard，仅 AI 草稿/问答能力，不含质控
+ * 查看、不扩大患者/科室范围）；聚合类（dept-report/
+ * quality-attribution/nl-query/巡查/相似病例）患者或 stay 限定授权
+ * 均拒绝（aggregate 口径，stay-only 不得旁路）；
+ * 患者类功能/alert-explain 做 scopeGuard + stay 对应校验，已验证
+ * stayId 回写请求再执行，防串住院（参照 /api/agent）；
+ * quality-attribution、含质控数据的 dept-report、nl-query 质控
+ * 意图（完成率/Bundle 未完成，含模型分类命中）额外要求
+ * quality:read。事实服务端组装，不接受前端 context。
  */
 
 const ALLOWED_FIELDS = [
@@ -153,18 +157,31 @@ export async function POST(request: NextRequest) {
   const parsed = parseBody(rawBody);
   if (parsed instanceof NextResponse) return parsed;
 
-  // 聚合类：患者限定授权不得读取科室聚合（aggregate 口径）
-  if (AGGREGATE_FEATURES.includes(parsed.feature) && context.patientId) {
+  // 聚合类：患者或 stay 限定授权均不得读取科室聚合（aggregate 口径，
+  // stay-only 授权同样拒绝，防旁路）
+  if (AGGREGATE_FEATURES.includes(parsed.feature)
+    && (context.patientId || context.stayId)) {
     return NextResponse.json(
       {
-        error: "宿主授权仅限指定患者，不能读取科室聚合数据",
+        error: "宿主授权仅限指定患者或住院记录，不能读取科室聚合数据",
         code: "host_patient_scope_denied",
       },
       { status: 403 },
     );
   }
-  if (parsed.feature === "quality-attribution"
-    && !hasHostPermission(context, "quality:read")) {
+  // 质控数据另需 quality:read：quality-attribution 与含质控趋势的
+  // dept-report 恒要求；nl-query 规则命中的质控意图先行拒绝，
+  // 模型分类命中的由 runAiFeature 按 qualityReadAllowed 再拦
+  const qualityRead = hasHostPermission(context, "quality:read");
+  parsed.qualityReadAllowed = qualityRead;
+  const nlRuleIntent = parsed.feature === "nl-query" && parsed.question
+    && !isWriteQuestion(parsed.question)
+    ? parseNlIntentByRules(parsed.question) : null;
+  const needsQualityRead = parsed.feature === "quality-attribution"
+    || parsed.feature === "dept-report"
+    || nlRuleIntent?.code === "quality_rate"
+    || nlRuleIntent?.code === "bundle_incomplete";
+  if (needsQualityRead && !qualityRead) {
     return NextResponse.json(
       { error: "宿主未授予「quality:read」权限", code: "host_permission_denied" },
       { status: 403 },
@@ -189,6 +206,8 @@ export async function POST(request: NextRequest) {
             { status: 403 },
           );
         }
+        // 已验证 stay 回写请求，执行层只查该住院，防串住院
+        parsed.stayId = verifiedStayId;
       }
     }
     if (parsed.feature === "alert-explain") {
@@ -202,6 +221,7 @@ export async function POST(request: NextRequest) {
       }
       const scope = scopeGuard(context, alert.patientId, alert.stayId);
       if (scope) return scope;
+      // 已验证 stay：授权限定/请求已与预警归属互斥校验；无限定取预警归属
       const verifiedStayId = context.stayId ?? parsed.stayId;
       if (verifiedStayId) {
         const detail = await getAdapter().getPatientDetail(
@@ -217,6 +237,8 @@ export async function POST(request: NextRequest) {
           );
         }
       }
+      parsed.stayId = verifiedStayId ?? alert.stayId;
+      parsed.patientId = alert.patientId;
     }
     const result = await runAiFeature(parsed);
     return NextResponse.json(result);

@@ -67,7 +67,8 @@ export async function GET(request: NextRequest) {
       dataQuality: overview.dataQuality, modelStatus: overview.modelStatus,
       wardPriority: overview.wardPriority,
       // 患者限定授权不透出全科聚合计数，按过滤后范围重算
-      totalBeds: scoped ? scopedStats.count : overview.totalBeds,
+      // 患者限定授权不透全科总床位：未知（null），不以范围内人数充当
+      totalBeds: scoped ? null : overview.totalBeds,
       occupied: scoped ? scopedStats.count : overview.occupied,
       highRisk: scoped ? scopedStats.highRisk : overview.highRisk,
       pendingAlerts: scoped ? scopedStats.pendingAlerts : overview.pendingAlerts,

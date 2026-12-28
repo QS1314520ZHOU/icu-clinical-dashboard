@@ -12,7 +12,8 @@ import { AiDraftBlock, AiQueryBlock } from "./AiFeaturesPanel";
 import type { SelectedBundle } from "@/lib/platform-data";
 import type { LabItem, Point } from "@/lib/workspace-data";
 import {
-  demoAirway, demoNutrition, demoNutritionDetail, demoVapRecorded, demoVentSeries, mechanicalPower,
+  demoAirway, demoNutrition, demoNutritionDetail, demoVapRecorded, demoVentSeries,
+  mechanicalPowerEstimate, pfGrade, fmtNum, nutritionTargets,
   airwayChecks, nrs2002, nutritionChecks, refeedingCheck,
   cumulativeGap, dosingWeight, enReadinessChecks, intolerancePathwayChecks,
   nonNutritionalKcal, nutritionQcSummary, pnDecisionCheck, refeedingRiskCheck,
@@ -251,19 +252,32 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
     const pts = lab(workspace.labs, code)?.points ?? [];
     return pts.length ? pts[pts.length - 1].value : null;
   };
+  const sex = detail.patient.sex === "未知" ? null : detail.patient.sex;
+  const dosing = dosingWeight(det.base.weightKg, det.heightCm, sex);
+  const nonNutri = nonNutritionalKcal(det);
   const input = {
     ...det.base,
+    // 与总览/质控同一计重口径：热量校正体重、蛋白理想体重（肥胖时）
+    dosingKg: dosing.dosingKg, proteinKg: dosing.proteinKg, nonNutriKcal: nonNutri,
     phosphate: latestLab("phos") ?? det.base.phosphate,
     potassium: latestLab("k") ?? det.base.potassium,
     magnesium: latestLab("mg") ?? det.base.magnesium,
     glucose: latestLab("glu") ?? det.base.glucose,
   };
-  let checks = nutritionChecks(input);
+  const checks = nutritionChecks(input);
   const nrs = nrs2002(det.nrs);
   const phosSeries = lab(workspace.labs, "phos")?.points ?? [];
   const attain = (label: string) => checks.find((c) => c.label === label);
+  // 总览逐人检查注入 dosingKg/蛋白理想体重，与详情/质控统一口径
+  const withDosing = (item: (typeof overview.items)[number]) => {
+    if (!demo) return null;
+    const n = demoNutrition(item.patient.id, item.snapshot.hour);
+    const dw = dosingWeight(n.weightKg, demoHeightCm(item.patient.id),
+      item.patient.sex === "未知" ? null : item.patient.sex);
+    return { ...n, dosingKg: dw.dosingKg, proteinKg: dw.proteinKg };
+  };
   const rows = overview.items.map((item) => {
-    const n = demo ? demoNutrition(item.patient.id, item.snapshot.hour) : null;
+    const n = withDosing(item);
     const c = n ? nutritionChecks(n) : [];
     return { item, route: n?.route ?? null, worst: !n ? "未知"
       : c.some((x) => x.level === "danger") ? "异常"
@@ -273,15 +287,14 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
   const active = (types: string[]) => detail.interventions.filter((i) =>
     types.includes(i.type) && (i.endHour === null || i.endHour >= detail.snapshot.hour));
   const vaso = active(["norepinephrine", "epinephrine", "dopamine"]);
-  const sex = detail.patient.sex === "未知" ? null : detail.patient.sex;
-  const dosing = dosingWeight(input.weightKg, det.heightCm, sex);
-  input.dosingKg = dosing.dosingKg;
-  checks = nutritionChecks(input);
   const gap = cumulativeGap(det.days);
-  const nonNutri = nonNutritionalKcal(det);
-  const attainPct = attain("热量达标")?.detail.match(/达标 (\d+)%/)
-    ? Number(attain("热量达标")!.detail.match(/达标 (\d+)%/)![1]) : null;
   const icuDays = icuHours === null ? null : Math.max(1, Math.ceil(icuHours / 24));
+  // 肠外时机用未舍入达标率，不从显示文本反解析
+  const kcalTarget = nutritionTargets(icuDays);
+  const attainPct = kcalTarget && dosing.dosingKg !== null && dosing.dosingKg > 0
+    && input.deliveredKcal24 !== null && input.deliveredKcal24 >= 0
+    ? (input.deliveredKcal24 / (((kcalTarget.kcal[0] + kcalTarget.kcal[1]) / 2) * dosing.dosingKg)) * 100
+    : null;
   const readiness = enReadinessChecks({
     map: latest.map ?? null, lactate: latest.lactate ?? null,
     vasopressorDose: vaso.find((i) => i.type === "norepinephrine")?.dose ?? null,
@@ -300,24 +313,27 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
     .some((v) => v !== null && v < 0.8) ? true
     : [input.phosphate, input.potassium, input.magnesium].every((v) => v !== null) ? false : null;
   const qc = nutritionQcSummary(overview.items.map((item) =>
-    demo ? demoNutrition(item.patient.id, item.snapshot.hour)
+    demo ? withDosing(item)!
       : { ...input, route: null, startHour: null, weightKg: null,
-          deliveredKcal24: null, intolerance: null }));
+          dosingKg: null, proteinKg: null, nonNutriKcal: null,
+          deliveredKcal24: null, deliveredProtein24: null, intolerance: null }));
   const attention = checks.filter((c) => c.level === "danger" || c.level === "warn");
   const unknownCount = checks.filter((c) => c.level === "unknown").length;
-  const kcalAttain = attain("热量达标")?.detail.match(/达标 \d+%/)?.[0];
-  const proteinAttain = attain("蛋白达标")?.detail.match(/达标 \d+%/)?.[0];
+  const kcalAttain = attain("热量达标")?.detail.match(/达标 [\d.]+%/)?.[0];
+  const proteinAttain = attain("蛋白达标")?.detail.match(/达标 [\d.]+%/)?.[0];
+  const overfeed = attain("总热量过度");
   const conclusion = [
     input.route ? `${input.route}营养` : "营养途径未知",
     kcalAttain ? `热量${kcalAttain}` : "热量达标未知",
     proteinAttain ? `蛋白${proteinAttain}` : "蛋白达标未知",
+    overfeed?.level === "warn" ? "总热量过度待复核" : null,
     attention.length ? `${attention.map((c) => c.label).join("、")}待处理` : "核查无异常",
     unknownCount ? `${unknownCount} 项未知` : null,
   ].filter(Boolean).join(" · ");
   const flowSteps = ["筛查评估", "启动门控", "途径选择", "分期递增", "耐受与代谢监测", "肠外时机", "过渡经口"];
   const currentStep = !input.route ? 1
     : attention.some((c) => ["喂养耐受", "再喂养风险", "血糖"].includes(c.label)) ? 4
-    : attention.some((c) => c.label.includes("达标")) ? 3
+    : attention.some((c) => c.label.includes("达标") || c.label.includes("过度")) ? 3
     : pnDecision.level === "warn" || pnDecision.level === "danger" ? 5 : 4;
   return (
     <div className="space-y-3">
@@ -331,11 +347,13 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
       <ConclusionPanel conclusion={conclusion} items={[
         { label: "NRS2002", value: nrs.score === null ? "待核实" : `${nrs.score} 分 · ${nrs.risk}`,
           level: nrs.score === null ? "unknown" : nrs.score >= 3 ? "warn" : "ok" },
-        { label: "计重体重", value: dosing.dosingKg === null ? "未知" : `${dosing.dosingKg} kg` },
+        { label: "计重体重", value: dosing.dosingKg === null ? "未知"
+            : `${fmtNum(dosing.dosingKg)} kg${det.heightCm === null ? "（暂按实际，待核实）" : ""}`,
+          level: det.heightCm === null && dosing.dosingKg !== null ? "unknown" : undefined },
         { label: "肠内速率", value: det.enteralRateMlH === null ? "未知" : `${det.enteralRateMlH} mL/h` },
-        { label: "累计热量缺口", value: gap.kcalDeficit === null ? "未知" : `${gap.kcalDeficit} kcal`,
+        { label: "累计热量缺口", value: gap.kcalDeficit === null ? "未知" : `${fmtNum(gap.kcalDeficit)} kcal（有效${gap.kcalDays}天）`,
           level: gap.kcalPct === null ? "unknown" : gap.kcalPct >= 80 ? "ok" : gap.kcalPct >= 60 ? "warn" : "danger" },
-        { label: "累计蛋白缺口", value: gap.proteinDeficit === null ? "未知" : `${gap.proteinDeficit} g`,
+        { label: "累计蛋白缺口", value: gap.proteinDeficit === null ? "未知" : `${fmtNum(gap.proteinDeficit)} g（有效${gap.proteinDays}天）`,
           level: gap.proteinPct === null ? "unknown" : gap.proteinPct >= 80 ? "ok" : "warn" },
         { label: "非营养热量", value: nonNutri === null ? "未知" : `${nonNutri} kcal/日`,
           level: nonNutri === null ? "unknown" : nonNutri >= 300 ? "warn" : undefined },
@@ -359,6 +377,7 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
           {demo && <span className="tag-demo">演示派生</span>}
         </h2>
         <CheckList checks={checks} />
+        <p className="px-4 pb-3 pt-2 text-[13px] text-host-muted">计重口径：{dosing.basis}</p>
       </section>
       <Fold title="启动门控与肠外营养时机"
         badge={{ text: LEVEL_LABEL[worstLevel([...readiness, pnDecision])],
@@ -402,9 +421,9 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
                     <tr key={d.day} className="tabular-nums">
                       <td>第{d.day}天</td>
                       <td>{d.kcalTarget ?? "未知"} kcal</td><td>{d.kcalDelivered ?? "未知"} kcal</td>
-                      <td>{d.kcalTarget && d.kcalDelivered !== null ? `${Math.round(d.kcalDelivered / d.kcalTarget * 100)}%` : "未知"}</td>
+                      <td>{d.kcalTarget !== null && d.kcalTarget > 0 && d.kcalDelivered !== null && d.kcalDelivered >= 0 ? `${fmtNum(Math.round(d.kcalDelivered / d.kcalTarget * 1000) / 10)}%` : "未知"}</td>
                       <td>{d.proteinTarget ?? "未知"} g</td><td>{d.proteinDelivered ?? "未知"} g</td>
-                      <td>{d.proteinTarget && d.proteinDelivered !== null ? `${Math.round(d.proteinDelivered / d.proteinTarget * 100)}%` : "未知"}</td>
+                      <td>{d.proteinTarget !== null && d.proteinTarget > 0 && d.proteinDelivered !== null && d.proteinDelivered >= 0 ? `${fmtNum(Math.round(d.proteinDelivered / d.proteinTarget * 1000) / 10)}%` : "未知"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -556,7 +575,7 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
 
 const parseNum = (params: { label: string; value: string }[], label: string) => {
   const hit = params.find((p) => p.label === label);
-  const m = hit?.value.match(/[\d.]+/);
+  const m = hit?.value.match(/-?[\d.]+/);
   return m ? Number(m[0]) : null;
 };
 
@@ -633,16 +652,18 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
   const pao2Pts = lab(workspace.labs, "pao2")?.points ?? [];
   const currentStepIdx = processSteps.findIndex((x) => x.level === "danger" || x.level === "warn");
   const currentStep = currentStepIdx >= 0 ? currentStepIdx : 4;
-  const pfGrade = input.pfRatio === null ? null
-    : input.pfRatio < 100 ? "重度降低" : input.pfRatio < 200 ? "中度降低"
-    : input.pfRatio < 300 ? "轻度降低" : "正常范围";
+  const pfG = pfGrade(input.pfRatio); // 柏林分级 ≤100重/≤200中/≤300轻，与流程一致
   const respConclusion = [
     workspace.vent.mode.replace(/（.*?）/g, ""),
-    input.pfRatio === null ? "氧合指数缺失" : `氧合指数 ${Math.round(input.pfRatio)}（${pfGrade}）`,
+    !pfG ? "氧合指数缺失" : `氧合指数 ${fmtNum(input.pfRatio!)}（${pfG.label}）`,
     `脱机初筛${sbt.status}`,
     `当前关注：${processSteps[currentStep].step}`,
   ].join(" · ");
-  const mp = mechanicalPower(input.rr, lastVent?.vtMl ?? null, lastVent?.pplat ?? null, lastVent?.driving ?? null);
+  // 有峰压字段则用峰压算完整机械功；无峰压只给弹性分量下限估算并明示低估
+  const ppeak = parseNum(workspace.vent.params, "气道峰压")
+    ?? parseNum(workspace.vent.params, "峰压") ?? lastVent?.ppeak ?? null;
+  const mp = mechanicalPowerEstimate(input.rr, lastVent?.vtMl ?? null,
+    lastVent?.pplat ?? null, lastVent?.driving ?? null, ppeak);
   const rows = overview.items.map((item) => ({
     item,
     fio2: item.snapshot.latest.fio2 ?? null,
@@ -655,14 +676,15 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
       <FlowStrip steps={processSteps.map((st) => ({ label: st.step, level: st.level }))}
         current={currentStep} />
       <ConclusionPanel conclusion={respConclusion} items={[
-        { label: "氧合指数", value: input.pfRatio === null ? "缺失" : `${Math.round(input.pfRatio)} mmHg`,
-          level: input.pfRatio === null ? "unknown" : input.pfRatio < 100 ? "danger" : input.pfRatio < 300 ? "warn" : "ok" },
+        { label: "氧合指数", value: !pfG ? "缺失" : `${fmtNum(input.pfRatio!)} mmHg`,
+          level: pfG?.level ?? "unknown" },
         { label: "脱机初筛", value: sbt.status,
           level: sbt.status === "可进入初筛" ? "ok" : sbt.status === "暂不适合" ? "warn" : "unknown" },
         { label: "VAP 预防", value: LEVEL_LABEL[processSteps[8].level], level: processSteps[8].level },
         { label: "再插管风险", value: LEVEL_LABEL[processSteps[7].level], level: processSteps[7].level },
         { label: "已通气", value: input.ventHours === null ? "未知" : `${Math.round(input.ventHours)} 小时` },
-        { label: "机械功估算", value: mp === null ? "未接入" : `${mp} J/min`,
+        { label: mp?.kind === "full" ? "机械功估算" : "机械功下限估算",
+          value: mp === null ? "未接入" : mp.kind === "full" ? `${mp.value} J/min` : `≥${mp.value} J/min（低估）`,
           level: mp === null ? "unknown" : undefined },
       ]} />
       <div className="space-y-3">
@@ -789,7 +811,7 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
       <Fold title="计算口径（公式与代入数值）">
         <CalcTable rows={respiratoryCalcRows({
           sex, heightCm, ventilated, vtMl,
-          pplat: lastVent?.pplat ?? null, peep: input.peep,
+          pplat: lastVent?.pplat ?? null, ppeak, peep: input.peep,
           fio2: input.fio2, pao2: pao2Pts.length ? pao2Pts[pao2Pts.length - 1].value : null,
           pfRatio: input.pfRatio, rr: input.rr, sbt: sbtFullInput,
           vapRecorded: demo ? demoVapRecorded(detail.patient.id) : null,
@@ -814,12 +836,12 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
                   </td>
-                  <td className="tabular-nums">{fio2 === null ? "缺失" : `${Math.round(fio2)}%`}</td>
-                  <td className={`tabular-nums ${pf !== null && pf < 100 ? "font-semibold text-risk-high" : pf !== null && pf < 300 ? "font-semibold text-[#92580a]" : ""}`}>
-                    {pf === null ? "缺失" : Math.round(pf)}
+                  <td className="tabular-nums">{fio2 === null || fio2 < 21 || fio2 > 100 ? "缺失" : `${fmtNum(fio2)}%`}</td>
+                  <td className={`tabular-nums ${pf !== null && pf > 0 && pf <= 100 ? "font-semibold text-risk-high" : pf !== null && pf > 0 && pf <= 300 ? "font-semibold text-[#92580a]" : ""}`}>
+                    {pf === null || pf <= 0 ? "缺失" : fmtNum(pf)}
                   </td>
                   <td className={`tabular-nums ${spo2 !== null && spo2 < 90 ? "font-semibold text-risk-high" : ""}`}>
-                    {spo2 === null ? "缺失" : `${Math.round(spo2)}%`}
+                    {spo2 === null || spo2 < 0 || spo2 > 100 ? "缺失" : `${fmtNum(spo2)}%`}
                   </td>
                 </tr>
               ))}

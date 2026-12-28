@@ -15,6 +15,7 @@ import {
   type Alert, type AlertStatus, type RiskLevel,
 } from "@/lib/types";
 import { formatDateTime } from "./clinical-panels";
+import { humanizeErrorText } from "@/lib/empty-state";
 import { useHostAuthorization } from "./HostBridge";
 import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import {
@@ -32,9 +33,11 @@ const ACTIONS: { status: AlertStatus; label: string }[] = [
 ];
 
 export default function AlertsBoard({
-  initial, initialPatientId, initialAlertId, mode, asOfTime,
+  initial, initialTotal, initialPatientId, initialAlertId, mode, asOfTime,
 }: {
   initial: Alert[];
+  /** 接口全量条数：初载截断（initial < total）时明示，不冒充全部 */
+  initialTotal?: number;
   initialPatientId?: string | null;
   initialAlertId?: string | null;
   mode?: "demo" | "real";
@@ -53,6 +56,8 @@ export default function AlertsBoard({
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [totalCount, setTotalCount] = useState<number>(
+    initialTotal ?? initial.length);
   const highlightedRef = useRef<HTMLTableRowElement | null>(null);
 
   const now = useMemo(
@@ -101,14 +106,13 @@ export default function AlertsBoard({
       }
       if (Array.isArray(data.alerts)) {
         setAlerts(data.alerts);
-        if (data.total > data.alerts.length) {
-          setError(`预警共 ${data.total} 条，本页仅加载前 ${data.alerts.length} 条，请用筛选缩小范围`);
-        } else {
-          setError(null);
-        }
+        setTotalCount(typeof data.total === "number" ? data.total : data.alerts.length);
+        setError(null);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "预警刷新失败（保留当前列表）");
+      setError(humanizeErrorText(
+        e instanceof Error ? e.message : null,
+        "预警刷新失败，已保留当前列表，请重试"));
     } finally {
       setRefreshing(false);
     }
@@ -150,7 +154,9 @@ export default function AlertsBoard({
       const updated: Alert = await res.json();
       setAlerts((prev) => prev.map((a) => (a.id === id ? updated : a)));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "操作失败");
+      setError(humanizeErrorText(
+        e instanceof Error ? e.message : null,
+        "预警处置失败，请重试，仍失败请联系管理员"));
     } finally {
       setBusyId(null);
     }
@@ -231,13 +237,22 @@ export default function AlertsBoard({
             {refreshing ? "刷新中…" : "刷新"}
           </button>
           <span className="ml-auto text-[12px] text-host-muted">
-            共 {alerts.length} 条，显示 {visible.length} 条
+            {totalCount > alerts.length
+              ? `共 ${totalCount} 条，本页仅加载前 ${alerts.length} 条，显示 ${visible.length} 条`
+              : `共 ${alerts.length} 条，显示 ${visible.length} 条`}
           </span>
           {error && <span className="text-[13px] font-semibold text-risk-high">{error}</span>}
         </div>
+        {totalCount > alerts.length && (
+          <p className="pt-2 text-[13px] text-risk-warn">
+            预警列表已截断：共 {totalCount} 条，本页仅加载前 {alerts.length} 条，
+            计数与时效按已加载预警统计，未加载预警不在此列。
+          </p>
+        )}
         {deepLinkMissing && (
           <p className="pt-2 text-[13px] text-risk-warn">
-            预警 {initialAlertId} 不在当前列表
+            链接中的预警不在当前已加载列表中{totalCount > alerts.length
+              ? "（列表已截断，可能在未加载部分）" : ""}，请用筛选查找。
           </p>
         )}
       </div>

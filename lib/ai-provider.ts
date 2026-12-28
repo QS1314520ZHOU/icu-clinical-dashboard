@@ -12,7 +12,10 @@
  * 默认关；enabled 但缺项/地址非法/公网地址未批准 → unconfigured 并在
  * detail 说明（只列变量名）。公网 base-url 默认拒绝：患者事实不得默认
  * 出院，须 AI_ALLOW_EXTERNAL_ENDPOINT=true 且经院方批准；内网/回环放行。
- * AI 未启用时旧 AGENT_API_BASE_URL HTTP 路径保留兼容。
+ * AI 未启用时旧 AGENT_API_BASE_URL HTTP 路径保留兼容，同口径公网
+ * 默认拒绝（AI_ALLOW_EXTERNAL_ENDPOINT 才放行），且不发送
+ * patientId/stayId 原始标识；各 Provider 的 question/context 均先
+ * 值级脱敏（标识键变体剔除 + 自由文本电话/身份证/住院号样式清洗）。
  */
 import { dataMode, timeoutEnvMs } from "./datasource";
 
@@ -33,7 +36,8 @@ export interface AiRequest {
    * Provider 必须限定该 stay 查询，不得按 patientId 自选其他住院 */
   stayId?: string | null;
   question: string;
-  /** 结构化上下文摘要，由调用方组装，不含密钥 */
+  /** 结构化上下文摘要，须服务端组装（不接受前端自由文本），不含密钥；
+   * Provider 发送前再做值级脱敏，且不发送 patientId/stayId 原始标识 */
   context: Record<string, unknown>;
 }
 
@@ -99,6 +103,66 @@ export class AiProviderError extends Error {
   }
 }
 
+/**
+ * 自由文本值级脱敏：电话（手机/座机，含分隔符）、身份证（15/18 位）、
+ * 住院号等带标签编号与长数字串一律替换为「[已脱敏]」。
+ * 喂模型前的事实、问题原文、上下文字符串值共用；宁可多脱敏，
+ * 不让标识样式文本进模型。临床短数字（评分/指标）不受影响。
+ */
+export function scrubSensitiveText(text: string): string {
+  return text
+    // 带标签编号：住院号/病案号/诊疗号/门诊号/医保号/身份证号/电话等
+    .replace(
+      /(住院号|病案号|诊疗号|门诊号|医保号|身份证号?|护照号|电话|手机|联系方式|联系电话)\s*[:：]?\s*[A-Za-z0-9][A-Za-z0-9-]{2,}/g,
+      "$1：[已脱敏]")
+    // 身份证 18 位（含 X 校验位）与 15 位
+    .replace(/\b\d{17}[\dXx]\b/g, "[已脱敏]")
+    .replace(/\b\d{15}\b/g, "[已脱敏]")
+    // 手机号（可带空格/连字符分隔）
+    .replace(/\b1[3-9](?:[ -]?\d){9}\b/g, "[已脱敏]")
+    // 座机区号-号码
+    .replace(/\b0\d{2,3}[- ]\d{7,8}\b/g, "[已脱敏]")
+    // 住院号样式的长数字串（8 位以上连续数字，临床指标不会如此）
+    .replace(/\b\d{8,}\b/g, "[已脱敏]");
+}
+
+/** 标识类键名判定：归一化（去分隔符/小写）后匹配变体与中文键名 */
+function isIdentifierKey(key: string): boolean {
+  if (/姓名|电话|手机|身份证|住院号|病案号|诊疗号|门诊号|床号|床位|地址|联系人|医保/.test(key)) {
+    return true;
+  }
+  const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return /^(name|fullname|patientname|phone|mobile|tel|telephone|contact|idcard|identity|idnumber|identitycard|mrn|admissionno|admissionnumber|hospitalno|inpatientno|patientid|stayid|externalpatientid|externalstayid|bed|bedno|bednumber|address|email|wechat|openid|unionid)$/.test(normalized)
+    || /(patientname|idcard|identitycard|phonenumber|mobilenumber)$/.test(normalized);
+}
+
+/**
+ * 上下文值级脱敏：递归剔除标识类键（含键名变体与中文键），
+ * 字符串值过 scrubSensitiveText，疑似电话/证件的纯数字值替换。
+ * ask() 各 Provider 共用，患者标识不进模型/旧 Agent 服务。
+ */
+export function sanitizeAiContext(value: unknown, depth = 0): unknown {
+  if (depth > 4) return undefined;
+  if (typeof value === "string") return scrubSensitiveText(value);
+  if (typeof value === "number") {
+    return /^(1[3-9]\d{9}|\d{15}|\d{17}[\dXx]|\d{8,})$/.test(String(value))
+      ? "[已脱敏]" : value;
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map((v) => sanitizeAiContext(v, depth + 1));
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+      if (isIdentifierKey(key)) continue;
+      const cleaned = sanitizeAiContext(v, depth + 1);
+      if (cleaned !== undefined) out[key] = cleaned;
+    }
+    return out;
+  }
+  return value;
+}
+
 export class UnconfiguredAiProvider implements AiProvider {
   readonly kind = "unconfigured" as const;
   constructor(
@@ -131,11 +195,12 @@ export class DemoAiProvider implements AiProvider {
 
   async ask(request: AiRequest): Promise<AiResult> {
     const LABELS: Record<string, string> = {
-      mode: "数据模式", bed: "床位", diagnosis: "诊断",
+      mode: "数据模式", diagnosis: "诊断", age: "年龄", sex: "性别",
       snapshotHour: "截面小时", snapshotTime: "截面时间", risk: "综合风险",
       sofa: "器官功能评分", qsofa: "快速器官功能评分",
       sepsisTriggered: "脓毒症筛查", latest: "最新指标",
-      earlyWarningSignals: "趋势信号", missing: "缺失项",
+      pendingAlerts: "待处理预警", earlyWarningSignals: "趋势信号",
+      missing: "缺失项",
     };
     const RISK: Record<string, string> = {
       high: "高风险", warn: "警告", watch: "关注", stable: "稳定",
@@ -162,11 +227,14 @@ export class DemoAiProvider implements AiProvider {
       if (value && typeof value === "object") return "已记录";
       return String(value);
     };
-    const entries = Object.entries(request.context)
+    // 值级脱敏后再整理；不回显问题原文，防标识/编造数字随回答外泄
+    const context = sanitizeAiContext(request.context ?? {}) as
+      Record<string, unknown>;
+    const entries = Object.entries(context)
       .filter(([, v]) => v !== null && v !== undefined && v !== "");
     const lines = [
-      `【演示模拟回答，非真实模型】针对问题「${request.question}」，`
-        + "以下仅整理传入的患者上下文，待人工审核，不自动生成医嘱。",
+      "【演示模拟回答，非真实模型】针对所提问题，"
+        + "以下仅整理服务端组装的患者上下文，待人工审核，不自动生成医嘱。",
     ];
     if (!entries.length) {
       lines.push("传入上下文为空，资料不足，无法整理；请先确认患者数据已加载。");
@@ -228,7 +296,11 @@ export class HttpAiProvider implements AiProvider {
             ...(this.opts.token
               ? { Authorization: `Bearer ${this.opts.token}` } : {}),
           },
-          body: JSON.stringify(request),
+          // 不发送 patientId/stayId 原始标识；问题与上下文先值级脱敏
+          body: JSON.stringify({
+            question: scrubSensitiveText(request.question),
+            context: sanitizeAiContext(request.context ?? {}),
+          }),
           signal: controller.signal,
         });
     } catch (error) {
@@ -277,26 +349,6 @@ export function chatCompletionsUrl(baseUrl: string): string {
   return base.endsWith("/v1")
     ? `${base}/chat/completions`
     : `${base}/v1/chat/completions`;
-}
-
-const IDENTIFIER_KEY = /^(name|patientName|mrn|admissionNo|phone|mobile|idCard|identity|patientId|stayId|bed|bedNo|externalStayId)$/i;
-
-/** ask() 上下文脱敏：剔除标识类键（递归），患者标识不进模型 */
-function sanitizeContext(value: unknown, depth = 0): unknown {
-  if (depth > 4) return undefined;
-  if (Array.isArray(value)) {
-    return value.slice(0, 50).map((v) => sanitizeContext(v, depth + 1));
-  }
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
-      if (IDENTIFIER_KEY.test(key)) continue;
-      const cleaned = sanitizeContext(v, depth + 1);
-      if (cleaned !== undefined) out[key] = cleaned;
-    }
-    return out;
-  }
-  return value;
 }
 
 /**
@@ -388,12 +440,12 @@ export class OpenAiCompatibleProvider implements AiProvider {
   }
 
   async ask(request: AiRequest): Promise<AiResult> {
-    const context = sanitizeContext(request.context ?? {});
+    const context = sanitizeAiContext(request.context ?? {});
     const result = await this.chat([
       { role: "system", content: AI_SYSTEM_PROMPT },
       {
         role: "user",
-        content: `问题：${request.question}\n`
+        content: `问题：${scrubSensitiveText(request.question)}\n`
           + `该患者上下文（已脱敏，仅据此整理）：${JSON.stringify(context)}`,
       },
     ]);
@@ -550,6 +602,20 @@ export function getAiProvider(opts: GetAiProviderOptions = {}): AiProvider {
   }
   const base = process.env.AGENT_API_BASE_URL?.trim();
   if (base) {
+    // 旧路径同 AI_* 口径：公网默认拒绝，批准后 AI_ALLOW_EXTERNAL_ENDPOINT 放行
+    let url: URL | null = null;
+    try { url = new URL(base); } catch { url = null; }
+    if (!url || (url.protocol !== "http:" && url.protocol !== "https:")
+      || url.username || url.password || url.search || url.hash) {
+      return new UnconfiguredAiProvider(
+        "AGENT_API_BASE_URL 不是合法地址（不回显值），AI 未开通");
+    }
+    if (!isPrivateOrLoopbackHost(url.hostname)
+      && !truthyEnv(process.env.AI_ALLOW_EXTERNAL_ENDPOINT)) {
+      return new UnconfiguredAiProvider(
+        "AGENT_API_BASE_URL 为公网地址，默认拒绝（患者事实不得默认出院）；"
+        + "须经院方批准后设置 AI_ALLOW_EXTERNAL_ENDPOINT=true");
+    }
     return new HttpAiProvider({
       baseUrl: base,
       token: process.env.AGENT_API_TOKEN?.trim() || null,

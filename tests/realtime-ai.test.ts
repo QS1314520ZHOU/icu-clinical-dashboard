@@ -176,7 +176,10 @@ describe("AI Provider 四状态", () => {
     expect(getAiProvider().status().state).toBe("demo");
     vi.stubEnv("DATA_MODE", "real");
     expect(getAiProvider().status().state).toBe("unconfigured");
+    // 旧 AGENT 路径公网默认拒绝，批准后才 ready
     vi.stubEnv("AGENT_API_BASE_URL", "https://ai.example");
+    expect(getAiProvider().status().state).toBe("unconfigured");
+    vi.stubEnv("AI_ALLOW_EXTERNAL_ENDPOINT", "true");
     expect(getAiProvider().status().state).toBe("ready");
   });
 

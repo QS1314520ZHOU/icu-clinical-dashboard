@@ -27,9 +27,10 @@ export interface DepartmentPatientInput {
 
 export interface DepartmentStats {
   mode: "demo" | "real";
-  totalBeds: number;
+  /** 总床位未知为 null（上游未给），空床/使用率随之未知 */
+  totalBeds: number | null;
   occupied: number;
-  emptyBeds: number;
+  emptyBeds: number | null;
   usageRate: number | null;
   /** 以下流量指标：演示为 DEMO 派生，真实无接口为 null（未接通） */
   admissionsToday: number | null;
@@ -65,7 +66,7 @@ function hashCode(text: string): number {
 
 export function buildDepartmentStats(args: {
   mode: "demo" | "real";
-  totalBeds: number;
+  totalBeds: number | null;
   patients: DepartmentPatientInput[];
   alerts: Alert[];
   qualityNote: string;
@@ -146,8 +147,9 @@ export function buildDepartmentStats(args: {
     mode,
     totalBeds,
     occupied,
-    emptyBeds: Math.max(0, totalBeds - occupied),
-    usageRate: totalBeds > 0 ? Math.round((occupied / totalBeds) * 100) : null,
+    emptyBeds: totalBeds === null ? null : Math.max(0, totalBeds - occupied),
+    usageRate: totalBeds !== null && totalBeds > 0
+      ? Math.round((occupied / totalBeds) * 100) : null,
     admissionsToday,
     transfersIn,
     transfersOut,

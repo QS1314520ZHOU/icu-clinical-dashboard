@@ -9,6 +9,7 @@ import type { DepartmentStats } from "@/lib/department-stats";
 import type { QualityTrendPoint } from "@/lib/quality-adapter";
 import { ALERT_STATUS_LABEL, RISK_LABEL, type AlertStatus } from "@/lib/types";
 import EmptyState from "./EmptyState";
+import { humanizeClinicalText } from "@/lib/display-text";
 
 export default function DepartmentBoard({
   stats, qualityTrend,
@@ -51,10 +52,11 @@ export default function DepartmentBoard({
       <section className="panel">
         <h2 className="panel-title">床位与流量</h2>
         <div className="grid grid-cols-2 gap-2 px-4 py-3 md:grid-cols-4 xl:grid-cols-8">
-          {stat("总床位", String(stats.totalBeds))}
+          {stat("总床位", stats.totalBeds === null ? "未知" : String(stats.totalBeds),
+            stats.totalBeds === null ? "上游未提供" : undefined)}
           {stat("在院", String(stats.occupied))}
-          {stat("空床", String(stats.emptyBeds),
-            "推算")}
+          {stat("空床", stats.emptyBeds === null ? "未知" : String(stats.emptyBeds),
+            stats.emptyBeds === null ? "总床位未知" : "推算")}
           {stat("床位使用率", stats.usageRate === null ? "未知" : `${stats.usageRate}%`)}
           {stat("今日收治", flowValue(stats.admissionsToday), demo ? "演示派生" : "流量接口未接通")}
           {stat("转入", flowValue(stats.transfersIn), demo ? "演示派生" : "流量接口未接通")}
@@ -162,7 +164,7 @@ export default function DepartmentBoard({
         <section className="panel">
           <h2 className="panel-title">质量趋势（ICU-05）</h2>
           <div className="px-4 py-3 text-[13px] leading-6">
-            <p>{stats.qualityNote}</p>
+            <p>{humanizeClinicalText(stats.qualityNote, "质控情况暂不可用")}</p>
             {qualityTrend.length === 0 && (
               <EmptyState inline kind="unavailable" title="暂无质量趋势数据"
                 detail="质控规则源未接通或未返回趋势，暂不可评估" />
@@ -171,7 +173,9 @@ export default function DepartmentBoard({
               <div className="space-y-1.5 pt-3">
                 {qualityTrend.map((point) => (
                   <div key={point.label} className="flex items-center gap-2">
-                    <span className="w-20 shrink-0 text-host-muted sm:w-24">{point.label}</span>
+                    <span className="w-20 shrink-0 text-host-muted sm:w-24">
+                      {demo ? point.label : point.label.replace(/演示/g, "").trim() || "统计周期"}
+                    </span>
                     <div className="relative h-4 flex-1 bg-[#eef3fa]">
                       {point.denominator !== null && point.completed !== null && (
                         <div className="absolute left-0 top-0 h-4 bg-host-blue"
@@ -182,7 +186,8 @@ export default function DepartmentBoard({
                       {point.completed === null || point.denominator === null
                         ? "未知"
                         : `完成 ${point.completed} / 分母 ${point.denominator}`}
-                      {point.rate !== null ? ` · ${point.rate}%（演示）` : ""}
+                      {point.rate !== null
+                        ? ` · ${point.rate}%${demo ? "（演示）" : ""}` : ""}
                     </span>
                   </div>
                 ))}

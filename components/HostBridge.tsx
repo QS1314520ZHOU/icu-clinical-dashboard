@@ -259,7 +259,7 @@ export function HostAccessBanner({
   const access = pageAccess(context, mode);
   if (access.allowed) return null;
   return (
-    <div className="border-b border-[#f0dcbb] bg-[#fdf3e3] px-4 py-1.5 text-center text-[12.5px] font-semibold text-[#92580a]">
+    <div className="host-access-banner border-b border-[#f0dcbb] bg-[#fdf3e3] px-4 py-1.5 text-center text-[12.5px] font-semibold text-[#92580a]">
       {access.reason}；写操作须宿主授权并经后端验证。
     </div>
   );

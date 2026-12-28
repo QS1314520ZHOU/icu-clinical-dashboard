@@ -19,6 +19,7 @@ import {
   type TimelineCategory,
 } from "@/lib/timeline-events";
 import { METRICS, type MetricCode, type RiskLevel } from "@/lib/types";
+import { localDateTimeInputValue } from "@/lib/display-text";
 
 const ALL_CATEGORIES = Object.keys(TIMELINE_CATEGORY_LABEL) as TimelineCategory[];
 
@@ -49,9 +50,10 @@ export default function TimelineBoard({
     if (demo || !detail) return;
     const snapMs = new Date(detail.snapshot.time).getTime();
     if (!Number.isFinite(snapMs)) return;
+    // datetime-local 须本地时间分量：toISOString 切片是 UTC，会差一个时区
     const toLocal = (h: number | null) => h === null ? ""
-      : new Date(snapMs - (detail.snapshot.hour - h) * 3600_000)
-        .toISOString().slice(0, 16);
+      : localDateTimeInputValue(
+        new Date(snapMs - (detail.snapshot.hour - h) * 3600_000));
     setFromTime(toLocal(initialFromHour));
     setToTime(toLocal(initialToHour));
     // 仅深链初始化

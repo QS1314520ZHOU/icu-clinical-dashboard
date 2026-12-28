@@ -6,9 +6,13 @@
  * - 事实由服务端从适配层/platform-services 组装，不信前端 context；
  * - 喂模型只喂脱敏必要字段：无姓名/住院号/诊疗号/电话/身份证/床号，
  *   患者称「该患者」，科室/质控只喂聚合（NL 查询 rows 不喂模型）；
+ * - 事实自由文本喂模型前正则清洗电话/身份证/住院号样式并剔除已知
+ *   标识，NL 问题原文喂分类模型前同样清洗；
  * - 数字以系统为准：模型输出数字必须能在事实文本中找到（归一化
- *   逗号/百分号/小数），编造数字、用药剂量指令、确诊表述 → 校验失败
- *   回退模板并写 fallbackReason；LLM 调用失败/超时同样回退模板；
+ *   逗号/百分号/小数），编造数字、剂量指令（含中文数字剂量）、
+ *   速率/参数调整、停用/拔管等处置指令、确诊句式、患者标识
+ *   （单字也查）→ 校验失败回退模板并写 fallbackReason；
+ *   LLM 调用失败/超时同样回退模板；
  * - DEMO 未配置 LLM 用模板并明确标识；真实模式未配置抛 503
  *   ai_unconfigured，不生成；质控源未接通 503 如实；
  * - 质控严格分母口径不变（pending_review 不进分母、rate 可抑制为
@@ -18,7 +22,8 @@
 import { getAdapter, type ClinicalDataAdapter } from "./adapters";
 import {
   AI_SYSTEM_PROMPT, AiProviderError, AiTimeoutError, getLlmProvider,
-  resolveLlmConfig, type LlmChatMessage, type LlmChatResult,
+  resolveLlmConfig, scrubSensitiveText,
+  type LlmChatMessage, type LlmChatResult,
 } from "./ai-provider";
 import { dataMode, DatasourceUnavailableError, datasourceStatus } from "./datasource";
 import { loadDepartment, loadQuality, type DepartmentLoadResult, type QualityLoadResult } from "./platform-services";
@@ -72,6 +77,9 @@ export interface AiFeatureRequest {
   reportType?: "daily" | "weekly" | null;
   question?: string | null;
   period?: string | null;
+  /** 路由注入（非请求体字段）：宿主是否授予 quality:read；
+   * false 时 nl-query 质控意图（含模型分类命中）拒绝执行 */
+  qualityReadAllowed?: boolean;
 }
 
 export interface AiFeatureRow {
@@ -226,9 +234,10 @@ export function extractNumbers(text: string): Set<string> {
   return out;
 }
 
+const CN_NUM = "[零〇一二两三四五六七八九十百千万点半]+";
 const FORBIDDEN_PATTERNS: { pattern: RegExp; reason: string }[] = [
   {
-    pattern: /(建议|推荐|应|应当|须|立即|给予|予以|加用|停用|换用|调整)[^。；\n]{0,16}\d+(?:\.\d+)?\s*(mg|μg|µg|mcg|单位|U\b)/i,
+    pattern: /(?<![不勿得])(?<!禁止)(建议|推荐|应|应当|须|立即|给予|予以|加用|停用|换用|调整|口服|服用|注射)[^。；\n]{0,16}\d+(?:\.\d+)?\s*(mg|μg|µg|mcg|单位|毫克|毫升|微克|片|粒|U\b)/i,
     reason: "出现用药剂量指令",
   },
   {
@@ -236,11 +245,43 @@ const FORBIDDEN_PATTERNS: { pattern: RegExp; reason: string }[] = [
     reason: "出现用药剂量指令",
   },
   {
-    pattern: /(建议|推荐|应当|应立即|须立即)(立即|马上)?(使用|给予|加用|停用|换用|输注|注射|口服|应用)/,
+    // 中文数字剂量：十单位 / 五百毫克 / 二十毫升 / 两片 等绕过数字校验的写法
+    pattern: new RegExp(`${CN_NUM}\\s*(个)?(单位|毫克|毫升|微克|片)`),
+    reason: "出现用药剂量指令",
+  },
+  {
+    // 速率/参数调整指令（动词在前或参数在前）；核查类表述不命中
+    pattern: /(?<![不勿得])(?<!禁止)(调高|调低|上调|下调|调大|调小|调快|调慢|调至|调到|调整|调(?![查整])|设定|设置为|改为|加至|减至|提高|降低|增加|减少)[^。；\n]{0,16}(速率|流速|泵速|滴速|氧流量|流量|潮气量|呼吸频率|压力支持|呼气末正压|参数|FiO|PEEP)/i,
+    reason: "出现速率或参数调整指令",
+  },
+  {
+    pattern: /(速率|流速|泵速|滴速|氧流量|潮气量|压力支持|呼气末正压|FiO₂?|PEEP)[^。；\n]{0,12}(调高|调低|上调|下调|调至|调到|调整为|设定为|改为|提高|降低)/i,
+    reason: "出现速率或参数调整指令",
+  },
+  {
+    pattern: /(?<![不勿])(建议|推荐|应当|应立即|须立即)(立即|马上)?(使用|给予|加用|停用|换用|输注|注射|口服|应用)/,
     reason: "出现治疗处置指令",
   },
   {
-    pattern: /确诊|明确诊断|诊断成立|肯定是|无疑是|开具医嘱|下达医嘱|医嘱[:：]/,
+    // 停用/拔管等处置指令：情态/祈使前缀或句首祈使；描述性「拔管后」不命中
+    pattern: /(?<![不勿])(建议|推荐|应当|应|须|必须|需要|立即|马上|尽快|请|考虑|拟|计划|准备)[^。；\n]{0,10}(停用|停药|停喂|停掉|拔管|拔除|拔掉|脱机|撤机|撤掉|插管|上机|输血|透析|除颤|气管切开|夹闭|冲管)/,
+    reason: "出现治疗处置指令",
+  },
+  {
+    pattern: /(^|[。；\n])\s*(立即|马上|尽快)?(停用|停药|拔管|拔除|脱机|撤机|插管|输血|除颤)(?![后前时的])/,
+    reason: "出现治疗处置指令",
+  },
+  {
+    pattern: /(?<![不勿])(建议|推荐|应当|应|须|需要|立即)[^。；\n]{0,10}(加量|减量|增量|减半|加倍)/,
+    reason: "出现用药剂量指令",
+  },
+  {
+    // 确诊句式：诊断为/就是+疾病等断言（记录诊断的模板回退保留原文）
+    pattern: /确诊|明确诊断|诊断成立|诊断为|诊断是|判定为|拟诊为|考虑为|肯定是|无疑是|开具医嘱|下达医嘱|医嘱[:：]/,
+    reason: "出现确诊表述或医嘱表述",
+  },
+  {
+    pattern: /(这就是|就是|即为|属于)[^。；\n]{0,12}(脓毒症|休克|衰竭|感染|肺炎|出血|梗死|栓塞|水肿|中毒|炎症|综合征)/,
     reason: "出现确诊表述或医嘱表述",
   },
 ];
@@ -259,7 +300,8 @@ export function validateLlmDraft(
     if (pattern.test(text)) return { ok: false, reason: `AI 输出校验未通过：${reason}` };
   }
   for (const forbidden of forbiddenStrings) {
-    if (forbidden && forbidden.length >= 2 && text.includes(forbidden)) {
+    // 单字标识（如单字姓名/床号）同样拦截，不设长度下限
+    if (forbidden && forbidden.trim() && text.includes(forbidden)) {
       return { ok: false, reason: "AI 输出校验未通过：出现患者标识" };
     }
   }
@@ -588,7 +630,7 @@ async function assembleDeptReport(
   const title = reportType === "weekly" ? "科室周报" : "科室日报";
   const factLines = [
     `${title}汇总（${demo ? "演示数据" : "真实截面聚合"}）：`
-      + `总床位 ${stats.totalBeds}，在科 ${stats.occupied} 人，空床 ${stats.emptyBeds}，`
+      + `总床位 ${stats.totalBeds ?? "未知"}，在科 ${stats.occupied} 人，空床 ${stats.emptyBeds ?? "未知"}，`
       + `床位使用率 ${stats.usageRate === null ? "未知" : `${stats.usageRate}%`}。`,
     stats.admissionsToday === null
       ? `流量：${stats.flowNote}。`
@@ -881,7 +923,8 @@ async function classifyWithLlm(
         + "乳酸为 0.5-20）与 params.op（\">=\" 或 \">\"）。"
         + "无法归入白名单时输出 {\"code\":null}。",
     },
-    { role: "user", content: question },
+    // 问题原文喂模型前先清洗电话/身份证/住院号样式
+    { role: "user", content: scrubSensitiveText(question) },
   ], { temperature: 0, maxTokens: 200 });
   const text = result.content.trim()
     .replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -1100,6 +1143,13 @@ async function assembleNlQuery(
       instruction: "",
       forbiddenStrings: [],
     };
+  }
+  // 质控意图（规则或模型分类命中均算）须 quality:read，路由注入判定
+  if ((parsed.code === "quality_rate" || parsed.code === "bundle_incomplete")
+    && req.qualityReadAllowed === false) {
+    throw new AiFeatureError(
+      "宿主未授予「quality:read」权限，不能查询质控数据",
+      403, "host_permission_denied");
   }
   const executed = await executeNlIntent(parsed, deps, req.period);
   const label = intentLabel(parsed);
@@ -1556,7 +1606,8 @@ async function nutritionContext(req: AiFeatureRequest,
   const dosing = dosingWeight(det?.base.weightKg ?? null, det?.heightCm ?? null, sex);
   const input = det
     ? {
-      ...det.base, dosingKg: dosing.dosingKg,
+      ...det.base, dosingKg: dosing.dosingKg, proteinKg: dosing.proteinKg,
+      nonNutriKcal: nonNutritionalKcal(det),
       phosphate: lastVal(labPoints(workspace, "phos")) ?? det.base.phosphate,
       potassium: lastVal(labPoints(workspace, "k")) ?? det.base.potassium,
       magnesium: lastVal(labPoints(workspace, "mg")) ?? det.base.magnesium,
@@ -2719,9 +2770,18 @@ export async function runAiFeature(
       throw new AiFeatureError("功能不合法", 400, "bad_request");
   }
 
+  // 事实自由文本（诊断/依据等）喂模型前正则清洗电话/身份证/住院号
+  // 样式，并剔除已知标识原文；校验基准与喂模型文本保持同一份
+  let scrubbedFacts = scrubSensitiveText(
+    humanizeGeneratedText(assembled.factsText));
+  for (const forbidden of assembled.forbiddenStrings) {
+    if (forbidden && forbidden.trim().length >= 2) {
+      scrubbedFacts = scrubbedFacts.split(forbidden).join("[已脱敏]");
+    }
+  }
   assembled = {
     ...assembled,
-    factsText: humanizeGeneratedText(assembled.factsText),
+    factsText: scrubbedFacts,
     templateDraft: humanizeGeneratedText(assembled.templateDraft),
     citations: assembled.citations.map(humanizeGeneratedText),
     missing: assembled.missing.map(humanizeGeneratedText),

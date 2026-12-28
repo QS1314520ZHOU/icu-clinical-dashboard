@@ -260,7 +260,8 @@ describe("科室分析：演示派生注明口径，真实未接通不回退", (
       alerts: getAlerts(), qualityNote: "test",
     });
     expect(stats.occupied).toBe(patients.length);
-    expect(stats.usageRate).toBe(Math.round((patients.length / overview.totalBeds) * 100));
+    expect(overview.totalBeds).toBe(14); // 演示种子总床位已知
+    expect(stats.usageRate).toBe(Math.round((patients.length / 14) * 100));
     expect(stats.avgLosDays).not.toBeNull();
     expect(stats.groups.length).toBe(3);
     expect(stats.operations.find((o) => o.label === "CRRT")!.count).toBeGreaterThanOrEqual(1);

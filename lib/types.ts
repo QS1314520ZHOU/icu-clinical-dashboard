@@ -135,6 +135,33 @@ export type InterventionType =
   | "fluid" // 液体复苏
   | "rrt"; // 连续肾脏替代治疗
 
+/** 干预类型中文名：上游未给 label 或 label 就是英文 type 时用它，不直出英文 */
+export const INTERVENTION_TYPE_LABEL: Record<InterventionType, string> = {
+  ventilation: "有创机械通气",
+  norepinephrine: "去甲肾上腺素",
+  epinephrine: "肾上腺素",
+  dopamine: "多巴胺",
+  dobutamine: "多巴酚丁胺",
+  antibiotic: "抗生素",
+  culture: "血培养",
+  fluid: "液体复苏",
+  rrt: "连续肾脏替代治疗",
+};
+
+/** 干预展示名：label 为英文 type 码/缺失时映射中文，已有中文名保留 */
+export function interventionLabel(
+  iv: { type: InterventionType; label?: string | null },
+): string {
+  const label = iv.label?.trim();
+  if (!label || label === iv.type
+    || label in INTERVENTION_TYPE_LABEL) {
+    return INTERVENTION_TYPE_LABEL[iv.type]
+      ?? (label && label in INTERVENTION_TYPE_LABEL
+        ? INTERVENTION_TYPE_LABEL[label as InterventionType] : "其他干预");
+  }
+  return label;
+}
+
 export interface Intervention {
   id: string;
   stayId: string;

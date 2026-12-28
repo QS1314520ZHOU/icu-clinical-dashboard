@@ -361,5 +361,6 @@ svg, img {
 }
 
 /* iframe 单页嵌入（?embed=1）：隐藏整站 chrome，授权与数据加载不变 */
-body.embed-mode header, body.embed-mode footer { display: none; }
+body.embed-mode header, body.embed-mode footer,
+body.embed-mode .host-access-banner { display: none; }
 body.embed-mode main { max-width: none; }

@@ -1,21 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   AiNotConfiguredError, AiProviderError, AiTimeoutError, getAiProvider,
+  scrubSensitiveText,
 } from "@/lib/ai-provider";
+import { validateLlmDraft } from "@/lib/ai-features";
 import { agentStatus } from "@/lib/agent";
 import { getAdapter } from "@/lib/adapters";
 import { handleAdapterError, scopeGuard, writeGuard } from "@/lib/api-helpers";
+import { METRICS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/agent — AI Provider 状态（unconfigured/demo/ready，公开状态，
  * 不含患者数据）；
- * POST 须宿主授予 agent:use（mutation token 配置时叠加），
- * 未配置 503、超时 504、失败 502，均不生成假结果。
+ * POST 须宿主授予 agent:use（仅 AI 问答能力，不含质控查看、不扩大
+ * 患者/科室范围；mutation token 配置时叠加），未配置 503、超时 504、
+ * 失败 502，均不生成假结果。
  * stay 范围：授权含 stayId 时服务端确认 patientId↔stayId 真实对应，
- * Provider 只用已验证 stayId 查询，不按 patientId 自选其他住院；
+ * 只用已验证 stay 组装事实，不按 patientId 自选其他住院；
  * 无法确认对应关系拒绝（stay-only 授权同样适用）。
+ * context 不接受前端任意自由文本喂模型：请求体 context 一律忽略，
+ * 上下文由服务端从已验证住院的截面组装并脱敏（无姓名/床号/住院号）；
+ * 问题原文喂模型前清洗电话/身份证/住院号样式；旧 AGENT_API_BASE_URL
+ * 路径公网默认拒绝且不发送 patientId/stayId 原始标识（见 ai-provider）。
+ * 输出过 validateLlmDraft 同等校验（数字须在服务端事实中、无剂量/
+ * 处置/确诊指令、无患者标识），不合格拒绝返回并明示原因，不回原文。
  */
 export async function GET() {
   return NextResponse.json(agentStatus());
@@ -61,32 +71,80 @@ export async function POST(request: NextRequest) {
   if (scope) return scope;
   // 已验证 stay：授权限定优先，未限定才用请求 stay；两者冲突已由 scopeGuard 拒绝
   const verifiedStayId = guard.context.stayId ?? requestedStayId;
-  if (verifiedStayId) {
-    let detail;
-    try {
-      detail = await getAdapter().getPatientDetail(
-        body.patientId, { stayId: verifiedStayId });
-    } catch (error) {
-      return handleAdapterError(error);
-    }
-    if (!detail || detail.patient.id !== body.patientId
-      || detail.stay.id !== verifiedStayId) {
-      return NextResponse.json(
-        {
-          error: "无法确认患者与住院记录的对应关系，拒绝 AI 请求",
-          code: "host_stay_scope_denied",
-        },
-        { status: 403 },
-      );
-    }
+  let detail;
+  try {
+    detail = await getAdapter().getPatientDetail(
+      body.patientId, verifiedStayId ? { stayId: verifiedStayId } : undefined);
+  } catch (error) {
+    return handleAdapterError(error);
   }
+  if (!detail || detail.patient.id !== body.patientId
+    || (verifiedStayId && detail.stay.id !== verifiedStayId)) {
+    return NextResponse.json(
+      verifiedStayId
+        ? {
+            error: "无法确认患者与住院记录的对应关系，拒绝 AI 请求",
+            code: "host_stay_scope_denied",
+          }
+        : { error: "患者不存在", code: "patient_not_found" },
+      { status: verifiedStayId ? 403 : 404 },
+    );
+  }
+  // 服务端组装脱敏上下文：只含临床截面，不含姓名/床号/住院号/原始标识；
+  // 前端 context 自由文本不喂模型（已忽略）
+  const { patient, stay, snapshot } = detail;
+  const latest = Object.fromEntries(
+    Object.entries(snapshot.latest)
+      .filter(([, v]) => v !== null && v !== undefined));
+  const missing = [
+    ...(patient.age === null ? ["年龄未知"] : []),
+    ...(patient.sex === "未知" ? ["性别未知"] : []),
+    ...(!patient.diagnosis ? ["记录诊断未知"] : []),
+    ...snapshot.sofa.missingOrgans.map((o) => `SOFA ${o}项缺失未计分`),
+    ...snapshot.sepsis.missing.map((m) => `脓毒症筛查缺失：${m}`),
+    ...snapshot.staleMetrics.map((c) => `${METRICS[c].label}观测已过期按缺失`),
+  ];
+  const context: Record<string, unknown> = {
+    age: patient.age,
+    sex: patient.sex,
+    diagnosis: scrubSensitiveText(patient.diagnosis || "未知"),
+    risk: snapshot.risk,
+    sofa: { total: snapshot.sofa.total, complete: snapshot.sofa.complete },
+    qsofa: snapshot.qsofa.total,
+    sepsisTriggered: snapshot.sepsis.triggered,
+    latest,
+    pendingAlerts: detail.alerts.filter((a) => a.status === "pending").length,
+    missing,
+  };
+  const factsText = scrubSensitiveText(JSON.stringify(context));
+  const forbiddenStrings = [
+    patient.name ?? "", stay.bed ?? "", patient.mrn ?? "",
+    patient.admissionNo ?? "", body.patientId, detail.stay.id,
+  ].filter(Boolean);
   try {
     const result = await getAiProvider().ask({
       patientId: body.patientId, stayId: verifiedStayId,
-      question: body.question.trim(),
-      context: (body.context ?? {}) as Record<string, unknown>,
+      question: scrubSensitiveText(body.question.trim()),
+      context,
     });
-    return NextResponse.json(result);
+    const validation = validateLlmDraft(
+      result.answer, factsText, forbiddenStrings);
+    if (!validation.ok) {
+      return NextResponse.json(
+        {
+          error: `${validation.reason}，已拒绝返回该回答，请人工核查或重试`,
+          code: "ai_output_rejected",
+          state: "failed",
+        },
+        { status: 502 },
+      );
+    }
+    return NextResponse.json({
+      ...result,
+      citations: result.citations
+        .map((c) => scrubSensitiveText(c))
+        .filter((c) => !forbiddenStrings.some((f) => f && c.includes(f))),
+    });
   } catch (error) {
     if (error instanceof AiNotConfiguredError) {
       return NextResponse.json(

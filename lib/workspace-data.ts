@@ -14,7 +14,7 @@
 import type {
   Intervention, IcuStay, MetricCode, Patient, RiskLevel,
 } from "./types";
-import { METRICS } from "./types";
+import { METRICS, interventionLabel } from "./types";
 import { cleanGroupLabel } from "./dept-code";
 
 export interface Point {
@@ -373,7 +373,7 @@ function buildMedications(input: WorkspaceInput): Medication[] {
   const meds: Medication[] = input.interventions
     .filter((i) => i.type === "antibiotic" || VASO_TYPES.includes(i.type))
     .map((i) => ({
-      id: `med-${i.id}`, name: i.label,
+      id: `med-${i.id}`, name: interventionLabel(i),
       category: i.type === "antibiotic" ? "抗感染" : "血管活性药",
       dose: i.dose !== null ? `${i.dose} ${i.doseUnit ?? ""}`.trim() : "剂量未知",
       route: i.type === "antibiotic" ? "静脉滴注" : "静脉泵入",
@@ -741,9 +741,13 @@ export interface OverviewStatsInput {
 }
 
 export interface OverviewStats {
-  totalBeds: number;
+  /** 总床位未知为 null（上游未给），空床/使用率随之未知 */
+  totalBeds: number | null;
   occupied: number;
-  emptyBeds: number;
+  emptyBeds: number | null;
+  /** 列表被截断（已加载 < 总数）：分类计数仅按已加载统计，须明示 */
+  truncated: boolean;
+  loadedCount: number;
   usageRate: number | null;
   highRisk: number;
   sepsisAlerts: number;
@@ -754,8 +758,14 @@ export interface OverviewStats {
 }
 
 export function computeOverviewStats(
-  items: OverviewStatsInput[], totalBeds: number,
+  items: OverviewStatsInput[],
+  totalBeds: number | null,
+  /** 接口 total（全量在院数）；列表截断时在院/空床/使用率按 total 算 */
+  totalCount?: number | null,
 ): OverviewStats {
+  const occupied = totalCount !== null && totalCount !== undefined
+    && Number.isFinite(totalCount) && totalCount >= items.length
+    ? totalCount : items.length;
   const groups = new Map<string, { group: string; count: number; highRisk: number }>();
   for (const item of items) {
     const group = cleanGroupLabel(item.medicalGroup) ?? "医疗组未知";
@@ -766,9 +776,12 @@ export function computeOverviewStats(
   }
   return {
     totalBeds,
-    occupied: items.length,
-    emptyBeds: Math.max(0, totalBeds - items.length),
-    usageRate: totalBeds > 0 ? Math.round((items.length / totalBeds) * 100) : null,
+    occupied,
+    emptyBeds: totalBeds === null ? null : Math.max(0, totalBeds - occupied),
+    usageRate: totalBeds !== null && totalBeds > 0
+      ? Math.round((occupied / totalBeds) * 100) : null,
+    truncated: occupied > items.length,
+    loadedCount: items.length,
     highRisk: items.filter((i) => i.risk === "high").length,
     sepsisAlerts: items.filter((i) => i.sepsisTriggered).length,
     organAbnormal: items.filter(

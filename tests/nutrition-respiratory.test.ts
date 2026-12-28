@@ -221,7 +221,7 @@ describe("计算口径公式清单", () => {
       ["BMI", "理想体重（Devine）", "计重体重（BMI 分档）", "热量目标（分期）", "蛋白目标（分期）",
        "热量达标率", "累计缺口", "非营养热量", "过度喂养判定", "NRS2002 评分", "mNUTRIC 评分", "再喂养磷下降"]));
     expect(rows.find((r) => r.item === "热量目标（分期）")?.substitution).toContain("× 70 kg");
-    expect(rows.find((r) => r.item === "再喂养磷下降")?.result).toContain("下降 33%");
+    expect(rows.find((r) => r.item === "再喂养磷下降")?.result).toContain("下降 33.3%");
     const missing = nutritionCalcRows({
       sex: null, weightKg: null, heightCm: null, icuDays: null,
       deliveredKcal24: null, deliveredProtein24: null, days: [],
@@ -243,7 +243,7 @@ describe("计算口径公式清单", () => {
     });
     expect(rows.find((r) => r.item === "预测体重 PBW")?.result).toBe("65.9 kg");
     expect(rows.find((r) => r.item === "驱动压")?.substitution).toBe("24 − 8");
-    expect(rows.find((r) => r.item === "氧合指数")?.result).toBe("180 mmHg");
+    expect(rows.find((r) => r.item === "氧合指数")?.result).toBe("180 mmHg（中度降低）");
     expect(rows.find((r) => r.item === "SBT 脱机初筛标准")?.result).toBe("可进入初筛");
     expect(rows.find((r) => r.item === "VAP 预防核查判定")?.result).toBe("已完成 1/5");
   });
@@ -263,5 +263,219 @@ describe("计算口径公式清单", () => {
     expect(steps[2].checks[0].level).toBe("warn"); // 俯卧位评估条件
     expect(steps[5].checks.some((c) => c.level === "unknown")).toBe(true); // 气囊漏气待核实
     expect(steps[8].level).toBe("unknown"); // VAP 无记录待核实
+  });
+});
+
+import {
+  mechanicalPowerEstimate, pfGrade, refeedingAssessment,
+} from "@/lib/nutrition-respiratory";
+
+describe("公式修复（2026-12-28 九项）", () => {
+  it("1 肥胖蛋白按理想体重，详情/质控/口径表统一计重", () => {
+    const dw = dosingWeight(110, 170, "男");
+    expect(dw.dosingKg).toBe(83.5); // 热量校正体重
+    expect(dw.proteinKg).toBe(65.9); // 蛋白理想体重
+    const checks = nutritionChecks({ ...REAL_NUTRITION_MISSING, icuHours: 240, route: "肠内",
+      weightKg: 110, dosingKg: dw.dosingKg, proteinKg: dw.proteinKg,
+      deliveredKcal24: 2000, deliveredProtein24: 100 });
+    const protein = checks.find((c) => c.label === "蛋白达标");
+    expect(protein?.level).toBe("ok"); // 100/(1.65×65.9)=92%，按实际体重则严重不足
+    expect(protein?.detail).toContain("蛋白计重体重 65.9 kg");
+    const qc = nutritionQcSummary([{ ...REAL_NUTRITION_MISSING, icuHours: 240, route: "肠内",
+      weightKg: 110, dosingKg: dw.dosingKg, proteinKg: dw.proteinKg, deliveredKcal24: 1900 }]);
+    expect(qc.attainment80Pct).toBe(100); // 按校正体重目标 2296 的 83%；按实际体重仅 63%
+    const rows = nutritionCalcRows({
+      sex: "男", weightKg: 110, heightCm: 170, icuDays: 10,
+      deliveredKcal24: 2000, deliveredProtein24: 100, days: [],
+      propofolMlH: 0, dextroseG24: 0, citrateMmol24: 0,
+      nrs: { age: null, bmi: null, weightLossPct3m: null, intakePctNormal: null, diseaseSeverity: null },
+      mnutric: { age: null, apache2: null, sofa: null, comorbidities: null, preIcuDays: null },
+      phosphateSeries: [],
+    });
+    expect(rows.find((r) => r.item === "蛋白目标（分期）")?.substitution).toContain("× 65.9 kg");
+    expect(rows.find((r) => r.item === "热量目标（分期）")?.substitution).toContain("× 83.5 kg");
+  });
+
+  it("2 无峰压为弹性分量下限估算并明示低估，有峰压用峰压", () => {
+    const lower = mechanicalPowerEstimate(20, 420, 26, 16);
+    expect(lower?.kind).toBe("elastic-lower-bound");
+    expect(lower?.label).toContain("下限");
+    expect(lower?.label).toContain("低估");
+    const full = mechanicalPowerEstimate(20, 420, 26, 16, 34);
+    expect(full?.kind).toBe("full");
+    expect(full!.value).toBeGreaterThan(lower!.value);
+    const base = {
+      sex: "男" as const, heightCm: 170, ventilated: true, vtMl: 420,
+      pplat: 26, peep: 10, fio2: 50, pao2: 90, pfRatio: 180, rr: 20,
+      sbt: { ventilated: true, ventHours: 96, fio2: 50, peep: 10, pfRatio: 180, rr: 20,
+        spo2: 94, map: 75, rass: -1, onVasopressor: false,
+        gcs: 14, temp: 37.5, hgb: 90, cough: "强" as const, secretions: "少" as const },
+      vapRecorded: null,
+    };
+    const noPeak = respiratoryCalcRows(base).find((r) => r.item.includes("机械功"));
+    expect(noPeak?.item).toContain("下限");
+    expect(noPeak?.result).toContain("低估");
+    expect(noPeak?.formula).toContain("不是完整机械功");
+    const withPeak = respiratoryCalcRows({ ...base, ppeak: 34 })
+      .find((r) => r.item.includes("机械功"));
+    expect(withPeak?.item).toBe("机械功估算");
+    expect(withPeak?.substitution).toContain("34 − 0.5×16");
+  });
+
+  it("3 再喂养单点未知、按 hour 排序、首值基线、未舍入分级", () => {
+    expect(refeedingCheck([{ hour: 0, value: 1.0 }]).level).toBe("unknown");
+    const rows = nutritionCalcRows({
+      sex: null, weightKg: null, heightCm: null, icuDays: null,
+      deliveredKcal24: null, deliveredProtein24: null, days: [],
+      propofolMlH: null, dextroseG24: null, citrateMmol24: null,
+      nrs: { age: null, bmi: null, weightLossPct3m: null, intakePctNormal: null, diseaseSeverity: null },
+      mnutric: { age: null, apache2: null, sofa: null, comorbidities: null, preIcuDays: null },
+      phosphateSeries: [{ hour: 0, value: 1.0 }],
+    });
+    const row = rows.find((r) => r.item === "再喂养磷下降");
+    expect(row?.result).toContain("未知");
+    expect(row?.result).not.toContain("下降 0%");
+    // 乱序输入按 hour 排序：首值 1.2 → 最新 0.8
+    const sorted = refeedingCheck([{ hour: 24, value: 0.8 }, { hour: 0, value: 1.2 }]);
+    expect(sorted.level).toBe("danger");
+    expect(sorted.detail).toContain("参照基线");
+    expect(sorted.detail).toContain("可能低估");
+    // 首值基线而非峰值：1.0→1.4→1.0 不误判下降
+    expect(refeedingCheck([{ hour: 0, value: 1.0 }, { hour: 12, value: 1.4 },
+      { hour: 24, value: 1.0 }]).level).toBe("ok");
+    // 未舍入分级：下降 30.4% 为重度（舍入 30% 会漏判）
+    expect(refeedingAssessment([{ hour: 0, value: 1.0 }, { hour: 24, value: 0.696 }])?.grade)
+      .toBe("重度下降");
+    expect(refeedingCheck([{ hour: 0, value: 0.8 }, { hour: 24, value: 1.0 }]).detail)
+      .toContain("上升");
+  });
+
+  it("4 累计缺口热量/蛋白分别按各自齐全日，缺失不按 0", () => {
+    const gap = cumulativeGap([
+      { day: 1, kcalTarget: 1000, kcalDelivered: 500, proteinTarget: 60, proteinDelivered: 30 },
+      { day: 2, kcalTarget: 1500, kcalDelivered: 1500, proteinTarget: 80, proteinDelivered: null },
+      { day: 3, kcalTarget: 1500, kcalDelivered: null, proteinTarget: 80, proteinDelivered: 80 },
+    ]);
+    expect(gap.kcalDays).toBe(2); expect(gap.proteinDays).toBe(2);
+    expect(gap.kcalDeficit).toBe(500); expect(gap.proteinDeficit).toBe(30);
+    const onlyProtein = cumulativeGap([
+      { day: 1, kcalTarget: null, kcalDelivered: null, proteinTarget: 60, proteinDelivered: 30 },
+    ]);
+    expect(onlyProtein.kcalDeficit).toBeNull();
+    expect(onlyProtein.proteinDeficit).toBe(30);
+    expect(onlyProtein.proteinDays).toBe(1);
+  });
+
+  it("5 身高缺失暂按实际体重待核实，口径表代入与结果一致", () => {
+    const dw = dosingWeight(70, null, "男");
+    expect(dw.dosingKg).toBe(70); expect(dw.proteinKg).toBe(70);
+    expect(dw.basis).toContain("暂按实际体重");
+    expect(dw.basis).toContain("待核实");
+    const rows = nutritionCalcRows({
+      sex: "男", weightKg: 70, heightCm: null, icuDays: 5,
+      deliveredKcal24: 1000, deliveredProtein24: 70, days: [],
+      propofolMlH: 0, dextroseG24: 0, citrateMmol24: 0,
+      nrs: { age: null, bmi: null, weightLossPct3m: null, intakePctNormal: null, diseaseSeverity: null },
+      mnutric: { age: null, apache2: null, sofa: null, comorbidities: null, preIcuDays: null },
+      phosphateSeries: [],
+    });
+    const dosingRow = rows.find((r) => r.item === "计重体重（BMI 分档）");
+    expect(dosingRow?.substitution).toContain("暂按实际体重 70 kg");
+    expect(dosingRow?.result).toContain("热量 70 kg、蛋白 70 kg");
+    expect(dosingRow?.result).toContain("待核实");
+    expect(rows.find((r) => r.item === "热量目标（分期）")?.substitution).toContain("待核实");
+    expect(rows.find((r) => r.item === "BMI")?.result).toBe("未知");
+  });
+
+  it("6 营养达标与总热量过度分别呈现，非营养缺失已超 110% 仍判过度", () => {
+    const base = { ...REAL_NUTRITION_MISSING, icuHours: 240, route: "肠内" as const,
+      weightKg: 60, deliveredProtein24: 90 }; // 热量目标 27.5×60=1650
+    const withNonNutri = nutritionChecks({ ...base, deliveredKcal24: 1400, nonNutriKcal: 500 });
+    expect(withNonNutri.find((c) => c.label === "热量达标")?.level).toBe("ok"); // 营养 84.8%
+    expect(withNonNutri.find((c) => c.label === "总热量过度")?.level).toBe("warn"); // 总 115.2%
+    const missingOver = nutritionChecks({ ...base, deliveredKcal24: 1900, nonNutriKcal: null });
+    expect(missingOver.find((c) => c.label === "总热量过度")?.level).toBe("warn");
+    expect(missingOver.find((c) => c.label === "总热量过度")?.detail).toContain("必然过度");
+    const missingOk = nutritionChecks({ ...base, deliveredKcal24: 1400, nonNutriKcal: null });
+    expect(missingOk.find((c) => c.label === "总热量过度")?.level).toBe("unknown");
+  });
+
+  it("7 BMI/达标/潮气量判定用未舍入值", () => {
+    expect(dosingWeight(86.58, 170, "男").dosingKg).toBe(86.58); // BMI 29.96 <30
+    expect(dosingWeight(86.82, 170, "男").dosingKg!).toBeLessThan(86.82); // BMI 30.04 ≥30
+    const base = { ...REAL_NUTRITION_MISSING, icuHours: 240, route: "肠内" as const,
+      weightKg: 60, deliveredProtein24: 90, nonNutriKcal: 0 };
+    const justUnder = nutritionChecks({ ...base, deliveredKcal24: 1313.4 }); // 79.6%
+    expect(justUnder.find((c) => c.label === "热量达标")?.level).toBe("warn");
+    expect(justUnder.find((c) => c.label === "热量达标")?.detail).toContain("79.6%");
+    const justOver = nutritionChecks({ ...base, deliveredKcal24: 1821.6 }); // 110.4%
+    expect(justOver.find((c) => c.label === "热量达标")?.level).toBe("warn");
+    expect(justOver.find((c) => c.label === "热量达标")?.detail).toContain("110.4%");
+  });
+
+  it("8 氧合指数柏林边界统一，代入与结果一致", () => {
+    expect(pfGrade(100)?.label).toBe("重度降低");
+    expect(pfGrade(100.1)?.label).toBe("中度降低");
+    expect(pfGrade(200)?.label).toBe("中度降低");
+    expect(pfGrade(300)?.label).toBe("轻度降低");
+    expect(pfGrade(300.1)?.level).toBe("ok");
+    expect(pfGrade(0)).toBeNull();
+    const base = {
+      sex: "男" as const, heightCm: 170, ventilated: true, vtMl: 530,
+      pplat: 24, peep: 8, fio2: 50, pao2: 90, rr: 20,
+      sbt: { ventilated: true, ventHours: 96, fio2: 50, peep: 8, pfRatio: 180, rr: 20,
+        spo2: 94, map: 75, rass: -1, onVasopressor: false,
+        gcs: 14, temp: 37.5, hgb: 90, cough: "强" as const, secretions: "少" as const },
+      vapRecorded: null,
+    };
+    const consistent = respiratoryCalcRows({ ...base, pfRatio: 182 });
+    expect(consistent.find((r) => r.item === "氧合指数")?.result).toContain("180 mmHg");
+    expect(consistent.find((r) => r.item === "氧合指数")?.substitution).toContain("以复算为准");
+    expect(consistent.find((r) => r.item === "潮气量（mL/kg PBW）")?.result).toContain("超过 8");
+    const inconsistent = respiratoryCalcRows({ ...base, pfRatio: 260 });
+    expect(inconsistent.find((r) => r.item === "氧合指数")?.result).toContain("260 mmHg");
+    expect(inconsistent.find((r) => r.item === "氧合指数")?.substitution).toContain("适配层");
+    const steps = respiratoryProcessSteps(
+      { ...base.sbt, pfRatio: 300 },
+      { age: 60, sex: "男", heightCm: 170, vtMl: 400, pplat: 24,
+        onNeuromuscularBlockade: false, sedationInterruptionToday: true,
+        cuffLeakTest: "通过", postExtubationSupport: null,
+        vapRecorded: null, fluidBalance24: 0 });
+    const pfCheck = steps[1].checks.find((c) => c.label === "氧合指数");
+    expect(pfCheck?.level).toBe("warn"); // 300 为轻度，与页面一致
+    expect(pfCheck?.detail).toContain("轻度降低");
+  });
+
+  it("9 异常输入判未知/数据异常，不出 Infinity/NaN/负值正常", () => {
+    expect(dosingWeight(0, 170).dosingKg).toBeNull();
+    expect(dosingWeight(-70, 170).dosingKg).toBeNull();
+    expect(dosingWeight(70, -170).basis).toContain("数据异常");
+    const bad = nutritionChecks({ ...REAL_NUTRITION_MISSING, icuHours: 240, route: "肠内",
+      weightKg: -60, deliveredKcal24: -100, deliveredProtein24: -5, glucose: -1 });
+    expect(bad.find((c) => c.label === "热量达标")?.level).toBe("unknown");
+    expect(bad.find((c) => c.label === "热量达标")?.detail).toContain("数据异常");
+    expect(bad.every((c) => !/Infinity|NaN/.test(c.detail))).toBe(true);
+    const sbtBase = { ventilated: true, ventHours: 72, fio2: 40, peep: 6, pfRatio: 220,
+      rr: 18, spo2: 96, map: 75, rass: -1, onVasopressor: false };
+    expect(sbtScreen({ ...sbtBase, fio2: 120 }).status).toBe("暂不适合");
+    expect(sbtScreen({ ...sbtBase, fio2: 10 }).checks[0].level).toBe("unknown");
+    expect(sbtScreen({ ...sbtBase, peep: -1 }).status).toBe("暂不适合");
+    expect(sbtScreen({ ...sbtBase, pfRatio: -5 }).status).toBe("待核实");
+    expect(mechanicalPower(20, 420, 10, -5)).toBeNull(); // 负驱动压
+    expect(mechanicalPower(0, 420, 26, 16)).toBeNull();
+    expect(mechanicalPowerEstimate(20, 420, 26, 16, 20)).toBeNull(); // 峰压<平台压
+    expect(nonNutritionalKcal({ propofolMlH: -1, dextroseG24: 0, citrateMmol24: 0 })).toBeNull();
+    expect(cumulativeGap([{ day: 1, kcalTarget: 1000, kcalDelivered: -500,
+      proteinTarget: 60, proteinDelivered: 30 }]).kcalDeficit).toBeNull();
+    const rows = respiratoryCalcRows({
+      sex: "男", heightCm: 170, ventilated: true, vtMl: 400,
+      pplat: 10, peep: 15, fio2: 120, pao2: 90, pfRatio: null, rr: 20,
+      sbt: { ...sbtBase, fio2: 120, gcs: 14, temp: 37.5, hgb: 90,
+        cough: "强", secretions: "少" },
+      vapRecorded: null,
+    });
+    expect(rows.find((r) => r.item === "驱动压")?.result).toContain("数据异常");
+    expect(rows.find((r) => r.item === "氧合指数")?.result).toBe("未知");
+    expect(rows.every((r) => !/Infinity|NaN/.test(r.result + r.substitution))).toBe(true);
   });
 });

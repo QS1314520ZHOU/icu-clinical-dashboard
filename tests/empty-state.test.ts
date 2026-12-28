@@ -107,7 +107,7 @@ describe("EmptyState 渲染", () => {
       status: {
         mode: "real", state: "unconfigured", label: "真实数据未配置",
         detail: "真实模式未配置 CLINICAL_API_BASE_URL，不回退演示数据",
-        backendConfigured: false, checkedAt: null,
+        backendConfigured: false, checkedAt: "2026-12-28T00:00:00.000Z",
       },
     }));
     expect(html).toContain("真实数据未配置");

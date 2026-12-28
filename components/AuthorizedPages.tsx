@@ -40,7 +40,8 @@ type Mode = "demo" | "real";
 
 interface PatientsResponse {
   hour: number; maxHour: number; time: string; asOf: string | null;
-  totalBeds: number; pendingAlerts: number;
+  /** 总床位上游未给为 null（未知）；total 为全量在院数（列表可能截断） */
+  totalBeds: number | null; pendingAlerts: number; total?: number;
   modelStatus: OverviewResult["modelStatus"];
   datasource: OverviewResult["datasource"];
   items: OverviewResult["items"];
@@ -139,11 +140,12 @@ export function OverviewPageClient() {
             pendingAlertCount: item.pendingAlertCount,
           })),
           overview.totalBeds,
+          overview.total ?? null,
         );
         const statItems = [
-          { label: "总床位", value: String(stats.totalBeds), tone: "" },
+          { label: "总床位", value: stats.totalBeds === null ? "未知" : String(stats.totalBeds), tone: "" },
           { label: "在院", value: String(stats.occupied), tone: "" },
-          { label: "空床", value: String(stats.emptyBeds), tone: "" },
+          { label: "空床", value: stats.emptyBeds === null ? "未知" : String(stats.emptyBeds), tone: "" },
           { label: "床位使用率", value: stats.usageRate === null ? "未知" : `${stats.usageRate}%`, tone: "" },
           { label: "高风险", value: String(stats.highRisk), tone: stats.highRisk > 0 ? "high" : "" },
           { label: "脓毒症预警", value: String(stats.sepsisAlerts), tone: stats.sepsisAlerts > 0 ? "warn" : "" },
@@ -201,7 +203,20 @@ export function OverviewPageClient() {
                 </span>
               </div>
             </div>
-            <OverviewBoard cards={cards} emptyBeds={stats.emptyBeds} demo={overview.datasource.mode === "demo"} />
+            {stats.truncated && (
+              <p className="mb-3 rounded-md border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-1.5 text-[13px] leading-6 text-[#92580a]">
+                在院共 {stats.occupied} 人，本页仅加载前 {stats.loadedCount} 人；
+                高风险、脓毒症预警、器官异常与医疗组分布按已加载患者统计，
+                未加载患者不在卡片中，请勿按全科结论处理。
+              </p>
+            )}
+            <OverviewBoard
+              cards={cards}
+              emptyBeds={stats.emptyBeds}
+              totalPatients={stats.occupied}
+              demo={overview.datasource.mode === "demo"}
+              onRefresh={() => state.retry()}
+            />
           </div>
         );
       }}
@@ -218,27 +233,43 @@ async function loadSelectedBundle(
   const overview = await hostFetchJson<PatientsResponse>(
     "/api/patients?size=100", { signal, grantToken });
   const mode = modeOf(overview.datasource);
-  // 深链指定患者不存在时明确标记，禁止静默换成第一位患者（防看错患者）
-  const patientNotFound = patientIdParam !== undefined
-    && !overview.items.some((i) => i.patient.id === patientIdParam)
-    ? patientIdParam : null;
-  const selectedItem = patientNotFound
-    ? null
-    : overview.items.find((i) => i.patient.id === patientIdParam)
-      ?? overview.items[0] ?? null;
-  const [detail, agent] = await Promise.all([
-    selectedItem
+  const inList = patientIdParam !== undefined
+    ? overview.items.find((i) => i.patient.id === patientIdParam) ?? null
+    : null;
+  // 深链患者不在前 100 条可能是列表截断而非不存在：按 id 直查详情确认，
+  // 只有直查 404 才报不存在；其他错误上抛，不误报、不静默换人。
+  let patientNotFound: string | null = null;
+  let detail: DetailResponse | null = null;
+  const detailId = patientIdParam ?? overview.items[0]?.patient.id ?? null;
+  const [loadedDetail, agent] = await Promise.all([
+    detailId
       ? hostFetchJson<DetailResponse>(
-        `/api/patients/${encodeURIComponent(selectedItem.patient.id)}`,
+        `/api/patients/${encodeURIComponent(detailId)}`,
         { signal, grantToken })
+        .catch((error: unknown) => {
+          if (patientIdParam !== undefined && !inList
+            && error instanceof HostDataError && error.status === 404) {
+            patientNotFound = patientIdParam;
+            return null;
+          }
+          throw error;
+        })
       : Promise.resolve(null),
     fetchAgent(signal, grantToken),
   ]);
+  detail = loadedDetail;
+  if (patientIdParam !== undefined && inList && !detail) {
+    patientNotFound = patientIdParam;
+  }
+  const selectedItem = patientNotFound ? null : inList;
   const workspace = detail ? workspaceOf(detail, mode) : null;
+  const listTotal = overview.total ?? overview.items.length;
   return {
     overview: overview as unknown as SelectedBundle["overview"],
     mode, selectedItem, detail, workspace, patientNotFound,
     agent, maxHour: overview.maxHour,
+    listTotal,
+    listTruncated: listTotal > overview.items.length,
   };
 }
 
@@ -369,6 +400,8 @@ export function PatientPageClient({
 
 interface AlertsData {
   alerts: Alert[];
+  /** 接口全量条数：初载 size=100 截断时明示 */
+  total: number;
   mode: Mode;
   asOfTime: string | null;
 }
@@ -380,7 +413,8 @@ export function AlertsPageClient({
     "alert:read", "alerts",
     async (signal, grantToken) => {
       const result = await hostFetchJson<{
-        alerts: Alert[]; datasource: OverviewResult["datasource"];
+        alerts: Alert[]; total?: number;
+        datasource: OverviewResult["datasource"];
       }>("/api/alerts?size=100", { signal, grantToken });
       // 截面时间取总览（需 page:read）；无该权限时退回当前时间，不阻断预警
       const asOfTime = await hostFetchJson<PatientsResponse>(
@@ -390,7 +424,11 @@ export function AlertsPageClient({
           if (error instanceof DOMException && error.name === "AbortError") throw error;
           return null;
         });
-      return { alerts: result.alerts, mode: modeOf(result.datasource), asOfTime };
+      return {
+        alerts: result.alerts,
+        total: result.total ?? result.alerts.length,
+        mode: modeOf(result.datasource), asOfTime,
+      };
     },
   );
   return (
@@ -400,6 +438,7 @@ export function AlertsPageClient({
         {(data) => (
           <AlertsBoard
             initial={data.alerts}
+            initialTotal={data.total}
             initialPatientId={initialPatientId}
             initialAlertId={initialAlertId}
             mode={data.mode}

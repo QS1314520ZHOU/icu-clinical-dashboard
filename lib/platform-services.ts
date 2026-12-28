@@ -10,6 +10,7 @@ import {
 } from "./quality-adapter";
 import { buildDepartmentStats, type DepartmentStats } from "./department-stats";
 import type { QualityTrendPoint } from "./quality-adapter";
+import { humanizeClinicalText, ruleVersionText } from "./display-text";
 
 export interface QualityLoadResult {
   mode: "demo" | "real";
@@ -102,8 +103,8 @@ export async function loadDepartment(): Promise<DepartmentLoadResult> {
     const summary = await demoQualitySummary();
     qualityTrend = summary.trend;
     qualityTrendLabel = "演示数据，非正式统计（DEMO 模拟趋势）";
-    qualityNote = `演示 ICU-05 完成率 ${summary.rate ?? "未知"}%（DEMO，非正式）；`
-      + "正式统计按严格口径（pending_review 不进分母），见质控页。";
+    qualityNote = `演示 ICU-05 完成率 ${summary.rate ?? "未知"}%（演示，非正式）；`
+      + "正式统计按严格口径（待人工审核不进分母），见质控页。";
   } else {
     const quality = await loadQuality();
     if (quality.summary) {
@@ -112,10 +113,11 @@ export async function loadDepartment(): Promise<DepartmentLoadResult> {
       qualityNote = (quality.summary.rateSuppressed
         ? "ICU-05 完成率因严格口径分项不足暂不展示；"
         : `ICU-05 严格口径完成率 ${quality.summary.rate ?? "不可评估"}%；`)
-        + `规则版本 ${quality.summary.ruleVersion ?? "未知"}，详见质控页。`;
+        + `${ruleVersionText(quality.summary.ruleVersion)}，详见质控页。`;
     } else {
       qualityTrendLabel = "质控规则源未接通";
-      qualityNote = `${quality.unavailableReason ?? "质控未接通"}不回退演示数据。`;
+      qualityNote = `${humanizeClinicalText(
+        quality.unavailableReason, "质控规则源未接通")}，不回退演示数据。`;
     }
   }
 

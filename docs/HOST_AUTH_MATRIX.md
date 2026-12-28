@@ -22,11 +22,15 @@
   科室聚合接口（质控/科室/数据质量）拒绝。
 - stay 限定授权：只许该住院记录；未传 `stay` 时强制落到授权 stay；
   加载后复核实际 stay；不透出其他住院记录元数据。
+- `agent:use` 仅表示可使用 AI 问答/草稿生成功能（`/api/agent` POST、
+  `/api/ai/features` POST）：不含质控查看（质控数据另需
+  `quality:read`），不扩大科室/患者/stay 范围，不含医嘱、处置或
+  数据写权限；AI 草稿恒待人工审核。
 - DEMO 模式用明确标识的模拟宿主预设（全权限/预警处置/只读/
   质控查看/其他科室/会话过期）；真实模式忽略模拟预设，不回退 DEMO。
 - 错误响应中文，不回显令牌与校验地址。
 
-## 接口矩阵（app/api 全部 17 个路由）
+## 接口矩阵（app/api 全部 19 个路由）
 
 | 路由 | 方法 | 分类 | 所需权限 | 范围校验 |
 |---|---|---|---|---|
@@ -44,7 +48,8 @@
 | `/api/data-quality` | GET | 受保护只读 | `page:read` | 科室聚合；患者限定授权拒绝 |
 | `/api/realtime/stream` | GET | 受保护只读（真实未接通） | `page:read` | 科室；未授权不建流。真实推送接入时同样先授权；EventSource 无法带请求头，须改 fetch 流或宿主会话凭据，令牌禁止进 URL |
 | `/api/agent` | GET | 公开状态 | — | AI Provider 状态，不含患者数据 |
-| `/api/agent` | POST | 受保护写 | `agent:use` | 科室 + 患者/stay 范围；授权含 stayId 时服务端确认 patientId↔stayId 对应，Provider 只用已验证 stayId；mutation token 配置时叠加 |
+| `/api/agent` | POST | 受保护写 | `agent:use` | 科室 + 患者/stay 范围；授权含 stayId 时服务端确认 patientId↔stayId 对应，只用已验证 stay 服务端组装脱敏上下文（前端 context 自由文本不喂模型，问题先清洗电话/身份证/住院号）；输出过数字/剂量/处置/确诊/标识校验，不合格拒绝明示；旧 `AGENT_API_BASE_URL` 公网默认拒绝（`AI_ALLOW_EXTERNAL_ENDPOINT` 才放行）且不发送 patientId/stayId 原始标识；mutation token 配置时叠加 |
+| `/api/ai/features` | POST | 受保护写 | `agent:use`（质控数据另需 `quality:read`） | 科室；聚合类（dept-report/quality-attribution/nl-query/全科巡查/相似病例）患者或 stay 限定授权均拒绝（stay-only 不旁路）；患者类/alert-explain 做患者/stay 范围 + 对应校验，已验证 stayId 回写后执行防串住院；quality-attribution、含质控的 dept-report、nl-query 质控意图（完成率/Bundle 未完成，含模型分类命中）要求 `quality:read`；事实服务端组装脱敏，不接受前端 context；mutation token 配置时叠加 |
 | `/api/datasource` | GET | 公开状态 | — | 模式/连接/联调状态，不含患者数据与地址密钥 |
 | `/api/health` | GET | 公开状态 | — | 部署配置完整性自检，只报配置项名与状态，不含患者数据、地址与令牌；配置不完整 503 |
 | `/api/host/session` | GET | 公开状态 | — | 调用方自身授权上下文状态，不回显令牌；真实模式带令牌时服务端验证 |

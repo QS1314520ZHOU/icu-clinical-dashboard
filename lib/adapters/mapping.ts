@@ -19,7 +19,7 @@ import {
 } from "../identity";
 import { cleanGroupLabel, isDirtyDeptCode } from "../dept-code";
 import {
-  METRICS, emptyDataQuality,
+  METRICS, emptyDataQuality, interventionLabel,
   type Alert, type BackendAssessment, type CardTag, type DataQuality,
   type Intervention, type InterventionType, type MetricCode, type ModelStatus,
   type Observation,
@@ -37,6 +37,11 @@ export interface MappingOptions {
 function asArray(value: unknown, field: string): Json[] {
   if (!Array.isArray(value)) throw new Error(`后端响应字段 ${field} 不是数组`);
   return value as Json[];
+}
+/** 总床位：上游未给/非正数即未知 null，禁止以在院人数充当 */
+function validTotalBeds(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) && value > 0
+    ? Math.floor(value) : null;
 }
 function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -456,7 +461,7 @@ export function mapClinicalDataset(
     const endTime = validTime(iv.endTime);
     interventions.push({
       id: `${stay.id}-iv${i + 1}`, stayId: stay.id, type,
-      label: str(iv.label) ?? type,
+      label: interventionLabel({ type, label: str(iv.label) }),
       startHour: hourForTime(stay.admitTime, startTime),
       endHour: endTime ? hourForTime(stay.admitTime, endTime) : null,
       dose: doseOf(iv, quality), doseUnit: str(iv.doseUnit), note: str(iv.note) ?? "",
@@ -466,7 +471,8 @@ export function mapClinicalDataset(
   return {
     patients, stays, observations: finalizeObservations(rawObs, quality),
     interventions,
-    totalBeds: num(root.totalBeds) ?? stays.filter((s) => !s.dischargeTime).length,
+    // 上游未给总床位即未知（null），禁止以在院人数充当（空床/使用率随之未知）
+    totalBeds: validTotalBeds(num(root.totalBeds)),
     anchorTime: null,
     vasoKnown: root.vasoKnown === true,
     ventilationKnown: root.ventilationKnown === true,
@@ -561,7 +567,7 @@ export function mapPatientCardDashboard(
 
   return {
     patients, stays, observations: [], interventions: [],
-    totalBeds: totalBeds ?? stays.filter((s) => !s.dischargeTime).length,
+    totalBeds: validTotalBeds(totalBeds ?? null),
     anchorTime: null, vasoKnown: false, ventilationKnown: false,
     dataQuality: quality,
     externalIdByPatientId: new Map(
@@ -680,7 +686,8 @@ export function mapSepsisJavaDataset(
   return {
     patients, stays, observations: finalizeObservations(rawObs, quality),
     interventions: [],
-    totalBeds: stays.filter((s) => !s.dischargeTime).length,
+    // Java 后端患者列表不带总床位：未知，不以在院人数充当
+    totalBeds: null,
     anchorTime: null,
     vasoKnown: false, ventilationKnown: false,
     dataQuality: quality,

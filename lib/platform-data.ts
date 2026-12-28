@@ -43,6 +43,9 @@ export async function loadSelected(patientIdParam?: string) {
     overview, mode, selectedItem, detail, workspace, patientNotFound,
     agent: agentStatus(),
     maxHour: overview.maxHour,
+    // 服务端装配为全量列表；客户端 size=100 装配时按接口 total 标注截断
+    listTotal: overview.items.length,
+    listTruncated: false,
   };
 }
 

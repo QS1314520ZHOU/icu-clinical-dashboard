@@ -10,7 +10,9 @@ import Link from "next/link";
 import { useState } from "react";
 import { K01_CONFLICT_NOTICE, type QualitySummary } from "@/lib/quality-adapter";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
-import { numText as displayNum } from "@/lib/display-text";
+import {
+  humanizeClinicalText, numText as displayNum, ruleVersionText,
+} from "@/lib/display-text";
 import EmptyState from "./EmptyState";
 import { humanizeErrorText } from "@/lib/empty-state";
 
@@ -44,8 +46,9 @@ export default function QualityBoard({
       </div>
     </div>
   );
-  // 演示派生后缀是注释小字，页眉已有演示标记，展示时去掉
-  const clean = (text: string) => text.replace(/（DEMO[^）]*）/g, "").trim();
+  // 上游原文人话化：状态码/字段名/环境变量名不直出（pending_review→待人工审核等）
+  const clean = (text: string) => humanizeClinicalText(
+    text.replace(/（DEMO[^）]*）/g, ""), "相关问题待核对");
   const numText = displayNum;
 
   const patients = (summary?.patients ?? []).filter((p) => {
@@ -70,7 +73,7 @@ export default function QualityBoard({
           {demo && <span className="tag-demo">演示数据，非正式统计</span>}
           {summary && (
             <span className="ml-auto text-[12px] text-host-muted">
-              规则版本：{summary.ruleVersion?.replace(/DEMO/g, "演示") ?? "未知"} · 周期：{summary.periodLabel}
+              {ruleVersionText(summary.ruleVersion)} · 周期：{humanizeClinicalText(summary.periodLabel, "统计周期未返回")}
             </span>
           )}
         </div>
@@ -132,7 +135,7 @@ export default function QualityBoard({
             </div>
             {summary.dataQualityIssues.length > 0 && (
               <p className="px-4 pb-3 text-[13px] text-risk-warn">
-                数据质量问题：{summary.dataQualityIssues.join("；")}
+                数据质量问题：{summary.dataQualityIssues.map((issue) => clean(issue)).join("；")}
               </p>
             )}
             {summary.missingFields.length > 0 && (

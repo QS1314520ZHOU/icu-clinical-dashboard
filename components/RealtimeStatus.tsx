@@ -12,6 +12,7 @@ import {
 } from "@/lib/realtime";
 import { useHostAuthorization } from "./HostBridge";
 import { authFingerprint, canLoadHostData } from "@/lib/host-data";
+import { dateTimeText } from "@/lib/display-text";
 
 type ConnectionState =
   | "connecting" | "connected" | "reconnecting" | "unavailable";
@@ -94,7 +95,7 @@ export default function RealtimeStatus({
         : state === "reconnecting" ? "推送重连中"
           : state === "connecting" ? "推送连接中" : "推送已断开";
   const title = lastEvent
-    ? `最近事件：${REALTIME_EVENT_LABEL[lastEvent.type]} ${lastEvent.occurredAt}`
+    ? `最近事件：${REALTIME_EVENT_LABEL[lastEvent.type]} ${dateTimeText(lastEvent.occurredAt)}`
     : mode === "demo" ? `演示模拟${label}` : label;
   return (
     <span

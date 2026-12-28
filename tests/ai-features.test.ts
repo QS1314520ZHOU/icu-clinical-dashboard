@@ -129,7 +129,17 @@ describe("LLM Provider 配置矩阵", () => {
     expect(getAiProvider().status()).toMatchObject({ state: "unconfigured" });
     expect(getAiProvider().status().detail).toContain("AI_MODEL");
 
+    // 旧 AGENT 路径公网默认拒绝，批准或内网才放行
     stubAiEnv({ AGENT_API_BASE_URL: "https://agent.example" });
+    expect(getAiProvider().kind).toBe("unconfigured");
+    expect(getAiProvider().status().detail)
+      .toContain("AI_ALLOW_EXTERNAL_ENDPOINT=true");
+    stubAiEnv({
+      AGENT_API_BASE_URL: "https://agent.example",
+      AI_ALLOW_EXTERNAL_ENDPOINT: "true",
+    });
+    expect(getAiProvider().kind).toBe("http");
+    stubAiEnv({ AGENT_API_BASE_URL: "http://192.168.1.20:8000" });
     expect(getAiProvider().kind).toBe("http");
     stubAiEnv();
     expect(getAiProvider().status().label).toContain("未开通");

@@ -10,7 +10,10 @@
  * - 回放控制与截面联动在组件层：游标时刻的评分/生命体征取
  *   scoreHistory 与 series 中不晚于游标的最近点，不用未来数据。
  */
-import { METRICS, type Alert, type Intervention, type MetricCode } from "./types";
+import {
+  METRICS, interventionLabel,
+  type Alert, type Intervention, type MetricCode,
+} from "./types";
 import {
   abnormalEvents, type ExamResult, type Medication,
 } from "./workspace-data";
@@ -96,7 +99,7 @@ export function buildTimelineEvents(input: TimelineInput): TimelineEvent[] {
       id: `iv-${iv.id}`,
       category,
       hour: iv.startHour,
-      title: iv.label,
+      title: interventionLabel(iv),
       detail: [
         iv.dose !== null ? `${iv.dose} ${iv.doseUnit ?? ""}`.trim() : null,
         iv.note || null,
@@ -112,7 +115,7 @@ export function buildTimelineEvents(input: TimelineInput): TimelineEvent[] {
         id: `iv-end-${iv.id}`,
         category,
         hour: iv.endHour,
-        title: `${iv.label} 停用/结束`,
+        title: `${interventionLabel(iv)} 停用/结束`,
         detail: iv.note || "干预结束记录",
         source: demo ? "种子干预记录（DEMO）" : "适配层干预记录",
         severity: "info",

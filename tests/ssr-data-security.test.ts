@@ -187,7 +187,7 @@ describe("5/6/7 过期撤销清数据、旧请求不回写、科室切换无残�
         status: "ready", data: { name: "王建国" }, error: null,
         fingerprint: "a", deniedReason: "",
       },
-      children: (d: { name: string }) => createElement("div", null, d.name),
+      children: (d: unknown) => createElement("div", null, (d as { name: string }).name),
     }));
     expect(ready).toContain("王建国");
     const waiting = renderToString(createElement(AuthorizedGate, {
@@ -195,7 +195,7 @@ describe("5/6/7 过期撤销清数据、旧请求不回写、科室切换无残�
         status: "waiting", data: null, error: null,
         fingerprint: "b", deniedReason: "宿主会话已过期，患者数据已清空",
       },
-      children: (d: { name: string }) => createElement("div", null, d.name),
+      children: (d: unknown) => createElement("div", null, (d as { name: string }).name),
     }));
     expect(waiting).not.toContain("王建国");
     expect(waiting).toContain("已清空");
@@ -280,7 +280,7 @@ const router = vi.fn(async (url: string, init?: RequestInit) => {
 
 const req = (path: string, token?: string, init: RequestInit = {}) =>
   new NextRequest(`http://x${path}`, {
-    ...init,
+    ...init, signal: init.signal ?? undefined,
     headers: {
       ...(token ? { "x-host-grant-token": token } : {}),
       ...(init.headers as Record<string, string> | undefined),
@@ -299,6 +299,7 @@ function stubRealMode() {
   vi.stubEnv("DASHBOARD_MUTATION_TOKEN", "");
   vi.stubEnv("MONGODB_URI", "");
   vi.stubEnv("AGENT_API_BASE_URL", "https://ai.example");
+  vi.stubEnv("AI_ALLOW_EXTERNAL_ENDPOINT", "true");
   vi.stubEnv("AI_DEMO_PROVIDER", "");
 }
 
@@ -362,7 +363,7 @@ describe("4/8/9/10/12 真实模式授权后加载与范围（模拟宿主校验�
       .toEqual([patientA]);
   });
 
-  it("9/10 stay-only 授权不能经 Agent 绕过，Provider 只收已验证 stayId", async () => {
+  it("9/10 stay-only 授权不能经 Agent 绕过，Provider 不收原始标识", async () => {
     const { patientA, patientB, stayA, otherStayA, stayB } = await discoverIds();
     grants.set("stay-token", {
       permissions: ALL_PERMISSIONS, deptCodes: ["ICU"], stayId: stayA,
@@ -371,12 +372,16 @@ describe("4/8/9/10/12 真实模式授权后加载与范围（模拟宿主校验�
       "/api/agent", "stay-token",
       { method: "POST", body: JSON.stringify(body) },
     ));
-    // 正确患者 + 授权 stay：放行，Provider 收到已验证 stayId
+    // 正确患者 + 授权 stay：放行；旧 Agent 服务只收脱敏问题与
+    // 服务端组装上下文，不收 patientId/stayId 原始标识
     const ok = await ask({ patientId: patientA, question: "概况" });
     expect(ok.status).toBe(200);
     expect(aiCalls).toHaveLength(1);
-    expect(aiCalls[0].stayId).toBe(stayA);
-    expect(aiCalls[0].patientId).toBe(patientA);
+    expect(aiCalls[0].stayId).toBeUndefined();
+    expect(aiCalls[0].patientId).toBeUndefined();
+    expect(JSON.stringify(aiCalls[0])).not.toContain(stayA);
+    expect(JSON.stringify(aiCalls[0])).not.toContain(patientA);
+    expect(aiCalls[0].context).toBeTruthy();
     // 其他患者冒用授权 stay：对应关系不成立，拒绝且不调用 Provider
     const wrongPatient = await ask({ patientId: patientB, question: "概况" });
     expect(wrongPatient.status).toBe(403);
@@ -404,7 +409,8 @@ describe("4/8/9/10/12 真实模式授权后加载与范围（模拟宿主校验�
       patientId: patientB, stayId: stayB, question: "概况",
     });
     expect(ok.status).toBe(200);
-    expect(aiCalls[0].stayId).toBe(stayB);
+    expect(aiCalls[0].stayId).toBeUndefined();
+    expect(JSON.stringify(aiCalls[0])).not.toContain(stayB);
   });
 
   it("12 REAL 模式无令牌不回退 DEMO 数据", async () => {

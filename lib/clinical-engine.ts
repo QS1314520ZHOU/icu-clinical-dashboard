@@ -33,7 +33,8 @@ export interface ClinicalDataset {
   stays: IcuStay[];
   observations: Observation[];
   interventions: Intervention[];
-  totalBeds: number;
+  /** 总床位：上游未给为 null（未知），空床/使用率随之未知，不以在院人数充当 */
+  totalBeds: number | null;
   /** hour=0 对应时刻（演示锚点）；真实数据用各 stay 入科时刻时置 null */
   anchorTime: string | null;
   /** 数据源是否提供完整血管活性药记录；false 时剂量按未知处理 */

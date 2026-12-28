@@ -21,6 +21,7 @@ import {
 } from "@/lib/workspace-data";
 import { findInfectionEpisodes } from "@/lib/infection";
 import { METRICS } from "@/lib/types";
+import { assessmentLevelText, ruleVersionText } from "@/lib/display-text";
 import AntibioticPanel from "./AntibioticPanel";
 import { AiDraftBlock } from "./AiFeaturesPanel";
 
@@ -196,8 +197,9 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
             <div className="border border-[#c4e2d0] bg-[#e9f5ee] px-3 py-2">
               Java 后端评估（权威）：{detail.backendAssessment.sepsis === true ? "需复核"
                 : detail.backendAssessment.sepsis === false ? "未触发" : "数据不足/不可用"}
-              {detail.backendAssessment.level ? `（${detail.backendAssessment.level}）` : ""}
-              {" · "}规则 {detail.backendAssessment.ruleVersion ?? "未知"}
+              {assessmentLevelText(detail.backendAssessment.level)
+                ? `（${assessmentLevelText(detail.backendAssessment.level)}）` : ""}
+              {" · "}{ruleVersionText(detail.backendAssessment.ruleVersion)}
               {" · "}{formatDateTime(detail.backendAssessment.assessedAt)}
               {detail.backendAssessment.bundle
                 ? ` · ICU-05 Bundle：${icu05StatusLabel(detail.backendAssessment.bundle.status)}` : ""}

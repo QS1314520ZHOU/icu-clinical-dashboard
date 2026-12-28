@@ -63,8 +63,17 @@ const TAG_STYLE: Record<CardTag["level"], string> = {
 };
 
 export default function OverviewBoard({
-  cards, emptyBeds = 0, demo = false,
-}: { cards: OverviewCard[]; emptyBeds?: number; demo?: boolean }) {
+  cards, emptyBeds = 0, totalPatients, demo = false, onRefresh,
+}: {
+  cards: OverviewCard[];
+  /** 空床未知为 null：不画空床卡、不按 0 处理 */
+  emptyBeds?: number | null;
+  /** 全量在院数（列表截断时 > cards.length） */
+  totalPatients?: number;
+  demo?: boolean;
+  /** 真重拉授权数据（递增加载代次）；未传时退回路由刷新 */
+  onRefresh?: () => void;
+}) {
   const router = useRouter();
   const [riskFilter, setRiskFilter] = useState<string>("all");
   const [groupFilter, setGroupFilter] = useState<string>("all");
@@ -128,10 +137,18 @@ export default function OverviewBoard({
             <option value="los">按入科天数</option>
           </select>
         </label>
-        <button type="button" onClick={() => router.refresh()} className="btn btn-quiet">
+        <button
+          type="button"
+          onClick={() => (onRefresh ? onRefresh() : router.refresh())}
+          className="btn btn-quiet"
+        >
           刷新
         </button>
-        <span className="ml-auto text-[12px] text-host-muted">显示 {visible.length} / {cards.length} 床</span>
+        <span className="ml-auto text-[12px] text-host-muted">
+          显示 {visible.length} / {cards.length} 床
+          {totalPatients !== undefined && totalPatients > cards.length
+            ? `（在院共 ${totalPatients} 人，列表已截断）` : ""}
+        </span>
       </div>
 
       <DeptHandoverList
@@ -199,7 +216,8 @@ export default function OverviewBoard({
           );
         })}
 
-        {!filtering && Array.from({ length: emptyBeds }, (_, i) => (
+        {!filtering && emptyBeds !== null && emptyBeds !== undefined
+          && Array.from({ length: emptyBeds }, (_, i) => (
           <article
             key={`empty-${i}`}
             className="flex min-h-[132px] items-center justify-center rounded-lg border border-dashed border-[#ccd9ea] bg-[#f7fafd] text-[14px] text-host-muted"
@@ -208,7 +226,7 @@ export default function OverviewBoard({
           </article>
         ))}
       </div>
-      {visible.length === 0 && (filtering || emptyBeds === 0) && (filtering ? (
+      {visible.length === 0 && (filtering || !emptyBeds) && (filtering ? (
         <EmptyState
           kind="empty"
           title="筛选后暂无患者"
