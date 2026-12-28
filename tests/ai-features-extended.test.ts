@@ -159,3 +159,25 @@ describe("AI 新增三项路由授权", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("营养/呼吸 AI 六项（DEMO 模板）", () => {
+  const cases = [
+    ["nutrition-gap", "达标差距分析草稿"],
+    ["nutrition-intolerance", "喂养不耐受原因汇总草稿"],
+    ["nutrition-refeeding", "再喂养风险提示草稿"],
+    ["respiratory-weaning", "脱机就绪度解读草稿"],
+    ["respiratory-oxygenation", "氧合恶化归因草稿"],
+    ["respiratory-vap", "VAP 风险核查清单草稿"],
+  ] as const;
+  for (const [feature, title] of cases) {
+    it(`${feature}：草稿待审核、中文人话、不下医嘱`, async () => {
+      vi.stubEnv("DATA_MODE", "demo");
+      const result = await runAiFeature({ feature, patientId: "p01" }, demoDeps);
+      expect(result.mode).toBe("template");
+      expect(result.requiresReview).toBe(true);
+      expect(result.draft).toContain(title);
+      expect(result.draft).toContain("待人工审核");
+      expect(result.draft).not.toMatch(/pending_review|patientId|stayId/);
+    });
+  }
+});

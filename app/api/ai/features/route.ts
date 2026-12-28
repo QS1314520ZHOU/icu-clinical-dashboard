@@ -42,6 +42,8 @@ const PATIENT_FEATURES: AiFeature[] = [
   "lab-interpretation", "transfer-summary", "family-communication",
   "antibiotic-timeliness", "change-attribution", "similar-cases",
   "nutrition-summary", "respiratory-summary",
+  "nutrition-gap", "nutrition-intolerance", "nutrition-refeeding",
+  "respiratory-weaning", "respiratory-oxygenation", "respiratory-vap",
 ];
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;

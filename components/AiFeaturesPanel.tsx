@@ -36,7 +36,9 @@ type FeatureCode =
   | "change-attribution"
   | "similar-cases"
   | "nutrition-summary"
-  | "respiratory-summary";
+  | "respiratory-summary"
+  | "nutrition-gap" | "nutrition-intolerance" | "nutrition-refeeding"
+  | "respiratory-weaning" | "respiratory-oxygenation" | "respiratory-vap";
 
 interface FeatureResult {
   mode: "llm" | "template";
@@ -300,7 +302,9 @@ export function AiDraftBlock({
 }: {
   feature: "patient-summary" | "handover-draft" | "rounds-points" | "lab-interpretation"
     | "antibiotic-timeliness" | "change-attribution" | "similar-cases"
-    | "nutrition-summary" | "respiratory-summary";
+    | "nutrition-summary" | "respiratory-summary"
+    | "nutrition-gap" | "nutrition-intolerance" | "nutrition-refeeding"
+    | "respiratory-weaning" | "respiratory-oxygenation" | "respiratory-vap";
   title: string;
   patientId: string;
   stayId?: string;

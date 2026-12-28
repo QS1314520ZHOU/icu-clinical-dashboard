@@ -218,6 +218,9 @@ const LAB_DEFS: LabDef[] = [
   { code: "alt", label: "谷丙转氨酶", category: "肝功能", unit: "U/L", ref: [9, 50], decimals: 0, normal: 28, sick: 186, driver: "liver", link: "SOFA 肝项关联" },
   { code: "ast", label: "谷草转氨酶", category: "肝功能", unit: "U/L", ref: [15, 40], decimals: 0, normal: 26, sick: 224, driver: "liver" },
   { code: "alb", label: "白蛋白", category: "肝功能", unit: "g/L", ref: [40, 55], decimals: 0, normal: 42, sick: 26, driver: "general" },
+  { code: "prealb", label: "前白蛋白", category: "肝功能", unit: "mg/L", ref: [200, 400], decimals: 0, normal: 280, sick: 105, driver: "general" },
+  { code: "glu", label: "血糖", category: "电解质", unit: "mmol/L", ref: [3.9, 6.1], decimals: 1, normal: 5.8, sick: 13.5, driver: "infection" },
+  { code: "phos", label: "血磷", category: "电解质", unit: "mmol/L", ref: [0.85, 1.51], decimals: 2, normal: 1.1, sick: 0.55, driver: "general" },
   { code: "urea", label: "尿素", category: "肾功能", unit: "mmol/L", ref: [3.1, 8.0], decimals: 1, normal: 5.2, sick: 24.6, driver: "renal", link: "SOFA 肾项关联" },
   { code: "egfr", label: "估算肾小球滤过率", category: "肾功能", unit: "mL/min/1.73m²", ref: [90, 120], decimals: 0, normal: 96, sick: 18, driver: "renal" },
   { code: "ua", label: "尿酸", category: "肾功能", unit: "µmol/L", ref: [155, 357], decimals: 0, normal: 286, sick: 612, driver: "renal" },
@@ -275,7 +278,7 @@ function buildLabs(input: WorkspaceInput): LabItem[] {
       const jitter = Math.sin(seed % 17 + hour * 1.7 + def.code.length)
         * Math.abs(def.sick - def.normal) * 0.025;
       const raw = def.normal + (def.sick - def.normal) * sev + jitter;
-      return { hour, value: Number(Math.max(0, raw).toFixed(def.decimals)) };
+      return { hour, value: Number((def.code === "be" ? raw : Math.max(0, raw)).toFixed(def.decimals)) };
     });
     labs.push({
       code: def.code, label: def.label, category: def.category,
