@@ -33,6 +33,8 @@ const ALLOWED_FIELDS = [
 
 const AGGREGATE_FEATURES: AiFeature[] = [
   "dept-report", "quality-attribution", "nl-query",
+  // 全科巡查聚合全科患者，患者限定授权拒绝
+  "nutrition-patrol", "respiratory-patrol",
   // 相似病例聚合其他患者统计，患者限定授权拒绝（只聚合不露标识）
   "similar-cases",
 ];
@@ -44,6 +46,14 @@ const PATIENT_FEATURES: AiFeature[] = [
   "nutrition-summary", "respiratory-summary",
   "nutrition-gap", "nutrition-intolerance", "nutrition-refeeding",
   "respiratory-weaning", "respiratory-oxygenation", "respiratory-vap",
+  "nutrition-comprehensive", "nutrition-plan", "nutrition-glucose",
+  "nutrition-special", "nutrition-interruption", "nutrition-transition",
+  "nutrition-rounds", "nutrition-todo", "nutrition-query",
+  "nutrition-handover", "nutrition-anomaly",
+  "respiratory-comprehensive", "respiratory-vent-check",
+  "respiratory-extubation", "respiratory-daily-screen",
+  "respiratory-sedation", "respiratory-secretion", "respiratory-todo",
+  "respiratory-query", "respiratory-handover", "respiratory-anomaly",
 ];
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -122,8 +132,9 @@ function parseBody(body: unknown): AiFeatureRequest | NextResponse {
   if (aiFeature === "alert-explain" && !alertId) {
     return badRequest("alert-explain 须提供 alertId");
   }
-  if (aiFeature === "nl-query" && !question) {
-    return badRequest("nl-query 须提供 question");
+  if (["nl-query", "nutrition-query", "respiratory-query"].includes(aiFeature)
+    && !question) {
+    return badRequest(`${aiFeature} 须提供 question`);
   }
   return { feature: aiFeature, patientId, stayId, alertId, reportType, question, period };
 }

@@ -26,11 +26,16 @@ import type { QualitySummary } from "./quality-adapter";
 import { METRICS, RISK_LABEL, type Alert, type MetricCode } from "./types";
 import { antibioticTimeliness } from "./antibiotic-timeliness";
 import {
-  airwayChecks, demoAirway, demoNutrition, demoNutritionDetail, demoVapRecorded,
-  cumulativeGap, extubationRiskChecks, nonNutritionalKcal, nrs2002,
-  nutritionChecks, pnDecisionCheck, proneCheck, refeedingCheck,
-  sbtFullChecks, sbtScreen, vapChecks,
+  airwayChecks, demoAirway, demoHeightCm, demoNutrition, demoNutritionDetail,
+  demoRespExtras, demoVapRecorded, demoVentSeries,
+  cumulativeGap, dosingWeight, enReadinessChecks, extubationRiskChecks,
+  idealBodyWeightDevine, intolerancePathwayChecks, mechanicalPower,
+  mnutricScore, nonNutritionalKcal, nrs2002, nutritionChecks,
+  nutritionTargets, pnDecisionCheck, proneCheck, refeedingCheck,
+  refeedingRiskCheck, respiratoryProcessSteps, sbtFullChecks, sbtScreen,
+  specialPopulationChecks, vapChecks,
   REAL_AIRWAY_MISSING, REAL_NUTRITION_MISSING,
+  type RuleCheck,
 } from "./nutrition-respiratory";
 import { buildWorkspace } from "./workspace-data";
 
@@ -43,6 +48,19 @@ export const AI_FEATURES = [
   "nutrition-summary", "respiratory-summary",
   "nutrition-gap", "nutrition-intolerance", "nutrition-refeeding",
   "respiratory-weaning", "respiratory-oxygenation", "respiratory-vap",
+  // 营养 AI 深化（综合评估/方案/血糖/特殊人群/中断预防/过渡/查房/
+  // 待办/模块提问/全科巡查/交班段/异常提示）
+  "nutrition-comprehensive", "nutrition-plan", "nutrition-glucose",
+  "nutrition-special", "nutrition-interruption", "nutrition-transition",
+  "nutrition-rounds", "nutrition-todo", "nutrition-query",
+  "nutrition-patrol", "nutrition-handover", "nutrition-anomaly",
+  // 呼吸 AI 深化（综合评估/参数核查/拔管后/每日筛查/镇静协同/
+  // 分泌物感染/待办/模块提问/全科巡查/交班段/异常提示）
+  "respiratory-comprehensive", "respiratory-vent-check",
+  "respiratory-extubation", "respiratory-daily-screen",
+  "respiratory-sedation", "respiratory-secretion", "respiratory-todo",
+  "respiratory-query", "respiratory-patrol", "respiratory-handover",
+  "respiratory-anomaly",
 ] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
@@ -1453,164 +1471,541 @@ async function assembleAntibioticTimeliness(
 }
 
 
-async function assembleNutritionSummary(
-  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
-  demo: boolean,
-): Promise<AssembledFacts> {
-  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
-  const input = demo
-    ? demoNutrition(ctx.detail.patient.id, ctx.detail.snapshot.hour)
-    : REAL_NUTRITION_MISSING;
-  const checks = nutritionChecks(input);
-  const det = demo
-    ? demoNutritionDetail(ctx.detail.patient.id, ctx.detail.snapshot.hour, ctx.detail.patient.age)
-    : null;
-  const nrs = det ? nrs2002(det.nrs) : null;
-  return finishPatientDraft(ctx, "营养评估摘要草稿", [
+/* ---------- 营养 / 呼吸 AI（ICU 场景，按临床工作流组织） ----------
+ * 场景：查房前准备 / 床旁决策核查 / 交班 / 质控复盘。
+ * 依据与取舍见 docs/NUTRITION_RESPIRATORY_AI_RESEARCH.md：
+ * 预测模型（不耐受/脱机/拔管）外部与前瞻验证不足，不做概率包装；
+ * 只做规则核查汇总 + 时间线归因线索 + 待核查清单，草稿人工确认。
+ * 人机不同步（波形）、肌肉量（CT/超声）、胃管位置影像无数据源，不做。
+ */
+
+const LEVEL_CN: Record<RuleCheck["level"], string> = {
+  ok: "正常", warn: "待复核", danger: "异常", unknown: "未知",
+};
+const checkText = (checks: RuleCheck[]): string =>
+  checks.map((c) => `${c.label}（${LEVEL_CN[c.level]}）——${c.detail}`).join("；");
+const attentionOf = (checks: RuleCheck[]): RuleCheck[] =>
+  checks.filter((c) => c.level === "danger" || c.level === "warn");
+const unknownOf = (checks: RuleCheck[]): RuleCheck[] =>
+  checks.filter((c) => c.level === "unknown");
+
+/** 结构化输出：结论 / 依据（含时间线）/ 待核查。模板与模型同构。 */
+function structuredDraft(
+  ctx: PatientContext, title: string,
+  conclusion: string, evidence: string[], todo: string[],
+  instruction: string, extraMissing: string[] = [],
+): AssembledFacts {
+  return finishPatientDraft(ctx, title, [
     ctx.statusLine,
-    `营养核查（规则评估${demo ? "，演示派生数据" : ""}）：`
-      + checks.map((c) => `${c.label}——${c.detail}`).join("；") + "。",
-    nrs
-      ? `营养风险筛查：${nrs.score === null ? "要素不全待核实" : `总分 ${nrs.score} 分，${nrs.risk}`}；`
-        + nrs.elements.map((c) => c.detail).join("；") + "。"
-      : "营养风险筛查要素未接入，待核实。",
-    det
-      ? `途径与耐受：肠内速率 ${det.enteralRateMlH} 毫升每小时，中断`
-        + (det.interruptions?.length
-          ? det.interruptions.map((x) => `${x.reason} ${x.hours} 小时`).join("、")
-          : "无记录") + "。"
-      : "途径、速率与耐受记录未接入。",
-    "建议核查：启动时效、热量蛋白达标、喂养耐受与电解质；"
-      + "本项只汇总核查结果，不开营养处方、不调速率。",
-  ], "整理成营养评估摘要草稿，分段写启动与途径、达标、耐受与再喂养、建议核查；"
-    + "严禁给出配方、剂量或速率指令；",
-  demo ? [] : ["营养结构化数据未接入"]);
+    `结论：${conclusion}`,
+    `依据：${evidence.filter(Boolean).join(" ")}`,
+    `待核查：${todo.length ? todo.join("；") : "无新增待核查项，常规复查"}。`
+      + "本项只提示核查，不下医嘱、不调剂量速率参数。",
+  ], `${instruction}严格按「结论/依据/待核查」三段输出，数字只能用事实中的；`
+    + "严禁医嘱、剂量、速率、参数调整、脱机拔管指令；相关不等于因果须明示；",
+  extraMissing);
 }
 
-async function assembleRespiratorySummary(
-  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
-  demo: boolean,
-): Promise<AssembledFacts> {
-  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
-  const { detail } = ctx;
-  const workspace = buildWorkspace({
-    mode: demo ? "demo" : "real",
-    patient: detail.patient, stay: detail.stay, series: detail.series,
-    interventions: detail.interventions, latestHour: detail.snapshot.hour,
-    stays: detail.stays,
-  });
-  const vent = detail.interventions.find((i) => i.type === "ventilation"
-    && (i.endHour === null || i.endHour >= detail.snapshot.hour));
-  const param = (label: string) => {
-    const m = workspace.vent.params.find((x) => x.label === label)?.value.match(/[\d.]+/);
-    return m ? Number(m[0]) : null;
-  };
-  const sbt = sbtScreen({
-    ventilated: demo || vent ? Boolean(vent) : null,
-    ventHours: vent ? detail.snapshot.hour - vent.startHour : null,
-    fio2: detail.snapshot.latest.fio2 ?? param("FiO₂"),
-    peep: demo ? param("PEEP") : null,
-    pfRatio: detail.snapshot.latest.pfRatio ?? null,
-    rr: detail.snapshot.latest.rr ?? null,
-    spo2: detail.snapshot.latest.spo2 ?? null,
-    map: detail.snapshot.latest.map ?? null,
-    rass: null,
-    onVasopressor: detail.interventions.some((i) =>
-      ["norepinephrine", "epinephrine", "dopamine"].includes(i.type)
-      && (i.endHour === null || i.endHour >= detail.snapshot.hour)),
-  });
-  const vap = vapChecks(Boolean(vent), demo ? demoVapRecorded(detail.patient.id) : null);
-  const airway = airwayChecks(demo ? demoAirway(detail.patient.id, Boolean(vent)) : REAL_AIRWAY_MISSING);
-  const extubation = extubationRiskChecks({
-    age: detail.patient.age,
-    ventHours: vent ? detail.snapshot.hour - vent.startHour : null,
-    cough: null, secretions: null,
-    fluidBalance24: workspace.fluidTotals.balance24,
-    pfRatio: detail.snapshot.latest.pfRatio ?? null,
-  });
-  return finishPatientDraft(ctx, "呼吸支持评估摘要草稿", [
-    ctx.statusLine,
-    `通气状态：${workspace.vent.mode}；`
-      + workspace.vent.params.map((x) => `${x.label} ${x.value}`).join("，") + "。",
-    `脱机初筛（规则评估）：${sbt.status}；`
-      + sbt.checks.map((c) => c.detail).join("；") + "。",
-    `VAP预防核查：${vap.map((c) => `${c.label}${c.level === "ok" ? "已记录" : c.level === "warn" ? "未记录" : "待核实"}`).join("、")}。`,
-    `气道管理：${airway.map((c) => c.detail).join("；")}。`,
-    `拔管后风险因素：${extubation.map((c) => c.detail).join("；")}。`,
-    "建议核查：氧合趋势、脱机条件与镇静深度、VAP预防逐项落实；"
-      + "本项只汇总评估，不下脱机或拔管决定。",
-  ], "整理成呼吸支持评估摘要草稿，分段写通气状态、脱机初筛、VAP预防、建议核查；"
-    + "严禁给出脱机、拔管或参数调整指令；",
-  demo ? [] : ["呼吸机参数接口未接入", "RASS未接入"]);
+const labPoints = (
+  workspace: ReturnType<typeof buildWorkspace>, code: string,
+): { hour: number; value: number }[] =>
+  workspace.labs.find((l) => l.code === code)?.points ?? [];
+const lastVal = (pts: { hour: number; value: number }[]): number | null =>
+  pts.length ? pts[pts.length - 1].value : null;
+/** 序列时间线摘要：首→峰/谷→最新，带相对小时（不带日期标识）。 */
+function seriesLine(label: string, unit: string,
+  pts: { hour: number; value: number }[], decimals = 1): string {
+  if (!pts.length) return `${label}序列未接入`;
+  const sorted = [...pts].sort((a, b) => a.hour - b.hour);
+  const first = sorted[0], last = sorted[sorted.length - 1];
+  const peak = sorted.reduce((a, b) => (b.value > a.value ? b : a));
+  const trough = sorted.reduce((a, b) => (b.value < a.value ? b : a));
+  const f = (v: number) => v.toFixed(decimals).replace(/\.?0+$/, "");
+  return `${label}共 ${sorted.length} 点：首值 ${f(first.value)}、最高 ${f(peak.value)}、`
+    + `最低 ${f(trough.value)}、最新 ${f(last.value)} ${unit}`
+    + `（跨度约 ${Math.max(0, Math.round(last.hour - first.hour))} 小时）`;
 }
-
+/** 趋势突变：最新 vs 24h 前变化幅度（规则阈值，只提示核查）。 */
+function swingLine(label: string, unit: string,
+  pts: { hour: number; value: number }[], pctThreshold: number,
+  decimals = 1): string | null {
+  const sorted = [...pts].sort((a, b) => a.hour - b.hour);
+  const last = sorted[sorted.length - 1];
+  if (!last) return null;
+  const before = [...sorted].reverse().find((p) => p.hour <= last.hour - 24);
+  if (!before || before.value === 0) return null;
+  const pct = Math.round(((last.value - before.value) / Math.abs(before.value)) * 100);
+  if (Math.abs(pct) < pctThreshold) return null;
+  const f = (v: number) => v.toFixed(decimals).replace(/\.?0+$/, "");
+  return `${label} 24 小时由 ${f(before.value)} 变为 ${f(last.value)} ${unit}（${pct > 0 ? "+" : ""}${pct}%）`;
+}
 
 async function nutritionContext(req: AiFeatureRequest,
   deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean) {
   const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { detail } = ctx;
   const det = demo
-    ? demoNutritionDetail(ctx.detail.patient.id, ctx.detail.snapshot.hour, ctx.detail.patient.age)
+    ? demoNutritionDetail(detail.patient.id, detail.snapshot.hour, detail.patient.age)
     : null;
-  const input = det ? det.base : REAL_NUTRITION_MISSING;
   const workspace = buildWorkspace({
-    mode: demo ? "demo" : "real", patient: ctx.detail.patient, stay: ctx.detail.stay,
-    series: ctx.detail.series, interventions: ctx.detail.interventions,
-    latestHour: ctx.detail.snapshot.hour, stays: ctx.detail.stays,
+    mode: demo ? "demo" : "real", patient: detail.patient, stay: detail.stay,
+    series: detail.series, interventions: detail.interventions,
+    latestHour: detail.snapshot.hour, stays: detail.stays,
   });
-  return { ctx, det, input, workspace, checks: nutritionChecks(input) };
+  const sex = detail.patient.sex === "未知" ? null : detail.patient.sex;
+  const dosing = dosingWeight(det?.base.weightKg ?? null, det?.heightCm ?? null, sex);
+  const input = det
+    ? {
+      ...det.base, dosingKg: dosing.dosingKg,
+      phosphate: lastVal(labPoints(workspace, "phos")) ?? det.base.phosphate,
+      potassium: lastVal(labPoints(workspace, "k")) ?? det.base.potassium,
+      magnesium: lastVal(labPoints(workspace, "mg")) ?? det.base.magnesium,
+      glucose: lastVal(labPoints(workspace, "glu")) ?? det.base.glucose,
+    }
+    : REAL_NUTRITION_MISSING;
+  const checks = nutritionChecks(input);
+  const icuDays = detail.snapshot.hour === null ? null
+    : Math.max(1, Math.ceil(detail.snapshot.hour / 24));
+  const attainPct = (() => {
+    const m = checks.find((c) => c.label === "热量达标")?.detail.match(/达标 (\d+)%/);
+    return m ? Number(m[1]) : null;
+  })();
+  const proteinPct = (() => {
+    const m = checks.find((c) => c.label === "蛋白达标")?.detail.match(/达标 (\d+)%/);
+    return m ? Number(m[1]) : null;
+  })();
+  const active = (types: string[]) => detail.interventions.filter((i) =>
+    types.includes(i.type)
+    && (i.endHour === null || i.endHour >= detail.snapshot.hour));
+  const vaso = active(["norepinephrine", "epinephrine", "dopamine"]);
+  const nrs = det ? nrs2002(det.nrs) : null;
+  const readiness = enReadinessChecks({
+    map: detail.snapshot.latest.map ?? null,
+    lactate: detail.snapshot.latest.lactate ?? null,
+    vasopressorDose: vaso.find((i) => i.type === "norepinephrine")?.dose ?? null,
+    onVasopressor: demo || vaso.length ? vaso.length > 0 : null,
+  });
+  const pn = pnDecisionCheck({
+    icuDays, route: input.route, attainmentPct: attainPct,
+    nrsScore: nrs?.score ?? null, parenteralPct: det?.parenteralPct ?? null,
+  });
+  const special = specialPopulationChecks({
+    age: detail.patient.age, bmi: dosing.bmi, diagnosis: detail.patient.diagnosis,
+    pfRatio: detail.snapshot.latest.pfRatio ?? null,
+    onRrt: demo || active(["rrt"]).length ? active(["rrt"]).length > 0 : null,
+    creatinineMgDl: detail.snapshot.latest.creatinine ?? null,
+    bilirubinMgDl: detail.snapshot.latest.bilirubin ?? null,
+  });
+  const pathway = intolerancePathwayChecks(det?.tolerance ?? null, det?.interruptions ?? null);
+  const electrolytesLow = [input.phosphate, input.potassium, input.magnesium]
+    .some((v) => v !== null && v < 0.8) ? true
+    : [input.phosphate, input.potassium, input.magnesium].every((v) => v !== null)
+      ? false : null;
+  const refeedingRisk = det
+    ? refeedingRiskCheck(det.nrs, electrolytesLow)
+    : { label: "再喂养风险分层", level: "unknown" as const, detail: "筛查要素未接入，分层待核实" };
+  const mnutric = det ? mnutricScore({
+    age: detail.patient.age, apache2: det.mnutric.apache2,
+    sofa: detail.snapshot.sofa.complete ? detail.snapshot.sofa.total : null,
+    comorbidities: det.mnutric.comorbidities, preIcuDays: det.mnutric.preIcuDays,
+  }) : null;
+  return {
+    ctx, detail, det, input, workspace, checks, dosing, icuDays,
+    attainPct, proteinPct, nrs, readiness, pn, special, pathway,
+    refeedingRisk, mnutric,
+    gap: det ? cumulativeGap(det.days) : null,
+    nonNutri: det ? nonNutritionalKcal(det) : null,
+    targets: nutritionTargets(icuDays),
+    missing: demo ? [] : ["营养结构化数据（途径/给予量/耐受/体重）未接入"],
+  };
+}
+type NutritionCtx = Awaited<ReturnType<typeof nutritionContext>>;
+
+const dayLines = (n: NutritionCtx): string => n.det?.days.length
+  ? n.det.days.map((d) => `第${d.day}天热量 ${d.kcalDelivered ?? "未知"}/${d.kcalTarget ?? "未知"} 千卡`
+    + `（${d.kcalTarget && d.kcalDelivered !== null ? Math.round(d.kcalDelivered / d.kcalTarget * 100) : "未知"}%）、`
+    + `蛋白 ${d.proteinDelivered ?? "未知"}/${d.proteinTarget ?? "未知"} 克`).join("；")
+  : "逐日目标与给予量未接入";
+const interruptionHours = (n: NutritionCtx): number | null =>
+  n.det?.interruptions ? n.det.interruptions.reduce((a, x) => a + x.hours, 0) : null;
+/** 缺口归因占比：中断时长折算热量 vs 总缺口（估算口径明示，非因果）。 */
+function gapAttribution(n: NutritionCtx): string {
+  if (!n.det || !n.gap || n.gap.kcalDeficit === null) {
+    return "缺口归因数据未接入，无法拆分中断/不耐受/途径占比";
+  }
+  const hours = interruptionHours(n) ?? 0;
+  const lastDay = n.det.days[n.det.days.length - 1];
+  const hourly = lastDay?.kcalTarget ? lastDay.kcalTarget / 24 : null;
+  const interruptionKcal = hourly !== null ? Math.round(hourly * hours) : null;
+  const deficit = n.gap.kcalDeficit;
+  const share = interruptionKcal !== null && deficit > 0
+    ? Math.min(100, Math.round((interruptionKcal / deficit) * 100)) : null;
+  const tol = n.det.tolerance ?? [];
+  const tolSignals = [
+    tol.some((t) => (t.gastricResidualMl ?? 0) > 500) ? "胃残余超 500 毫升" : null,
+    tol.some((t) => t.bloating) ? "腹胀" : null,
+    tol.some((t) => (t.diarrheaStools ?? 0) >= 3) ? "腹泻" : null,
+    tol.some((t) => t.vomiting) ? "呕吐" : null,
+  ].filter(Boolean);
+  return `累计热量缺口 ${deficit} 千卡、蛋白缺口 ${n.gap.proteinDeficit ?? "未知"} 克`
+    + `（${n.gap.days} 天累计达标热量 ${n.gap.kcalPct ?? "未知"}%、蛋白 ${n.gap.proteinPct ?? "未知"}%）；`
+    + `近24h中断 ${hours} 小时，按当日目标速率折算约 ${interruptionKcal ?? "未知"} 千卡`
+    + `${share !== null ? `，约占累计缺口 ${share}%（折算估算，非因果归因）` : ""}；`
+    + `不耐受信号${tolSignals.length ? tolSignals.join("、") : "无"}；`
+    + `途径${n.input.route ?? "未知"}${(n.det.parenteralPct ?? 0) > 0 ? `（肠外占热量 ${n.det.parenteralPct}%）` : ""}，`
+    + `非营养热量约 ${n.nonNutri ?? "未知"} 千卡每日须计入总量`;
 }
 
+async function assembleNutritionSummary(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  return structuredDraft(n.ctx, "营养评估摘要草稿",
+    `${n.input.route ?? "途径未知"}营养，热量达标 ${n.attainPct ?? "未知"}%、蛋白达标 ${n.proteinPct ?? "未知"}%，`
+    + `待复核 ${attentionOf(n.checks).length} 项、未知 ${unknownOf(n.checks).length} 项（规则评估${demo ? "，演示派生" : ""}）`,
+    [`核查：${checkText(n.checks)}。`,
+     n.nrs ? `筛查总分 ${n.nrs.score ?? "待核实"}（${n.nrs.risk}）。` : "筛查要素未接入。"],
+    attentionOf(n.checks).map((c) => `复核${c.label}`),
+    "整理成营养评估摘要草稿；", n.missing);
+}
+
+/** 查房前：四维综合评估（风险/达标/耐受/代谢）。 */
+async function assembleNutritionComprehensive(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  const dim = (label: string, checks: RuleCheck[]) => {
+    const att = attentionOf(checks), unk = unknownOf(checks);
+    return `${label}${att.length ? `待复核（${att.map((c) => c.label).join("、")}）`
+      : unk.length ? "部分未知" : "无异常信号"}`;
+  };
+  const metabolic = n.checks.filter((c) => ["再喂养风险", "血糖"].includes(c.label));
+  return structuredDraft(n.ctx, "营养四维综合评估草稿",
+    [dim("风险", n.nrs?.elements ?? []), dim("达标", n.checks.filter((c) => c.label.includes("达标"))),
+     dim("耐受", [...n.checks.filter((c) => c.label === "喂养耐受"), ...n.pathway]),
+     dim("代谢", [...metabolic, n.refeedingRisk])].join("；")
+    + `。今天喂够了吗：热量 ${n.attainPct ?? "未知"}%、蛋白 ${n.proteinPct ?? "未知"}%（${n.targets?.phase ?? "分期未知"}）`,
+    [`风险维：${n.nrs ? `筛查 ${n.nrs.score ?? "待核实"} 分（${n.nrs.risk}）；${checkText(n.nrs.elements)}` : "筛查未接入"}；`
+      + `改良营养风险评分 ${n.mnutric?.score ?? "待核实"} 分（≥5 高风险）。`,
+     `达标维：${dayLines(n)}。${gapAttribution(n)}。`,
+     `耐受维：${checkText(n.pathway)}。`,
+     `代谢维：${checkText([...metabolic, n.refeedingRisk])}；`
+      + `${seriesLine("血磷", "mmol/L", labPoints(n.workspace, "phos"), 2)}；`
+      + `${seriesLine("血糖", "mmol/L", labPoints(n.workspace, "glu"))}。`,
+     `启动与肠外：${checkText([...n.readiness, n.pn])}。`],
+    [...attentionOf([...n.checks, ...n.pathway, n.pn, n.refeedingRisk]).map((c) => `复核${c.label}：${c.detail}`),
+     ...unknownOf(n.checks).map((c) => `补核${c.label}（未知不等于正常）`)],
+    "整理成查房前营养四维综合评估草稿，四维分段；", n.missing);
+}
+
+/** 床旁：今天喂够了吗/为什么没达标（多日趋势+缺口归因占比）。 */
 async function assembleNutritionGap(req: AiFeatureRequest,
   deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
-  const { ctx, det, checks } = await nutritionContext(req, deps, demo);
-  const gapLines = det && det.days.length
-    ? det.days.map((d) => `第${d.day}天热量目标 ${d.kcalTarget} 给予 ${d.kcalDelivered}、蛋白目标 ${d.proteinTarget} 给予 ${d.proteinDelivered}`).join("；")
-    : "逐日目标与给予量未接入，差距未知";
-  return finishPatientDraft(ctx, "达标差距分析草稿", [
-    ctx.statusLine,
-    `达标核查：${checks.filter((c) => c.label.includes("达标")).map((c) => c.detail).join("；")}。`,
-    `逐日差距：${gapLines}。`,
-    det?.interruptions?.length
-      ? `中断因素：${det.interruptions.map((x) => `${x.reason} ${x.hours} 小时`).join("、")}。`
-      : "中断记录无或未接入。",
-    det ? `累计缺口：热量 ${cumulativeGap(det.days).kcalDeficit ?? "未知"} 千卡、蛋白 ${cumulativeGap(det.days).proteinDeficit ?? "未知"} 克；非营养热量约 ${nonNutritionalKcal(det) ?? "未知"} 千卡每日。` : "累计缺口与非营养热量未接入。",
-    det ? `肠外时机核查：${pnDecisionCheck({ icuDays: Math.max(1, Math.ceil((ctx.detail.snapshot.hour ?? 24) / 24)), route: det.base.route, attainmentPct: null, nrsScore: nrs2002(det.nrs).score, parenteralPct: det.parenteralPct }).detail}。` : "肠外时机待核实。",
-    "建议核查：早期低热卡分期是否被误读为未达标、中断时长、途径与速率；只分析差距，不开处方不调速率。",
-  ], "整理成达标差距分析草稿，分段写差距幅度、可能因素、建议核查；严禁配方剂量速率指令；",
-  demo ? [] : ["营养结构化数据未接入"]);
+  const n = await nutritionContext(req, deps, demo);
+  const trend = n.det?.days.map((d) => d.kcalTarget && d.kcalDelivered !== null
+    ? Math.round(d.kcalDelivered / d.kcalTarget * 100) : null).filter((v) => v !== null) as number[];
+  const trendText = trend?.length >= 2
+    ? `热量达标率由第1天 ${trend[0]}% 变为最新 ${trend[trend.length - 1]}%`
+      + `（${trend[trend.length - 1] >= trend[0] ? "递增中" : "较前下降，查中断与耐受"}）`
+    : "多日达标趋势数据不足";
+  return structuredDraft(n.ctx, "达标差距分析草稿",
+    `热量达标 ${n.attainPct ?? "未知"}%、蛋白达标 ${n.proteinPct ?? "未知"}%；${trendText}`,
+    [`逐日：${dayLines(n)}。`, `${gapAttribution(n)}。`,
+     `中断明细：${n.det?.interruptions?.length
+       ? n.det.interruptions.map((x) => `${x.reason} ${x.hours} 小时`).join("、") : "无记录或未接入"}。`,
+     `肠外时机：${n.pn.detail}。早期低热卡分期目标已含渐进口径，不误读为未达标。`],
+    ["核对中断原因与容量导向补足执行", "核对途径与速率递增节奏",
+     ...(n.pn.level === "warn" ? ["评估补充性肠外时机（医生决策）"] : [])],
+    "整理成达标差距分析草稿，写清趋势、缺口拆分与占比口径；", n.missing);
+}
+
+/** 床旁：喂养方案核查清单（途径/速率/配方对照指南）。 */
+async function assembleNutritionPlan(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  const planChecks: RuleCheck[] = [
+    { label: "启动时机", level: n.checks.find((c) => c.label === "营养启动")?.level ?? "unknown",
+      detail: n.checks.find((c) => c.label === "营养启动")?.detail ?? "未知" },
+    ...n.readiness,
+    { label: "途径", level: n.input.route ? "ok" : "unknown",
+      detail: n.input.route ? `${n.input.route}营养（胃内优先，不耐受促动力后评估幽门后）` : "途径未接入" },
+    { label: "速率", level: n.det?.enteralRateMlH === null || !n.det ? "unknown" : "ok",
+      detail: n.det?.enteralRateMlH != null
+        ? `肠内 ${n.det.enteralRateMlH} 毫升每小时持续泵入，核对与分期目标递增是否匹配` : "速率未接入" },
+    { label: "配方", level: n.det?.formula ? "ok" : "unknown",
+      detail: n.det?.formula ? `${n.det.formula}（整蛋白首选，不常规免疫营养）` : "配方未接入" },
+    { label: "计重体重", level: n.dosing.dosingKg === null ? "unknown" : "ok", detail: n.dosing.basis },
+    { label: "分期目标", level: n.targets ? "ok" : "unknown",
+      detail: n.targets ? `${n.targets.phase}：热量 ${n.targets.kcal[0]}–${n.targets.kcal[1]} 千卡每公斤每日、蛋白 ${n.targets.protein[0]}–${n.targets.protein[1]} 克每公斤每日` : "入科天数缺失" },
+    n.pn,
+  ];
+  return structuredDraft(n.ctx, "喂养方案核查清单草稿",
+    `方案核查待复核 ${attentionOf(planChecks).length} 项、未知 ${unknownOf(planChecks).length} 项`,
+    [`逐项：${checkText(planChecks)}。`],
+    attentionOf(planChecks).map((c) => `核查${c.label}`),
+    "整理成喂养方案核查清单草稿，逐项对照指南；", n.missing);
 }
 
 async function assembleNutritionIntolerance(req: AiFeatureRequest,
   deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
-  const { ctx, det, checks } = await nutritionContext(req, deps, demo);
-  const tol = det?.tolerance?.length
-    ? det.tolerance.map((t) => `${t.hourAgo} 小时前胃残余 ${t.gastricResidualMl} 毫升、腹胀${t.bloating ? "有" : "无"}、腹泻 ${t.diarrheaStools} 次、呕吐${t.vomiting ? "有" : "无"}`).join("；")
+  const n = await nutritionContext(req, deps, demo);
+  const tol = n.det?.tolerance?.length
+    ? n.det.tolerance.map((t) => `${t.hourAgo} 小时前胃残余 ${t.gastricResidualMl ?? "未测"} 毫升、`
+      + `腹胀${t.bloating === null ? "未记录" : t.bloating ? "有" : "无"}、腹泻 ${t.diarrheaStools ?? "未记录"} 次、`
+      + `呕吐${t.vomiting === null ? "未记录" : t.vomiting ? "有" : "无"}`).join("；")
     : "耐受记录未接入";
-  return finishPatientDraft(ctx, "喂养不耐受原因汇总草稿", [
-    ctx.statusLine,
-    `耐受核查：${checks.find((c) => c.label === "喂养耐受")?.detail ?? "未知"}。`,
-    `耐受记录：${tol}。`,
-    "汇总口径：胃残余单独一项不定义不耐受，须结合腹胀、呕吐、腹泻与中断；胃残余未超 500 毫升不单独停喂。",
-    "建议核查：镇静镇痛药、血糖、电解质、腹腔压力与途径；只汇总原因线索，不下处置医嘱。",
-  ], "整理成喂养不耐受原因汇总草稿，分段写信号、可能因素、建议核查；严禁处置指令；",
-  demo ? [] : ["胃肠耐受记录未接入"]);
+  return structuredDraft(n.ctx, "喂养不耐受原因汇总草稿",
+    n.checks.find((c) => c.label === "喂养耐受")?.detail ?? "耐受未知",
+    [`时间线：${tol}。`, `处理路径：${checkText(n.pathway)}。`,
+     "口径：胃残余单独一项不定义不耐受，未超 500 毫升不单独停喂；腹泻先查因（抗生素、渗透压、艰难梭菌）不盲目停喂——信息化腹泻处置流程可减少喂养中断（国内 ICU 实践）。",
+     `同期信号：血糖 ${n.input.glucose ?? "缺失"}、钾 ${n.input.potassium ?? "缺失"}、镁 ${n.input.magnesium ?? "缺失"}；`
+      + `中断 ${interruptionHours(n) ?? "未知"} 小时。相关不等于因果。`],
+    attentionOf(n.pathway).map((c) => `核查${c.label}`),
+    "整理成喂养不耐受原因汇总草稿；", demo ? [] : ["胃肠耐受记录未接入"]);
 }
 
+/** 床旁：再喂养风险综合评估（分层+电解质趋势）。 */
 async function assembleNutritionRefeeding(req: AiFeatureRequest,
   deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
-  const { ctx, det, checks, workspace } = await nutritionContext(req, deps, demo);
-  const phos = workspace.labs.find((l) => l.code === "phos")?.points ?? [];
-  const nrs = det ? nrs2002(det.nrs) : null;
-  return finishPatientDraft(ctx, "再喂养风险提示草稿", [
-    ctx.statusLine,
-    `磷趋势：${refeedingCheck(phos).detail}。`,
-    `再喂养核查：${checks.find((c) => c.label === "再喂养风险")?.detail ?? "未知"}。`,
-    nrs ? `营养风险筛查总分 ${nrs.score ?? "待核实"}，${nrs.risk}。` : "营养风险筛查要素未接入。",
-    "分级口径：磷钾镁任一较基线下降 10% 至 20% 轻度、20% 至 30% 中度、超过 30% 重度；启动后 5 天内监测。",
-    "建议核查：硫胺素补充、电解质复查频次、递增速率；只提示核查，不下补充剂量医嘱。",
-  ], "整理成再喂养风险提示草稿，分段写风险因素、电解质变化、建议核查；严禁补充剂量指令；",
-  demo ? [] : ["营养与电解质序列未接入"]);
+  const n = await nutritionContext(req, deps, demo);
+  const phos = labPoints(n.workspace, "phos");
+  return structuredDraft(n.ctx, "再喂养风险综合评估草稿",
+    `${n.refeedingRisk.detail}；${refeedingCheck(phos).detail}`,
+    [`分层依据：${n.nrs ? checkText(n.nrs.elements) : "筛查未接入"}。`,
+     `${seriesLine("血磷", "mmol/L", phos, 2)}；${seriesLine("钾", "mmol/L", labPoints(n.workspace, "k"))}；`
+      + `${seriesLine("镁", "mmol/L", labPoints(n.workspace, "mg"), 2)}。`,
+     "分级口径：磷钾镁任一较基线下降 10% 至 20% 轻度、20% 至 30% 中度、超过 30% 重度；喂养启动后 5 天内每日监测，高危低热量启动缓慢递增。"],
+    ["核查硫胺素补充记录", "核查电解质复查频次与递增速率", "核查启动前电解质基线"],
+    "整理成再喂养风险综合评估草稿；", demo ? [] : ["营养与电解质序列未接入"]);
 }
+
+/** 床旁：血糖波动与喂养关联汇总。 */
+async function assembleNutritionGlucose(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  const glu = labPoints(n.workspace, "glu");
+  const highs = glu.filter((p) => p.value > 10).length;
+  const lows = glu.filter((p) => p.value < 3.9).length;
+  return structuredDraft(n.ctx, "血糖波动与喂养关联汇总草稿",
+    glu.length
+      ? `血糖最新 ${lastVal(glu)} mmol/L，序列中超 10 共 ${highs} 点、低于 3.9 共 ${lows} 点`
+      : "血糖序列未接入，波动未知",
+    [`${seriesLine("血糖", "mmol/L", glu)}。`,
+     `喂养同期：途径${n.input.route ?? "未知"}、速率 ${n.det?.enteralRateMlH ?? "未知"} 毫升每小时、`
+      + `中断 ${interruptionHours(n) ?? "未知"} 小时、非营养热量约 ${n.nonNutri ?? "未知"} 千卡每日`
+      + `（含静脉葡萄糖折算）；热量达标 ${n.attainPct ?? "未知"}%。`,
+     "关联口径：中断后低血糖、过度喂养与应激高血糖须床旁鉴别，时间相关不等于因果；胰岛素记录未接入不臆测。"],
+    [...(lows ? ["复核低血糖时点与喂养中断/胰岛素时序"] : []),
+     ...(highs ? ["复核配方能量密度与血糖管理目标（上限约 10）"] : []),
+     "核查血糖监测频次"],
+    "整理成血糖波动与喂养关联汇总草稿；", demo ? ["胰岛素记录未接入"] : ["血糖与营养序列未接入"]);
+}
+
+/** 床旁：特殊人群营养要点（脓毒症/ARDS/AKI-CRRT/肝衰/肥胖/高龄）。 */
+async function assembleNutritionSpecial(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  const hit = n.special.filter((c) => c.level === "warn");
+  return structuredDraft(n.ctx, "特殊人群营养要点草稿",
+    hit.length ? `命中 ${hit.map((c) => c.label).join("、")} 特殊核查` : "未命中特殊人群核查或信息不全待核实",
+    [`逐项：${checkText(n.special)}。`,
+     `当前达标热量 ${n.attainPct ?? "未知"}%、蛋白 ${n.proteinPct ?? "未知"}%，计重体重 ${n.dosing.dosingKg ?? "未知"} 公斤。`],
+    hit.map((c) => `按${c.label}要点复核目标与监测`),
+    "整理成特殊人群营养要点草稿；", n.missing);
+}
+
+/** 床旁/护士：喂养中断预防清单。 */
+async function assembleNutritionInterruption(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  const hours = interruptionHours(n);
+  return structuredDraft(n.ctx, "喂养中断预防清单草稿",
+    hours === null ? "中断记录未接入，预防清单按通用风险列示"
+      : `近24h中断 ${hours} 小时${hours >= 6 ? "，已达容量导向补足核查阈值" : ""}`,
+    [`中断明细：${n.det?.interruptions?.length
+       ? n.det.interruptions.map((x) => `${x.reason} ${x.hours} 小时`).join("、") : "无记录或未接入"}。`,
+     `耐受路径：${checkText(n.pathway)}。`,
+     "预防口径：胃残余未超 500 毫升不单独停喂；外出检查/操作前评估暂停必要性；腹泻查因处理不盲目停喂；中断后容量导向补足、不单次大剂量追赶。"],
+    ["核对今日检查操作安排与暂停计划", "核对胃残余测量与停喂指征记录",
+     "核对管路位置确认与床头抬高", "中断超 6 小时核查补足执行"],
+    "整理成喂养中断预防清单草稿（护士床旁执行核查）；",
+    demo ? [] : ["中断记录未接入"]);
+}
+
+/** 床旁：肠外转肠内过渡评估。 */
+async function assembleNutritionTransition(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  const ready = n.attainPct !== null && n.attainPct >= 60
+    && attentionOf(n.pathway).length === 0;
+  return structuredDraft(n.ctx, "肠外转肠内过渡评估草稿",
+    n.input.route === null ? "途径未知，过渡条件待核实"
+      : (n.det?.parenteralPct ?? 0) === 0 ? "当前全肠内，无肠外过渡问题"
+      : `肠外占热量 ${n.det?.parenteralPct}%、肠内达标 ${n.attainPct ?? "未知"}%，`
+        + `${ready ? "具备评估逐步减停肠外条件" : "肠内尚不足以支撑减停肠外，继续双路并递增肠内"}`,
+    [`肠外时机核查：${n.pn.detail}。`, `耐受：${checkText(n.pathway)}。`,
+     `逐日达标：${dayLines(n)}。`,
+     "过渡口径：肠内达标 60% 至 80% 后逐步减停肠外防过度喂养；过渡期监测血糖、电解质与甘油三酯（甘油三酯未接入）。"],
+    ["核查肠内递增计划与耐受", "核查肠外减停节奏（医生决策）", "核查血糖电解质监测"],
+    "整理成肠外转肠内过渡评估草稿；", demo ? ["甘油三酯未接入"] : n.missing);
+}
+
+/** 查房前：营养查房要点一键生成。 */
+async function assembleNutritionRounds(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  return structuredDraft(n.ctx, "营养查房要点草稿",
+    `查房先答三问：喂够了吗（热量 ${n.attainPct ?? "未知"}%/蛋白 ${n.proteinPct ?? "未知"}%）、`
+    + `耐受吗（${n.checks.find((c) => c.label === "喂养耐受")?.detail ?? "未知"}）、`
+    + `代谢稳吗（${n.refeedingRisk.level === "danger" ? "再喂养高危" : "见电解质趋势"}）`,
+    [`风险与分期：筛查 ${n.nrs?.score ?? "待核实"} 分，${n.targets?.phase ?? "分期未知"}，计重体重 ${n.dosing.dosingKg ?? "未知"} 公斤。`,
+     `${gapAttribution(n)}。`, `特殊人群：${checkText(n.special)}。`,
+     `启动门控：${checkText(n.readiness)}。`],
+    [...attentionOf([...n.checks, ...n.pathway]).map((c) => `查房核查${c.label}`),
+     "与营养师核对配方与目标", "核对今日中断预防安排"],
+    "整理成营养查房要点草稿，按查房提问顺序；", n.missing);
+}
+
+/** 查房前：AI 待办清单（异常自动生成待确认事项）。 */
+async function assembleNutritionTodo(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  const all = [...n.checks, ...n.readiness, n.pn, ...n.pathway, n.refeedingRisk, ...n.special];
+  const att = attentionOf(all), unk = unknownOf(all);
+  return structuredDraft(n.ctx, "营养待办清单草稿",
+    `待确认事项 ${att.length} 项、待补核 ${unk.length} 项（由核查异常自动生成，须人工确认后执行）`,
+    [`异常依据：${att.length ? checkText(att) : "无异常核查项"}。`],
+    [...att.map((c) => `【待确认】${c.label}：${c.detail}`),
+     ...unk.map((c) => `【待补核】${c.label}：${c.detail}`)],
+    "整理成营养待办清单草稿，逐项待确认；", n.missing);
+}
+
+/** 床旁：异常变化主动提示（趋势突变核查）。 */
+async function assembleNutritionAnomaly(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  const swings = [
+    swingLine("血糖", "mmol/L", labPoints(n.workspace, "glu"), 30),
+    swingLine("血磷", "mmol/L", labPoints(n.workspace, "phos"), 20, 2),
+    swingLine("钾", "mmol/L", labPoints(n.workspace, "k"), 15),
+    swingLine("镁", "mmol/L", labPoints(n.workspace, "mg"), 20, 2),
+    swingLine("前白蛋白", "mg/L", labPoints(n.workspace, "prealb"), 30, 0),
+  ].filter(Boolean) as string[];
+  const attainDrop = n.det && n.det.days.length >= 2
+    ? (() => {
+      const pcts = n.det.days.map((d) => d.kcalTarget && d.kcalDelivered !== null
+        ? Math.round(d.kcalDelivered / d.kcalTarget * 100) : null).filter((v) => v !== null) as number[];
+      return pcts.length >= 2 && pcts[pcts.length - 1] < pcts[pcts.length - 2] - 20
+        ? `热量达标率较前一日下降超过 20 个百分点（${pcts[pcts.length - 2]}% 到 ${pcts[pcts.length - 1]}%）` : null;
+    })() : null;
+  const items = [...swings, ...(attainDrop ? [attainDrop] : [])];
+  return structuredDraft(n.ctx, "营养异常变化提示草稿",
+    items.length ? `检出 ${items.length} 项趋势突变待床旁核查` : "未检出达阈值的趋势突变（序列不足时不等于平稳）",
+    [`突变明细：${items.length ? items.join("；") : "无"}。`,
+     `${seriesLine("血糖", "mmol/L", labPoints(n.workspace, "glu"))}；`
+      + `${seriesLine("血磷", "mmol/L", labPoints(n.workspace, "phos"), 2)}。`,
+     "口径：规则阈值提示核查，非预测模型；突变先核对采样时点、喂养中断与检验误差。"],
+    items.map((x) => `核查：${x}`),
+    "整理成营养异常变化提示草稿；", n.missing);
+}
+
+/** 交班：营养段落（可并入交班）。 */
+async function assembleNutritionHandover(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const n = await nutritionContext(req, deps, demo);
+  return structuredDraft(n.ctx, "营养交班段落草稿",
+    `${n.input.route ?? "途径未知"}营养${n.det?.formula ? `（${n.det.formula}）` : ""}，`
+    + `速率 ${n.det?.enteralRateMlH ?? "未知"} 毫升每小时，热量达标 ${n.attainPct ?? "未知"}%、蛋白 ${n.proteinPct ?? "未知"}%`,
+    [`耐受：${n.checks.find((c) => c.label === "喂养耐受")?.detail ?? "未知"}；中断 ${interruptionHours(n) ?? "未知"} 小时。`,
+     `代谢：血糖 ${n.input.glucose ?? "缺失"}、磷 ${n.input.phosphate ?? "缺失"}、钾 ${n.input.potassium ?? "缺失"}、镁 ${n.input.magnesium ?? "缺失"}；${n.refeedingRisk.detail}。`,
+     `累计缺口热量 ${n.gap?.kcalDeficit ?? "未知"} 千卡、蛋白 ${n.gap?.proteinDeficit ?? "未知"} 克；肠外占 ${n.det?.parenteralPct ?? "未知"}%。`],
+    attentionOf(n.checks).map((c) => `交班提醒复核${c.label}`),
+    "整理成可并入交班的营养段落草稿，简洁；", n.missing);
+}
+
+const NUTRITION_QUERY_TOPICS: [RegExp, string, (n: NutritionCtx) => string][] = [
+  [/喂够|达标|热量|蛋白|缺口/, "达标与缺口", (n) =>
+    `热量达标 ${n.attainPct ?? "未知"}%、蛋白达标 ${n.proteinPct ?? "未知"}%。${gapAttribution(n)}。逐日：${dayLines(n)}。`],
+  [/耐受|胃残余|腹胀|腹泻|呕吐/, "喂养耐受", (n) =>
+    `${n.checks.find((c) => c.label === "喂养耐受")?.detail ?? "耐受未知"}。路径：${checkText(n.pathway)}。`],
+  [/再喂养|磷|钾|镁|电解质/, "再喂养与电解质", (n) =>
+    `${n.refeedingRisk.detail}。${refeedingCheck(labPoints(n.workspace, "phos")).detail}。`],
+  [/血糖/, "血糖", (n) => seriesLine("血糖", "mmol/L", labPoints(n.workspace, "glu")) + "。"],
+  [/途径|肠外|肠内|速率|配方/, "途径与方案", (n) =>
+    `途径${n.input.route ?? "未知"}，速率 ${n.det?.enteralRateMlH ?? "未知"} 毫升每小时，配方${n.det?.formula ?? "未接入"}，肠外占 ${n.det?.parenteralPct ?? "未知"}%。${n.pn.detail}。`],
+  [/中断|暂停/, "喂养中断", (n) =>
+    `近24h中断 ${interruptionHours(n) ?? "未知"} 小时：${n.det?.interruptions?.map((x) => `${x.reason} ${x.hours} 小时`).join("、") || "无记录或未接入"}。`],
+  [/风险|筛查|评分/, "营养风险", (n) =>
+    `筛查 ${n.nrs?.score ?? "待核实"} 分（${n.nrs?.risk ?? "待核实"}），改良营养风险评分 ${n.mnutric?.score ?? "待核实"} 分。`],
+  [/特殊|脓毒|肾|肝|肥胖|高龄/, "特殊人群", (n) => checkText(n.special) + "。"],
+];
+async function assembleNutritionQuery(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const question = (req.question ?? "").trim();
+  if (!question) throw new AiFeatureError("须提供查询问题", 400, "bad_request");
+  const n = await nutritionContext(req, deps, demo);
+  const supported = "可查：达标与缺口、耐受、再喂养与电解质、血糖、途径与方案、中断、营养风险、特殊人群。只查本模块数据，只查不改。";
+  if (isWriteQuestion(question) || /调到|调高|调低|加快喂养|减慢喂养|停喂|开始喂养/.test(question)) {
+    const draft = `该问题属于写操作，已拒绝：模块提问只查不改，不能下医嘱或调速率。${supported}`;
+    return { factsText: draft, templateDraft: draft, citations: ["模块白名单查询（服务端确定性执行）"],
+      missing: [], intent: { code: "write_refused", label: "写操作已拒绝（只查不改）", params: {} },
+      rows: null, instruction: "", forbiddenStrings: n.ctx.forbiddenStrings, deterministic: true };
+  }
+  const hit = NUTRITION_QUERY_TOPICS.find(([re]) => re.test(question));
+  if (!hit) {
+    const draft = `未识别该营养问题，未执行检索。${supported}`;
+    return { factsText: draft, templateDraft: draft, citations: ["模块白名单查询（服务端确定性执行）"],
+      missing: [], intent: null, rows: null, instruction: "",
+      forbiddenStrings: n.ctx.forbiddenStrings, deterministic: true };
+  }
+  const facts = structuredDraft(n.ctx, `营养提问答复草稿（${hit[1]}）`,
+    hit[2](n), [`问题主题：${hit[1]}（白名单匹配，问题原文不喂模型）。`],
+    ["答复须人工核对原始记录"], "整理成营养提问答复草稿，只答所问主题；", n.missing);
+  return { ...facts, intent: { code: "nutrition_query", label: hit[1], params: {} } };
+}
+
+/** 质控复盘：全科营养巡查（按风险排序，聚合不喂模型标识）。 */
+async function assembleNutritionPatrol(
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean,
+): Promise<AssembledFacts> {
+  const overview = await deps.adapter.getOverview();
+  const scored = overview.items.map((item) => {
+    const input = demo ? demoNutrition(item.patient.id, item.snapshot.hour) : null;
+    const checks = input ? nutritionChecks(input) : [];
+    const danger = checks.filter((c) => c.level === "danger").length;
+    const warn = checks.filter((c) => c.level === "warn").length;
+    const unknown = checks.filter((c) => c.level === "unknown").length;
+    return { item, input, checks, score: danger * 3 + warn, danger, warn, unknown };
+  }).sort((a, b) => b.score - a.score || b.unknown - a.unknown);
+  const rows = scored.map(({ item, input, checks }) => ({
+    bed: item.stay.bed, name: item.patient.name,
+    detail: input
+      ? `${input.route ?? "途径未知"}；${attentionOf(checks).map((c) => `${c.label}待复核`).join("、") || "核查无异常"}`
+        + `${unknownOf(checks).length ? `；未知 ${unknownOf(checks).length} 项` : ""}`
+      : "营养结构化数据未接入，巡查项未知（不等于正常）",
+  }));
+  const dangerTotal = scored.reduce((a, x) => a + x.danger, 0);
+  const warnTotal = scored.reduce((a, x) => a + x.warn, 0);
+  const notStarted = scored.filter((x) => x.input?.route === "未开始").length;
+  const factLines = [
+    `结论：全科 ${scored.length} 人营养巡查（${demo ? "演示派生" : "真实模式结构化数据未接入"}），`
+      + `异常核查 ${dangerTotal} 项、待复核 ${warnTotal} 项、未启动营养 ${demo ? notStarted : "未知"} 人，清单按风险排序见结果列表。`,
+    "依据：排序口径为异常项权重高于待复核项，未知项单独标注不计入正常；"
+      + "质控关注 48 小时内启动率、72 小时达标率与喂养中断率（闭环管理口径）。",
+    "待核查：优先巡查清单前列患者启动时效、达标与耐受；未知项补结构化记录。本项只出巡查清单草稿，不下医嘱。",
+  ];
+  return {
+    factsText: factLines.join("\n"),
+    templateDraft: ["【全科营养巡查清单草稿】", ...factLines,
+      ...rows.slice(0, 20).map((r) => `${r.bed ?? "床位未知"} ${r.name ?? "姓名未知"}：${r.detail}`),
+      REVIEW_LINE].join("\n"),
+    citations: [demo ? "演示派生聚合" : "真实截面聚合", "巡查清单标识不喂模型"],
+    missing: demo ? [] : ["营养结构化数据未接入，全科巡查项未知"],
+    intent: null, rows,
+    instruction: "整理成全科营养巡查摘要，只用聚合数字，不要列举患者姓名床号；",
+    forbiddenStrings: unique(rows.flatMap((r) => [r.name ?? "", r.bed ?? ""])),
+  };
+}
+
+/* ---------- 呼吸 AI ---------- */
 
 async function respiratoryContext(req: AiFeatureRequest,
   deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean) {
@@ -1627,8 +2022,10 @@ async function respiratoryContext(req: AiFeatureRequest,
     const m = workspace.vent.params.find((x) => x.label === label)?.value.match(/[\d.]+/);
     return m ? Number(m[0]) : null;
   };
+  const ventilated = demo || vent ? Boolean(vent) : null;
+  const airway = demo ? demoAirway(detail.patient.id, Boolean(ventilated)) : REAL_AIRWAY_MISSING;
   const input = {
-    ventilated: demo || vent ? Boolean(vent) : null,
+    ventilated,
     ventHours: vent ? detail.snapshot.hour - vent.startHour : null,
     fio2: detail.snapshot.latest.fio2 ?? param("FiO₂"),
     peep: demo ? param("PEEP") : null,
@@ -1641,68 +2038,382 @@ async function respiratoryContext(req: AiFeatureRequest,
       ["norepinephrine", "epinephrine", "dopamine"].includes(i.type)
       && (i.endHour === null || i.endHour >= detail.snapshot.hour)),
   };
-  return { ctx, detail, workspace, vent, input };
-}
-
-async function assembleRespiratoryWeaning(req: AiFeatureRequest,
-  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
-  const { ctx, detail, workspace, input } = await respiratoryContext(req, deps, demo);
-  const hgb = workspace.labs.find((l) => l.code === "hgb")?.points ?? [];
-  const full = sbtFullChecks({
-    ...input, gcs: detail.snapshot.latest.gcs ?? null,
+  const fio2Pts = detail.series.fio2 ?? [];
+  const pfPts = detail.series.pfRatio ?? [];
+  const hours = [...new Set([...fio2Pts, ...pfPts].map((p) => p.hour))].sort((a, b) => a - b);
+  const at = (pts: { hour: number; value: number }[], hour: number) => {
+    let v: number | null = null;
+    for (const p of pts) { if (p.hour <= hour) v = p.value; else break; }
+    return v;
+  };
+  const ventSeries = demo && ventilated
+    ? demoVentSeries(detail.patient.id, hours.map((hour) => ({
+      hour, fio2: at(fio2Pts, hour), pfRatio: at(pfPts, hour) })))
+    : [];
+  const lastVent = ventSeries[ventSeries.length - 1] ?? null;
+  const sex = detail.patient.sex === "未知" ? null : detail.patient.sex;
+  const heightCm = demo ? demoHeightCm(detail.patient.id) : null;
+  const vtMl = (demo ? param("潮气量") : null) ?? lastVent?.vtMl ?? null;
+  const extras = demo ? demoRespExtras(detail.patient.id, Boolean(ventilated), input.pfRatio)
+    : { onNeuromuscularBlockade: null, sedationInterruptionToday: null,
+        cuffLeakTest: null, postExtubationSupport: null };
+  const sbtFullInput = {
+    ...input,
+    gcs: detail.snapshot.latest.gcs ?? null,
     temp: detail.snapshot.latest.temp ?? null,
-    hgb: hgb.length ? hgb[hgb.length - 1].value : null,
-    cough: null, secretions: null,
+    hgb: lastVal(labPoints(workspace, "hgb")),
+    cough: demo && ventilated
+      ? (airway.suctionPerDay !== null && airway.suctionPerDay >= 10 ? "弱" as const : "强" as const) : null,
+    secretions: demo && ventilated
+      ? ((airway.suctionPerDay ?? 0) >= 8 ? "多" as const : "少" as const) : null,
+  };
+  const steps = respiratoryProcessSteps(sbtFullInput, {
+    age: detail.patient.age, sex, heightCm, vtMl,
+    pplat: lastVent?.pplat ?? null, ...extras,
+    vapRecorded: demo ? demoVapRecorded(detail.patient.id) : null,
+    fluidBalance24: workspace.fluidTotals.balance24,
   });
-  const extubation = extubationRiskChecks({
-    age: detail.patient.age, ventHours: input.ventHours, cough: null, secretions: null,
-    fluidBalance24: workspace.fluidTotals.balance24, pfRatio: input.pfRatio,
-  });
-  return finishPatientDraft(ctx, "脱机就绪度解读草稿", [
-    ctx.statusLine,
-    `脱机初筛：${sbtScreen(input).status}。`,
-    `全项核查：${full.map((c) => `${c.label}——${c.detail}`).join("；")}。`,
-    `拔管后风险因素：${extubation.map((c) => c.detail).join("；")}。`,
-    "解读口径：初筛通过不等于可拔管，须床旁自主呼吸试验与咳嗽分泌物评估；机器学习脱机预测未在本系统使用。",
-    "建议核查：镇静深度、液体平衡、咳嗽力量；只解读就绪度，不下脱机拔管决定。",
-  ], "整理成脱机就绪度解读草稿，分段写已满足项、未满足与未知项、建议核查；严禁脱机拔管指令；",
-  demo ? ["镇静评分未接入"] : ["呼吸机参数与镇静评分未接入"]);
+  return {
+    ctx, detail, workspace, vent, input, airway, ventSeries, lastVent,
+    sex, heightCm, vtMl, extras, sbtFullInput, steps,
+    sbt: sbtScreen(input),
+    sbtFull: sbtFullChecks(sbtFullInput),
+    vap: vapChecks(ventilated, demo ? demoVapRecorded(detail.patient.id) : null),
+    airwayChecksList: airwayChecks(airway),
+    extubation: extubationRiskChecks({
+      age: detail.patient.age, ventHours: input.ventHours,
+      cough: sbtFullInput.cough, secretions: sbtFullInput.secretions,
+      fluidBalance24: workspace.fluidTotals.balance24, pfRatio: input.pfRatio,
+    }),
+    pbw: idealBodyWeightDevine(sex, heightCm),
+    mp: mechanicalPower(input.rr, lastVent?.vtMl ?? null,
+      lastVent?.pplat ?? null, lastVent?.driving ?? null),
+    missing: demo ? ["镇静评分（RASS）未接入", "呼吸机波形未接入，人机不同步不评估"]
+      : ["呼吸机参数接口未接入", "镇静评分（RASS）未接入", "呼吸机波形未接入，人机不同步不评估"],
+  };
+}
+type RespiratoryCtx = Awaited<ReturnType<typeof respiratoryContext>>;
+const stepChecks = (r: RespiratoryCtx, name: string): RuleCheck[] =>
+  r.steps.find((s) => s.step === name)?.checks ?? [];
+
+async function assembleRespiratorySummary(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  return structuredDraft(r.ctx, "呼吸支持评估摘要草稿",
+    `${r.workspace.vent.mode}，氧合指数 ${r.input.pfRatio === null ? "缺失" : Math.round(r.input.pfRatio)}，脱机初筛${r.sbt.status}`,
+    [`通气参数：${r.workspace.vent.params.map((x) => `${x.label} ${x.value}`).join("，")}。`,
+     `脱机初筛：${checkText(r.sbt.checks)}。`,
+     `VAP预防：${checkText(r.vap)}。气道：${checkText(r.airwayChecksList)}。`],
+    attentionOf([...r.sbtFull, ...r.vap]).map((c) => `复核${c.label}`),
+    "整理成呼吸支持评估摘要草稿；", r.missing);
 }
 
+/** 查房前：四维综合评估（氧合/通气/脱机/VAP）。 */
+async function assembleRespiratoryComprehensive(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const dim = (label: string, checks: RuleCheck[]) => {
+    const att = attentionOf(checks), unk = unknownOf(checks);
+    return `${label}${att.length ? `待复核（${att.map((c) => c.label).join("、")}）`
+      : unk.length ? "部分未知" : "无异常信号"}`;
+  };
+  return structuredDraft(r.ctx, "呼吸四维综合评估草稿",
+    [dim("氧合", stepChecks(r, "氧合目标与 PEEP/FiO₂")),
+     dim("通气", stepChecks(r, "通气启动与肺保护")),
+     dim("脱机", stepChecks(r, "每日镇静中断与脱机筛查")),
+     dim("VAP预防", r.vap)].join("；")
+    + `。能不能脱机：初筛${r.sbt.status}，已通气 ${r.input.ventHours === null ? "未知" : Math.round(r.input.ventHours) + " 小时"}`,
+    [`氧合维：${seriesLine("氧合指数", "mmHg", r.detail.series.pfRatio ?? [], 0)}；`
+      + `${seriesLine("FiO₂", "%", r.detail.series.fio2 ?? [], 0)}。`,
+     `通气维：${checkText(stepChecks(r, "通气启动与肺保护"))}；机械功估算 ${r.mp ?? "未接入"}（观察性，无验证阈值）。`,
+     `脱机维：${checkText(r.sbtFull)}。`,
+     `VAP维：${checkText(r.vap)}。气道：${checkText(r.airwayChecksList)}。`],
+    [...attentionOf(r.steps.flatMap((s) => s.checks)).map((c) => `复核${c.label}：${c.detail}`)],
+    "整理成查房前呼吸四维综合评估草稿，四维分段；", r.missing);
+}
+
+/** 床旁：通气参数合理性核查（肺保护逐项）。 */
+async function assembleRespiratoryVentCheck(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const checks = [...stepChecks(r, "通气启动与肺保护"),
+    ...stepChecks(r, "氧合目标与 PEEP/FiO₂"), ...stepChecks(r, "俯卧位/肌松指征")];
+  const vtPerKg = r.vtMl !== null && r.pbw ? Math.round(r.vtMl / r.pbw * 10) / 10 : null;
+  return structuredDraft(r.ctx, "通气参数合理性核查草稿",
+    `肺保护核查待复核 ${attentionOf(checks).length} 项、未知 ${unknownOf(checks).length} 项`,
+    [`逐项：${checkText(checks)}。`,
+     `计算：预测体重 ${r.pbw ?? "未知"} 公斤，潮气量 ${r.vtMl ?? "未接入"} 毫升（${vtPerKg ?? "未知"} 毫升每公斤，目标约 6、范围 4 至 8）；`
+      + `平台压 ${r.lastVent?.pplat ?? "未接入"}、驱动压 ${r.lastVent?.driving ?? "未接入"} 厘米水柱；`
+      + `参数趋势点 ${r.ventSeries.length} 个。`,
+     "口径：驱动压 15 与机械功为观察性界值，非调参目标；人机不同步需波形数据，未接入不评估。"],
+    attentionOf(checks).map((c) => `核查${c.label}（参数调整由医生决策）`),
+    "整理成通气参数合理性核查草稿；", r.missing);
+}
+
+/** 床旁：氧合恶化多因素归因（时间线）。 */
 async function assembleRespiratoryOxygenation(req: AiFeatureRequest,
   deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
-  const { ctx, detail, input } = await respiratoryContext(req, deps, demo);
-  const pf = detail.series.pfRatio ?? [];
-  const fio2 = detail.series.fio2 ?? [];
-  const first = pf[0]?.value ?? null;
-  const last = pf[pf.length - 1]?.value ?? null;
-  return finishPatientDraft(ctx, "氧合恶化归因草稿", [
-    ctx.statusLine,
+  const r = await respiratoryContext(req, deps, demo);
+  const pf = r.detail.series.pfRatio ?? [];
+  const first = pf[0]?.value ?? null, last = pf[pf.length - 1]?.value ?? null;
+  const interventions = unique(r.detail.interventions
+    .filter((i) => i.startHour > r.detail.snapshot.hour - 48)
+    .map((i) => INTERVENTION_LABEL[i.type] ?? "其他干预"));
+  return structuredDraft(r.ctx, "氧合恶化归因草稿",
     first !== null && last !== null
-      ? `氧合指数由 ${Math.round(first)} 变为 ${Math.round(last)}；当前 FiO₂ ${input.fio2 === null ? "缺失" : Math.round(input.fio2) + "%"}，PEEP ${input.peep === null ? "未接入" : input.peep + " 厘米水柱"}。`
-      : "氧合序列不足，变化未知。",
-    `俯卧位核查：${proneCheck(input.pfRatio, input.fio2, input.peep).detail}。`,
-    `同期信号：呼吸频率 ${input.rr === null ? "缺失" : Math.round(input.rr)}，血氧饱和度 ${input.spo2 === null ? "缺失" : Math.round(input.spo2) + "%"}，液体平衡见工作台。`,
-    "归因口径：相关不等于因果，肺水肿、感染进展、肺不张、气胸与参数变化须床旁鉴别；氧合预测模型未在本系统使用。",
-    "建议核查：影像、液体平衡、分泌物与气道、通气参数；只汇总归因线索，不下参数调整医嘱。",
-  ], "整理成氧合恶化归因草稿，分段写变化幅度、同期信号、可能因素、建议核查；严禁参数调整指令；",
-  demo ? [] : ["呼吸机参数未接入"]);
+      ? `氧合指数由 ${Math.round(first)} 变为 ${Math.round(last)}，当前 FiO₂ ${r.input.fio2 === null ? "缺失" : Math.round(r.input.fio2) + "%"}`
+      : "氧合序列不足，变化未知",
+    [`时间线：${seriesLine("氧合指数", "mmHg", pf, 0)}；${seriesLine("FiO₂", "%", r.detail.series.fio2 ?? [], 0)}；`
+      + `${seriesLine("血氧饱和度", "%", r.detail.series.spo2 ?? [], 0)}；`
+      + `${seriesLine("呼吸频率", "次每分", r.detail.series.rr ?? [], 0)}。`,
+     `血气与循环：${seriesLine("酸碱度", "", labPoints(r.workspace, "ph"), 2)}；`
+      + `${seriesLine("二氧化碳分压", "mmHg", labPoints(r.workspace, "paco2"), 0)}；`
+      + `平均动脉压 ${r.input.map === null ? "缺失" : Math.round(r.input.map)}，血管活性药${r.input.onVasopressor ? "使用中" : "未使用"}，`
+      + `近24h液体平衡 ${r.workspace.fluidTotals.balance24 === null ? "未知" : Math.round(r.workspace.fluidTotals.balance24) + " 毫升"}。`,
+     `感染信号：体温 ${r.detail.snapshot.latest.temp ?? "缺失"}，白细胞 ${lastVal(labPoints(r.workspace, "wbc")) ?? "缺失"}，`
+      + `降钙素原 ${lastVal(labPoints(r.workspace, "pct")) ?? "缺失"}，痰液${r.airway.sputum ?? "未接入"}；`
+      + `近48h新增干预类别：${interventions.join("、") || "无"}。`,
+     `俯卧位核查：${proneCheck(r.input.pfRatio, r.input.fio2, r.input.peep).detail}。`,
+     "归因口径：肺水肿、感染进展、肺不张、气胸、分泌物堵塞与参数变化须床旁鉴别，时间相关不等于因果；氧合预测模型未使用。"],
+    ["核查影像与液体平衡", "核查分泌物与气道通畅", "核查通气参数与俯卧位评估"],
+    "整理成氧合恶化多因素归因草稿，按时间线；", r.missing);
 }
 
+/** 床旁：脱机失败风险因素综合解读（能不能脱机）。 */
+async function assembleRespiratoryWeaning(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const failed = r.sbtFull.filter((c) => c.level === "warn" || c.level === "danger");
+  const unk = unknownOf(r.sbtFull);
+  return structuredDraft(r.ctx, "脱机就绪度解读草稿",
+    `初筛${r.sbt.status}：未满足 ${failed.length} 项（${failed.map((c) => c.label).join("、") || "无"}）、未知 ${unk.length} 项`,
+    [`全项核查：${checkText(r.sbtFull)}。`,
+     `拔管后风险因素：${checkText(r.extubation)}。`,
+     `氧合趋势：${seriesLine("氧合指数", "mmHg", r.detail.series.pfRatio ?? [], 0)}；`
+      + `液体平衡 ${r.workspace.fluidTotals.balance24 === null ? "未知" : Math.round(r.workspace.fluidTotals.balance24) + " 毫升"}。`,
+     "解读口径：初筛通过不等于可拔管，须床旁自主呼吸试验与咳嗽分泌物评估；机器学习脱机/拔管预测外部验证不足，本系统不给成功率。"],
+    [...failed.map((c) => `处理后复筛：${c.label}`),
+     ...unk.map((c) => `补核${c.label}`), "核查镇静深度与液体平衡"],
+    "整理成脱机就绪度解读草稿；", r.missing);
+}
+
+/** 查房前/呼吸治疗师：每日脱机筛查解读。 */
+async function assembleRespiratoryDailyScreen(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const checks = stepChecks(r, "每日镇静中断与脱机筛查");
+  return structuredDraft(r.ctx, "每日脱机筛查解读草稿",
+    `今日筛查${r.sbt.status}，已通气 ${r.input.ventHours === null ? "未知" : Math.round(r.input.ventHours) + " 小时"}`,
+    [`筛查逐项：${checkText([...checks, ...r.sbt.checks])}。`,
+     `自主呼吸试验步：${checkText(stepChecks(r, "SBT 实施与失败标准"))}。`,
+     "口径：每日筛查避免无谓延长通气；筛查未过处理原发病因后次日复筛，不反复同日强试。"],
+    [...attentionOf(checks).map((c) => `今日核查${c.label}`),
+     "呼吸治疗师床旁确认筛查结果并记录"],
+    "整理成每日脱机筛查解读草稿；", r.missing);
+}
+
+/** 床旁：镇静与通气协同核查。 */
+async function assembleRespiratorySedation(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const checks = [...stepChecks(r, "每日镇静中断与脱机筛查"),
+    ...stepChecks(r, "俯卧位/肌松指征")];
+  return structuredDraft(r.ctx, "镇静与通气协同核查草稿",
+    `镇静中断${r.extras.sedationInterruptionToday === null ? "记录未接入"
+      : r.extras.sedationInterruptionToday ? "今日已评估" : "今日未记录"}；`
+    + `肌松${r.extras.onNeuromuscularBlockade === null ? "未接入" : r.extras.onNeuromuscularBlockade ? "使用中" : "未使用"}；`
+    + `意识 GCS ${r.sbtFullInput.gcs ?? "缺失"}`,
+    [`逐项：${checkText(checks)}。`,
+     `通气同期：模式${r.workspace.vent.mode}，呼吸频率 ${r.input.rr === null ? "缺失" : Math.round(r.input.rr)}，`
+      + `氧合指数 ${r.input.pfRatio === null ? "缺失" : Math.round(r.input.pfRatio)}。`,
+     "口径：镇静深度评分未接入不臆测；深镇静/肌松期间脱机筛查不放行，人机不同步需波形未接入不评估。"],
+    ["核查镇静目标与中断禁忌", "核查镇痛优先与谵妄评估记录", "肌松使用中核查时限"],
+    "整理成镇静与通气协同核查草稿；", r.missing);
+}
+
+/** 床旁：拔管后支持方案要点。 */
+async function assembleRespiratoryExtubation(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const hits = r.extubation.filter((c) => c.level === "warn").length;
+  return structuredDraft(r.ctx, "拔管后支持方案要点草稿",
+    `再插管风险因素命中 ${hits} 项（因素计数分层，非预测模型）；`
+    + `拔管后支持计划${r.extras.postExtubationSupport ?? "未记录"}`,
+    [`风险逐项：${checkText(r.extubation)}。`,
+     `拔管评估步：${checkText(stepChecks(r, "拔管评估"))}。`,
+     `拔管后支持步：${checkText(stepChecks(r, "拔管后支持"))}。`,
+     "口径：高危者拔管后即刻高流量氧疗或无创通气序贯（慢阻肺/心衰优先无创），监测 48 小时；不以无创通气延迟必要再插管。"],
+    ["确认拔管后支持方式与设备床旁就绪", "确认再插管条件与人员", "拔管后氧合呼吸频率意识监测安排"],
+    "整理成拔管后支持方案要点草稿；", r.missing);
+}
+
+/** 床旁：气道分泌物与感染信号汇总。 */
+async function assembleRespiratorySecretion(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const cultures = r.workspace.exams.filter((e) => e.category === "培养");
+  return structuredDraft(r.ctx, "气道分泌物与感染信号汇总草稿",
+    `痰液${r.airway.sputum ?? "未接入"}，吸痰约 ${r.airway.suctionPerDay ?? "未知"} 次每日，`
+    + `体温 ${r.detail.snapshot.latest.temp ?? "缺失"}℃`,
+    [`气道：${checkText(r.airwayChecksList)}。`,
+     `感染信号趋势：${seriesLine("白细胞", "×10⁹/L", labPoints(r.workspace, "wbc"))}；`
+      + `${seriesLine("降钙素原", "ng/mL", labPoints(r.workspace, "pct"), 2)}；`
+      + `${seriesLine("C反应蛋白", "mg/L", labPoints(r.workspace, "crp"), 0)}。`,
+     `培养：${cultures.length ? cultures.map((e) => `${e.title}${e.status}`).join("、") : "培养记录未接入或无"}；`
+      + `氧合指数 ${r.input.pfRatio === null ? "缺失" : Math.round(r.input.pfRatio)}。`,
+     "口径：分泌物性状与炎症指标只作感染信号汇总，不确诊肺炎；培养回报前不排除感染。"],
+    ["核查痰培养送检与回报", "核查吸痰指征与无菌操作", "核查口腔护理与声门下吸引"],
+    "整理成气道分泌物与感染信号汇总草稿；",
+    demo ? [] : ["气道结构化记录未接入"]);
+}
+
+/** 床旁/质控：VAP 风险综合评估。 */
 async function assembleRespiratoryVap(req: AiFeatureRequest,
   deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
-  const { ctx, detail, input } = await respiratoryContext(req, deps, demo);
-  const vap = vapChecks(input.ventilated, demo ? demoVapRecorded(detail.patient.id) : null);
-  const airway = airwayChecks(demo ? demoAirway(detail.patient.id, Boolean(input.ventilated)) : REAL_AIRWAY_MISSING);
-  return finishPatientDraft(ctx, "VAP 风险核查清单草稿", [
-    ctx.statusLine,
-    `通气时长：${input.ventHours === null ? "未知" : Math.round(input.ventHours) + " 小时"}。`,
-    `预防核查：${vap.map((c) => `${c.label}——${c.detail}`).join("；")}。`,
-    `气道管理：${airway.map((c) => c.detail).join("；")}。`,
-    "清单口径：缩短通气时长与每日脱机评估是核心，床头抬高、口腔护理、气囊压、声门下吸引逐项落实；无结构化记录待床旁核实，不冒充完成。",
-    "建议核查：未记录项补做或补记、镇静中断与脱机评估；只出核查清单，不下医嘱。",
-  ], "整理成 VAP 风险核查清单草稿，逐项列状态与待补项；严禁医嘱指令；",
-  demo ? [] : ["VAP 结构化记录未接入"]);
+  const r = await respiratoryContext(req, deps, demo);
+  const done = r.vap.filter((c) => c.level === "ok").length;
+  return structuredDraft(r.ctx, "VAP 风险综合评估草稿",
+    `已通气 ${r.input.ventHours === null ? "未知" : Math.round(r.input.ventHours) + " 小时"}，`
+    + `预防五项已记录 ${done} 项、未记录 ${r.vap.filter((c) => c.level === "warn").length} 项、待核实 ${unknownOf(r.vap).length} 项`,
+    [`逐项：${checkText(r.vap)}。`, `气道：${checkText(r.airwayChecksList)}。`,
+     `分泌物与感染信号：痰液${r.airway.sputum ?? "未接入"}，体温 ${r.detail.snapshot.latest.temp ?? "缺失"}，`
+      + `白细胞 ${lastVal(labPoints(r.workspace, "wbc")) ?? "缺失"}。`,
+     "口径：缩短通气时长与每日脱机评估是核心；无结构化记录待床旁核实，不冒充完成；不确诊 VAP。"],
+    [...attentionOf(r.vap).map((c) => `补做或补记：${c.label}`),
+     "核查镇静中断与脱机评估"],
+    "整理成 VAP 风险综合评估草稿；", demo ? [] : ["VAP 结构化记录未接入"]);
+}
+
+async function assembleRespiratoryTodo(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const all = r.steps.flatMap((s) => s.checks);
+  const att = attentionOf(all), unk = unknownOf(all);
+  return structuredDraft(r.ctx, "呼吸待办清单草稿",
+    `待确认事项 ${att.length} 项、待补核 ${unk.length} 项（由九步流程核查异常自动生成，须人工确认）`,
+    [`异常依据：${att.length ? checkText(att) : "无异常核查项"}。`],
+    [...att.map((c) => `【待确认】${c.label}：${c.detail}`),
+     ...unk.map((c) => `【待补核】${c.label}：${c.detail}`)],
+    "整理成呼吸待办清单草稿，逐项待确认；", r.missing);
+}
+
+async function assembleRespiratoryAnomaly(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  const items = [
+    swingLine("氧合指数", "mmHg", r.detail.series.pfRatio ?? [], 20, 0),
+    swingLine("FiO₂", "%", r.detail.series.fio2 ?? [], 25, 0),
+    swingLine("血氧饱和度", "%", r.detail.series.spo2 ?? [], 5, 0),
+    swingLine("呼吸频率", "次每分", r.detail.series.rr ?? [], 30, 0),
+    swingLine("二氧化碳分压", "mmHg", labPoints(r.workspace, "paco2"), 20, 0),
+    swingLine("白细胞", "×10⁹/L", labPoints(r.workspace, "wbc"), 40),
+  ].filter(Boolean) as string[];
+  return structuredDraft(r.ctx, "呼吸异常变化提示草稿",
+    items.length ? `检出 ${items.length} 项趋势突变待床旁核查` : "未检出达阈值的趋势突变（序列不足时不等于平稳）",
+    [`突变明细：${items.length ? items.join("；") : "无"}。`,
+     `${seriesLine("氧合指数", "mmHg", r.detail.series.pfRatio ?? [], 0)}；`
+      + `${seriesLine("FiO₂", "%", r.detail.series.fio2 ?? [], 0)}。`,
+     "口径：规则阈值提示核查，非预测模型；先核对参数变更、采样时点与气道分泌物。"],
+    items.map((x) => `核查：${x}`),
+    "整理成呼吸异常变化提示草稿；", r.missing);
+}
+
+async function assembleRespiratoryHandover(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const r = await respiratoryContext(req, deps, demo);
+  return structuredDraft(r.ctx, "呼吸交班段落草稿",
+    `${r.workspace.vent.mode}，已通气 ${r.input.ventHours === null ? "未知" : Math.round(r.input.ventHours) + " 小时"}，`
+    + `FiO₂ ${r.input.fio2 === null ? "缺失" : Math.round(r.input.fio2) + "%"}、PEEP ${r.input.peep ?? "未接入"}、`
+    + `氧合指数 ${r.input.pfRatio === null ? "缺失" : Math.round(r.input.pfRatio)}，脱机初筛${r.sbt.status}`,
+    [`气道：${checkText(r.airwayChecksList)}。`,
+     `VAP预防未记录：${attentionOf(r.vap).map((c) => c.label).join("、") || "无"}；`
+      + `镇静中断${r.extras.sedationInterruptionToday === null ? "未接入" : r.extras.sedationInterruptionToday ? "今日已评估" : "今日未记录"}。`,
+     `再插管风险因素命中 ${r.extubation.filter((c) => c.level === "warn").length} 项。`],
+    attentionOf(r.steps.flatMap((s) => s.checks)).map((c) => `交班提醒复核${c.label}`),
+    "整理成可并入交班的呼吸段落草稿，简洁；", r.missing);
+}
+
+const RESPIRATORY_QUERY_TOPICS: [RegExp, string, (r: RespiratoryCtx) => string][] = [
+  [/脱机|拔管|自主呼吸/, "脱机与拔管", (r) =>
+    `初筛${r.sbt.status}。全项：${checkText(r.sbtFull)}。风险因素：${checkText(r.extubation)}。`],
+  [/氧合|血氧|低氧/, "氧合", (r) =>
+    `${seriesLine("氧合指数", "mmHg", r.detail.series.pfRatio ?? [], 0)}；${seriesLine("FiO₂", "%", r.detail.series.fio2 ?? [], 0)}；${proneCheck(r.input.pfRatio, r.input.fio2, r.input.peep).detail}。`],
+  [/参数|潮气量|平台压|驱动压|PEEP|肺保护/i, "通气参数", (r) =>
+    checkText(stepChecks(r, "通气启动与肺保护")) + "。"],
+  [/分泌物|痰|感染|培养/, "分泌物与感染", (r) =>
+    `痰液${r.airway.sputum ?? "未接入"}，吸痰约 ${r.airway.suctionPerDay ?? "未知"} 次每日，体温 ${r.detail.snapshot.latest.temp ?? "缺失"}，白细胞 ${lastVal(labPoints(r.workspace, "wbc")) ?? "缺失"}。`],
+  [/VAP|肺炎|预防/i, "VAP预防", (r) => checkText(r.vap) + "。"],
+  [/镇静|肌松/, "镇静与肌松", (r) =>
+    `镇静中断${r.extras.sedationInterruptionToday === null ? "未接入" : r.extras.sedationInterruptionToday ? "今日已评估" : "今日未记录"}，肌松${r.extras.onNeuromuscularBlockade === null ? "未接入" : r.extras.onNeuromuscularBlockade ? "使用中" : "未使用"}，镇静评分未接入。`],
+  [/气道|气囊|湿化|吸痰/, "气道管理", (r) => checkText(r.airwayChecksList) + "。"],
+];
+async function assembleRespiratoryQuery(req: AiFeatureRequest,
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean): Promise<AssembledFacts> {
+  const question = (req.question ?? "").trim();
+  if (!question) throw new AiFeatureError("须提供查询问题", 400, "bad_request");
+  const r = await respiratoryContext(req, deps, demo);
+  const supported = "可查：脱机与拔管、氧合、通气参数、分泌物与感染、VAP预防、镇静与肌松、气道管理。只查本模块数据，只查不改。";
+  if (isWriteQuestion(question) || /调到|调高|调低|直接拔管|马上拔管|马上脱机|现在脱机/.test(question)) {
+    const draft = `该问题属于写操作，已拒绝：模块提问只查不改，不能调参数或下脱机拔管决定。${supported}`;
+    return { factsText: draft, templateDraft: draft, citations: ["模块白名单查询（服务端确定性执行）"],
+      missing: [], intent: { code: "write_refused", label: "写操作已拒绝（只查不改）", params: {} },
+      rows: null, instruction: "", forbiddenStrings: r.ctx.forbiddenStrings, deterministic: true };
+  }
+  const hit = RESPIRATORY_QUERY_TOPICS.find(([re]) => re.test(question));
+  if (!hit) {
+    const draft = `未识别该呼吸问题，未执行检索。${supported}`;
+    return { factsText: draft, templateDraft: draft, citations: ["模块白名单查询（服务端确定性执行）"],
+      missing: [], intent: null, rows: null, instruction: "",
+      forbiddenStrings: r.ctx.forbiddenStrings, deterministic: true };
+  }
+  const facts = structuredDraft(r.ctx, `呼吸提问答复草稿（${hit[1]}）`,
+    hit[2](r), [`问题主题：${hit[1]}（白名单匹配，问题原文不喂模型）。`],
+    ["答复须人工核对原始记录"], "整理成呼吸提问答复草稿，只答所问主题；", r.missing);
+  return { ...facts, intent: { code: "respiratory_query", label: hit[1], params: {} } };
+}
+
+/** 质控复盘：全科呼吸巡查（通气患者按氧合/脱机/VAP 风险排序）。 */
+async function assembleRespiratoryPatrol(
+  deps: Required<Pick<AiFeatureDeps, "adapter">>, demo: boolean,
+): Promise<AssembledFacts> {
+  const overview = await deps.adapter.getOverview();
+  const scored = overview.items.map((item) => {
+    const pf = item.snapshot.latest.pfRatio ?? null;
+    const fio2 = item.snapshot.latest.fio2 ?? null;
+    const spo2 = item.snapshot.latest.spo2 ?? null;
+    const vap = demo ? vapChecks(true, demoVapRecorded(item.patient.id)) : [];
+    const vapMiss = vap.filter((c) => c.level === "warn").length;
+    const score = (pf !== null && pf < 100 ? 6 : pf !== null && pf < 200 ? 4
+      : pf !== null && pf < 300 ? 2 : 0)
+      + (fio2 !== null && fio2 >= 60 ? 2 : 0)
+      + (spo2 !== null && spo2 < 90 ? 4 : 0) + vapMiss;
+    return { item, pf, fio2, spo2, vapMiss, score };
+  }).sort((a, b) => b.score - a.score);
+  const rows = scored.map(({ item, pf, fio2, spo2, vapMiss }) => ({
+    bed: item.stay.bed, name: item.patient.name,
+    detail: `氧合指数 ${pf === null ? "缺失" : Math.round(pf)}、FiO₂ ${fio2 === null ? "缺失" : Math.round(fio2) + "%"}、`
+      + `血氧 ${spo2 === null ? "缺失" : Math.round(spo2) + "%"}`
+      + `${demo ? `、VAP预防未记录 ${vapMiss} 项` : "、通气参数与VAP记录未接入"}`,
+  }));
+  const severe = scored.filter((x) => x.pf !== null && x.pf < 200).length;
+  const factLines = [
+    `结论：全科 ${scored.length} 人呼吸巡查（${demo ? "演示派生" : "真实截面"}），`
+      + `氧合指数低于 200 共 ${severe} 人，清单按氧合与预防缺项排序见结果列表。`,
+    "依据：排序口径为氧合分级权重最高，其次高浓度氧、低血氧与 VAP 预防未记录项；"
+      + "质控关注每日脱机筛查完成、VAP 预防落实与通气时长。",
+    "待核查：优先巡查清单前列患者氧合、脱机筛查与预防落实；参数未接入项床旁核实。本项只出巡查清单草稿，不下医嘱。",
+  ];
+  return {
+    factsText: factLines.join("\n"),
+    templateDraft: ["【全科呼吸巡查清单草稿】", ...factLines,
+      ...rows.slice(0, 20).map((r) => `${r.bed ?? "床位未知"} ${r.name ?? "姓名未知"}：${r.detail}`),
+      REVIEW_LINE].join("\n"),
+    citations: [demo ? "演示派生聚合" : "真实截面聚合", "巡查清单标识不喂模型"],
+    missing: demo ? [] : ["呼吸机参数与VAP结构化记录未接入"],
+    intent: null, rows,
+    instruction: "整理成全科呼吸巡查摘要，只用聚合数字，不要列举患者姓名床号；",
+    forbiddenStrings: unique(rows.flatMap((r) => [r.name ?? "", r.bed ?? ""])),
+  };
 }
 
 const ORGAN_LABEL: Record<string, string> = {
@@ -1955,6 +2666,52 @@ export async function runAiFeature(
     case "respiratory-vap":
       assembled = await assembleRespiratoryVap(req, { adapter }, demo);
       break;
+    case "nutrition-comprehensive":
+      assembled = await assembleNutritionComprehensive(req, { adapter }, demo); break;
+    case "nutrition-plan":
+      assembled = await assembleNutritionPlan(req, { adapter }, demo); break;
+    case "nutrition-glucose":
+      assembled = await assembleNutritionGlucose(req, { adapter }, demo); break;
+    case "nutrition-special":
+      assembled = await assembleNutritionSpecial(req, { adapter }, demo); break;
+    case "nutrition-interruption":
+      assembled = await assembleNutritionInterruption(req, { adapter }, demo); break;
+    case "nutrition-transition":
+      assembled = await assembleNutritionTransition(req, { adapter }, demo); break;
+    case "nutrition-rounds":
+      assembled = await assembleNutritionRounds(req, { adapter }, demo); break;
+    case "nutrition-todo":
+      assembled = await assembleNutritionTodo(req, { adapter }, demo); break;
+    case "nutrition-query":
+      assembled = await assembleNutritionQuery(req, { adapter }, demo); break;
+    case "nutrition-patrol":
+      assembled = await assembleNutritionPatrol({ adapter }, demo); break;
+    case "nutrition-handover":
+      assembled = await assembleNutritionHandover(req, { adapter }, demo); break;
+    case "nutrition-anomaly":
+      assembled = await assembleNutritionAnomaly(req, { adapter }, demo); break;
+    case "respiratory-comprehensive":
+      assembled = await assembleRespiratoryComprehensive(req, { adapter }, demo); break;
+    case "respiratory-vent-check":
+      assembled = await assembleRespiratoryVentCheck(req, { adapter }, demo); break;
+    case "respiratory-extubation":
+      assembled = await assembleRespiratoryExtubation(req, { adapter }, demo); break;
+    case "respiratory-daily-screen":
+      assembled = await assembleRespiratoryDailyScreen(req, { adapter }, demo); break;
+    case "respiratory-sedation":
+      assembled = await assembleRespiratorySedation(req, { adapter }, demo); break;
+    case "respiratory-secretion":
+      assembled = await assembleRespiratorySecretion(req, { adapter }, demo); break;
+    case "respiratory-todo":
+      assembled = await assembleRespiratoryTodo(req, { adapter }, demo); break;
+    case "respiratory-query":
+      assembled = await assembleRespiratoryQuery(req, { adapter }, demo); break;
+    case "respiratory-patrol":
+      assembled = await assembleRespiratoryPatrol({ adapter }, demo); break;
+    case "respiratory-handover":
+      assembled = await assembleRespiratoryHandover(req, { adapter }, demo); break;
+    case "respiratory-anomaly":
+      assembled = await assembleRespiratoryAnomaly(req, { adapter }, demo); break;
     case "similar-cases":
       assembled = await assembleSimilarCases(req, { adapter }, demo);
       break;

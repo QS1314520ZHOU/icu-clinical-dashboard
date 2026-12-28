@@ -8,7 +8,7 @@
 import Link from "next/link";
 import { PatientEmptyState } from "./EmptyState";
 import { PatientPicker, formatDateTime } from "./clinical-panels";
-import { AiDraftBlock } from "./AiFeaturesPanel";
+import { AiDraftBlock, AiQueryBlock } from "./AiFeaturesPanel";
 import type { SelectedBundle } from "@/lib/platform-data";
 import type { LabItem, Point } from "@/lib/workspace-data";
 import {
@@ -340,6 +340,19 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
         { label: "非营养热量", value: nonNutri === null ? "未知" : `${nonNutri} kcal/日`,
           level: nonNutri === null ? "unknown" : nonNutri >= 300 ? "warn" : undefined },
       ]} />
+      <div className="space-y-3">
+        <AiDraftBlock feature="nutrition-comprehensive" title="AI 综合评估 · 查房前（风险/达标/耐受/代谢四维）"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="一键生成" rows={12} />
+        <div className="grid gap-3 lg:grid-cols-2">
+          <AiDraftBlock feature="nutrition-todo" title="AI 待办清单 · 今天要确认什么"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成待办" rows={9} />
+          <AiQueryBlock feature="nutrition-query" title="问营养 AI"
+            patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+            placeholder="如：这个病人今天喂够了吗 / 为什么没达标" />
+        </div>
+      </div>
       <section className="panel">
         <h2 className="panel-title">
           {detail.stay.bed ?? "床位未知"} {detail.patient.name ?? "姓名未知"} · 营养核查
@@ -351,6 +364,14 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
         badge={{ text: LEVEL_LABEL[worstLevel([...readiness, pnDecision])],
           level: worstLevel([...readiness, pnDecision]) }}>
         <CheckList checks={[...readiness, pnDecision]} />
+        <div className="space-y-3 pt-3">
+          <AiDraftBlock feature="nutrition-plan" title="AI 喂养方案核查 · 途径/速率/配方对吗"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成核查" />
+          <AiDraftBlock feature="nutrition-transition" title="AI 肠外转肠内过渡评估"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成评估" />
+        </div>
       </Fold>
       <Fold title="风险筛查与特殊人群"
         badge={{ text: nrs.score === null ? "待核实" : `NRS2002 ${nrs.score} 分`,
@@ -363,6 +384,11 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
         </p>
         <SubHead>特殊人群要点</SubHead>
         <CheckList checks={special} />
+        <div className="pt-3">
+          <AiDraftBlock feature="nutrition-special" title="AI 特殊人群营养要点"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成要点" />
+        </div>
       </Fold>
       <Fold title="热量 / 蛋白目标与达标趋势">
         {det.days.length === 0
@@ -385,6 +411,11 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
               </table>
             </div>
           )}
+        <div className="pt-3">
+          <AiDraftBlock feature="nutrition-gap" title="AI 达标差距分析 · 为什么没达标"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成分析" rows={10} />
+        </div>
       </Fold>
       <Fold title="途径、耐受与中断">
         <SubHead>途径 / 速率 / 中断</SubHead>
@@ -426,6 +457,14 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
           )}
         <SubHead>不耐受处理路径</SubHead>
         <CheckList checks={intolerancePathwayChecks(det.tolerance, det.interruptions)} />
+        <div className="space-y-3 pt-3">
+          <AiDraftBlock feature="nutrition-intolerance" title="AI 喂养不耐受原因汇总"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成汇总" />
+          <AiDraftBlock feature="nutrition-interruption" title="AI 喂养中断预防清单 · 护士床旁"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成清单" />
+        </div>
       </Fold>
       <Fold title="代谢监测（再喂养 / 血糖 / 蛋白）">
         <CheckList checks={[refeedingRiskCheck(det.nrs, electrolytesLow), refeedingCheck(phosSeries)]} />
@@ -438,6 +477,14 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
           {labTrend(workspace.labs, "prealb", "前白蛋白")}
         </div>
         <p className="pt-2 text-[13px] text-host-muted">白蛋白受炎症与液体分布影响，不单独作营养判定。</p>
+        <div className="space-y-3 pt-3">
+          <AiDraftBlock feature="nutrition-refeeding" title="AI 再喂养风险综合评估"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成评估" />
+          <AiDraftBlock feature="nutrition-glucose" title="AI 血糖波动与喂养关联"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成汇总" />
+        </div>
       </Fold>
       <Fold title="计算口径（公式与代入数值）">
         <CalcTable rows={nutritionCalcRows({
@@ -488,22 +535,21 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
           </table>
         </div>
       </Fold>
-      <AiDraftBlock feature="nutrition-summary" title="营养评估摘要"
-        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-        buttonLabel="生成摘要" />
-      <Fold title="AI 草稿（达标差距 / 不耐受汇总 / 再喂养提示）">
+      <Fold title="AI 查房与质控（查房要点 / 异常提示 / 全科巡查）">
         <div className="space-y-3">
-          <AiDraftBlock feature="nutrition-gap" title="达标差距分析"
-            patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-            buttonLabel="生成分析" />
-          <AiDraftBlock feature="nutrition-intolerance" title="喂养不耐受原因汇总"
-            patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-            buttonLabel="生成汇总" />
-          <AiDraftBlock feature="nutrition-refeeding" title="再喂养风险提示"
-            patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-            buttonLabel="生成提示" />
+          <AiDraftBlock feature="nutrition-rounds" title="AI 营养查房要点"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="一键生成" rows={10} />
+          <AiDraftBlock feature="nutrition-anomaly" title="AI 异常变化提示 · 趋势突变核查"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成提示" />
+          <AiDraftBlock feature="nutrition-patrol" title="AI 全科营养巡查 · 按风险排序"
+            demo={demo} buttonLabel="生成巡查清单" rows={10} />
         </div>
       </Fold>
+      <AiDraftBlock feature="nutrition-handover" title="AI 营养交班段落 · 可并入交班"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成交班段" rows={8} />
     </div>
   );
 }
@@ -619,6 +665,19 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
         { label: "机械功估算", value: mp === null ? "未接入" : `${mp} J/min`,
           level: mp === null ? "unknown" : undefined },
       ]} />
+      <div className="space-y-3">
+        <AiDraftBlock feature="respiratory-comprehensive" title="AI 综合评估 · 查房前（氧合/通气/脱机/VAP 四维）"
+        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="一键生成" rows={12} />
+        <div className="grid gap-3 lg:grid-cols-2">
+          <AiDraftBlock feature="respiratory-todo" title="AI 待办清单 · 今天要确认什么"
+          patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+          buttonLabel="生成待办" rows={9} />
+          <AiQueryBlock feature="respiratory-query" title="问呼吸 AI"
+            patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+            placeholder="如：这个病人能不能脱机 / 拔管风险在哪" />
+        </div>
+      </div>
       <section className="panel">
         <h2 className="panel-title">
           {detail.stay.bed ?? "床位未知"} {detail.patient.name ?? "姓名未知"} · 通气参数
@@ -647,25 +706,56 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
           badge={{ text: LEVEL_LABEL[st.level], level: st.level }}
           open={i === currentStep && currentStepIdx >= 0}>
           <CheckList checks={st.checks} />
+          {st.step === "通气启动与肺保护" && (
+            <div className="pt-3">
+              <AiDraftBlock feature="respiratory-vent-check" title="AI 通气参数合理性核查 · 肺保护逐项"
+              patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+              buttonLabel="生成核查" />
+            </div>
+          )}
           {st.step === "氧合目标与 PEEP/FiO₂" && (
             <div className="pt-3">
-              <AiDraftBlock feature="respiratory-oxygenation" title="氧合恶化归因"
+              <AiDraftBlock feature="respiratory-oxygenation" title="AI 氧合恶化归因 · 为什么氧合变差"
                 patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
                 buttonLabel="生成归因" />
             </div>
           )}
+          {st.step === "俯卧位/肌松指征" && (
+            <div className="pt-3">
+              <AiDraftBlock feature="respiratory-sedation" title="AI 镇静与通气协同核查"
+              patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+              buttonLabel="生成核查" />
+            </div>
+          )}
+          {st.step === "每日镇静中断与脱机筛查" && (
+            <div className="pt-3">
+              <AiDraftBlock feature="respiratory-daily-screen" title="AI 每日脱机筛查解读 · 呼吸治疗师"
+              patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+              buttonLabel="生成解读" />
+            </div>
+          )}
           {st.step === "SBT 实施与失败标准" && (
             <div className="pt-3">
-              <AiDraftBlock feature="respiratory-weaning" title="脱机就绪度解读"
+              <AiDraftBlock feature="respiratory-weaning" title="AI 脱机就绪度解读 · 能不能脱机"
                 patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
                 buttonLabel="生成解读" />
             </div>
           )}
-          {st.step === "VAP 预防全程" && (
+          {st.step === "拔管后支持" && (
             <div className="pt-3">
-              <AiDraftBlock feature="respiratory-vap" title="VAP 风险核查清单"
-                patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-                buttonLabel="生成清单" />
+              <AiDraftBlock feature="respiratory-extubation" title="AI 拔管后支持方案要点 · 拔管风险在哪"
+              patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+              buttonLabel="生成要点" />
+            </div>
+          )}
+          {st.step === "VAP 预防全程" && (
+            <div className="space-y-3 pt-3">
+              <AiDraftBlock feature="respiratory-vap" title="AI VAP 风险综合评估"
+              patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+              buttonLabel="生成评估" />
+              <AiDraftBlock feature="respiratory-secretion" title="AI 气道分泌物与感染信号汇总"
+              patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+              buttonLabel="生成汇总" />
             </div>
           )}
         </Fold>
@@ -737,9 +827,18 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
           </table>
         </div>
       </Fold>
-      <AiDraftBlock feature="respiratory-summary" title="呼吸支持评估摘要"
-        patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
-        buttonLabel="生成摘要" />
+      <Fold title="AI 质控复盘（异常提示 / 全科巡查）">
+        <div className="space-y-3">
+          <AiDraftBlock feature="respiratory-anomaly" title="AI 异常变化提示 · 趋势突变核查"
+          patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+          buttonLabel="生成提示" />
+          <AiDraftBlock feature="respiratory-patrol" title="AI 全科呼吸巡查 · 按风险排序"
+            demo={demo} buttonLabel="生成巡查清单" rows={10} />
+        </div>
+      </Fold>
+      <AiDraftBlock feature="respiratory-handover" title="AI 呼吸交班段落 · 可并入交班"
+      patientId={detail.patient.id} stayId={detail.stay.id} demo={demo}
+      buttonLabel="生成交班段" rows={8} />
     </div>
   );
 }

@@ -38,7 +38,16 @@ type FeatureCode =
   | "nutrition-summary"
   | "respiratory-summary"
   | "nutrition-gap" | "nutrition-intolerance" | "nutrition-refeeding"
-  | "respiratory-weaning" | "respiratory-oxygenation" | "respiratory-vap";
+  | "respiratory-weaning" | "respiratory-oxygenation" | "respiratory-vap"
+  | "nutrition-comprehensive" | "nutrition-plan" | "nutrition-glucose"
+  | "nutrition-special" | "nutrition-interruption" | "nutrition-transition"
+  | "nutrition-rounds" | "nutrition-todo" | "nutrition-query"
+  | "nutrition-patrol" | "nutrition-handover" | "nutrition-anomaly"
+  | "respiratory-comprehensive" | "respiratory-vent-check"
+  | "respiratory-extubation" | "respiratory-daily-screen"
+  | "respiratory-sedation" | "respiratory-secretion" | "respiratory-todo"
+  | "respiratory-query" | "respiratory-patrol" | "respiratory-handover"
+  | "respiratory-anomaly";
 
 interface FeatureResult {
   mode: "llm" | "template";
@@ -276,6 +285,21 @@ function DraftEditor({
         aria-label={ariaLabel}
         placeholder="服务未返回草稿内容，可在此手工填写"
       />
+      {runState.result.rows && runState.result.rows.length > 0 && (
+        <div className="overflow-x-auto pt-2">
+          <table className="data-table" style={{ tableLayout: "fixed" }}>
+            <thead><tr><th style={{ width: 150 }}>床位 / 患者</th><th>巡查要点</th></tr></thead>
+            <tbody>
+              {runState.result.rows.map((row, i) => (
+                <tr key={i}>
+                  <td className="font-semibold">{row.bed || "床位未知"} {row.name || "姓名未知"}</td>
+                  <td>{row.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <ResultMeta result={runState.result} />
       {withConfirm && (
         <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -304,15 +328,24 @@ export function AiDraftBlock({
     | "antibiotic-timeliness" | "change-attribution" | "similar-cases"
     | "nutrition-summary" | "respiratory-summary"
     | "nutrition-gap" | "nutrition-intolerance" | "nutrition-refeeding"
-    | "respiratory-weaning" | "respiratory-oxygenation" | "respiratory-vap";
+    | "respiratory-weaning" | "respiratory-oxygenation" | "respiratory-vap"
+  | "nutrition-comprehensive" | "nutrition-plan" | "nutrition-glucose"
+    | "nutrition-special" | "nutrition-interruption" | "nutrition-transition"
+    | "nutrition-rounds" | "nutrition-todo" | "nutrition-query"
+    | "nutrition-patrol" | "nutrition-handover" | "nutrition-anomaly"
+    | "respiratory-comprehensive" | "respiratory-vent-check"
+    | "respiratory-extubation" | "respiratory-daily-screen"
+    | "respiratory-sedation" | "respiratory-secretion" | "respiratory-todo"
+    | "respiratory-query" | "respiratory-patrol" | "respiratory-handover"
+    | "respiratory-anomaly";
   title: string;
-  patientId: string;
+  patientId?: string;
   stayId?: string;
   demo: boolean;
   buttonLabel: string;
   rows?: number;
 }) {
-  const runState = useFeatureRun(feature, patientId);
+  const runState = useFeatureRun(feature, patientId ?? "");
   return (
     <section className="panel">
       <h2 className="panel-title">
@@ -336,6 +369,54 @@ export function AiDraftBlock({
         <div className="px-4 pb-3">
           <RunFeedback runState={runState} />
           <DraftEditor runState={runState} rows={rows} ariaLabel={`${title}草稿`} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+
+/** 模块内自然语言提问：白名单只查本模块数据，只查不改。 */
+export function AiQueryBlock({
+  feature, title, patientId, stayId, demo, placeholder,
+}: {
+  feature: "nutrition-query" | "respiratory-query";
+  title: string;
+  patientId: string;
+  stayId?: string;
+  demo: boolean;
+  placeholder: string;
+}) {
+  const runState = useFeatureRun(feature, patientId);
+  const [question, setQuestion] = useState("");
+  return (
+    <section className="panel">
+      <h2 className="panel-title">
+        {title}
+        {demo && <span className="tag-demo">演示</span>}
+        <span className="text-[12px] font-normal text-host-muted">只查本模块数据</span>
+      </h2>
+      <div className="flex flex-wrap gap-2 px-4 pb-3 pt-1">
+        <input
+          type="search" value={question} placeholder={placeholder}
+          aria-label={title} className="min-w-[240px] flex-1"
+          onChange={(e) => setQuestion(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && question.trim()) {
+              runState.run({ patientId, stayId, question: question.trim() });
+            }
+          }}
+        />
+        <button type="button" className="btn"
+          disabled={runState.loading || !question.trim()}
+          onClick={() => runState.run({ patientId, stayId, question: question.trim() })}>
+          {runState.loading ? "查询中…" : "提问"}
+        </button>
+      </div>
+      {runState.status !== "idle" && (
+        <div className="px-4 pb-3">
+          <RunFeedback runState={runState} />
+          <DraftEditor runState={runState} rows={6} ariaLabel={`${title}答复`} />
         </div>
       )}
     </section>
@@ -468,7 +549,22 @@ export function NlQuerySearch() {
                   <EmptyState inline kind="empty" title="无匹配记录" detail="换个问法再查，只查不改" />
                 )
               )}
-              <ResultMeta result={runState.result} />
+              {runState.result.rows && runState.result.rows.length > 0 && (
+        <div className="overflow-x-auto pt-2">
+          <table className="data-table" style={{ tableLayout: "fixed" }}>
+            <thead><tr><th style={{ width: 150 }}>床位 / 患者</th><th>巡查要点</th></tr></thead>
+            <tbody>
+              {runState.result.rows.map((row, i) => (
+                <tr key={i}>
+                  <td className="font-semibold">{row.bed || "床位未知"} {row.name || "姓名未知"}</td>
+                  <td>{row.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <ResultMeta result={runState.result} />
             </>
           )}
         </div>
