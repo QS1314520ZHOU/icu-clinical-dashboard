@@ -31,9 +31,9 @@
 标明、来源与人工审核、不自动医嘱）与风险模型状态（未启用/无法评估/
 正常、规则与 ML 分开）`tests/realtime-ai.test.ts`。
 
-### AI 功能（六项嵌工作流，五项已下线界面）
+### AI 功能（九项嵌工作流，五项已下线界面）
 
-保留六项，入口在医生正在看的页面，不用专门去 AI 工作台
+保留九项，入口在医生正在看的页面，不用专门去 AI 工作台
 （主导航已移除 AI、患者工作台已移除 AI 页签，`/ai` 路由保留为
 次级深链入口，只显保留项）：
 
@@ -50,6 +50,14 @@
 - `nl-query` 自然语言查询：顶栏搜索框，结果下拉展示；
   意图白名单服务端确定性执行、rows 返回床号姓名、
   写操作拒绝只查不改
+- `antibiotic-timeliness` 抗生素时效解读：脓毒症页时效面板下，
+  首剂是否及时/疗程/培养回报后建议核查降阶梯，只提示不下医嘱
+- `change-attribution` 病情变化归因：患者概览，SOFA/指标变化
+  与同时事件汇总，相关不等于因果、不确诊
+- `similar-cases` 相似病例检索摘要：脓毒症页，同诊断同类组
+  聚合统计（在科评分分布/历史已出科例数与住院时长），
+  只聚合不露个人标识；转归字段未接入，不统计转归率，
+  无同类数据明示；患者限定授权拒绝（聚合口径）
 
 **已下线（界面移除，代码保留）**：`dept-report` 科室日报/周报、
 `quality-attribution` 质控归因、`family-communication` 家属沟通要点、
@@ -73,8 +81,24 @@
 核查清单、Bundle 时效倒计时（T0 参考、非正式判定）、关键指标
 异常核查、评分变化解读，依据与取舍见
 `docs/AI_CLINICAL_RESEARCH.md`，实现 `lib/clinical-checks.ts`。
+抗生素时效（规则，非 AI）已嵌脓毒症页与患者概览——首剂距
+识别参考时刻（疑似感染事件，非正式判定）、疗程天数（在用/
+停用明示）、培养送检与回报状态；超 1 小时未首剂标红，
+识别前已用明示，真实模式培养回报未接入明示不编造阳性阴性，
+实现 `lib/antibiotic-timeliness.ts`、`components/AntibioticPanel.tsx`。
+Bundle 时效复盘（规则聚合，非 AI）已嵌质控页——每项实际耗时
+（乳酸/血培养/抗生素/补液启动/升压药/乳酸复测）、卡点步骤
+（未达标占比与平均超时）、科室月度时效分布（目标内占比/
+中位耗时）；复盘样本只含已确认纳入，待人工审核不进复盘
+分母，严格分母不变；真实模式规则源未返回分项完成时间，
+复盘明示未接入，演示截面仅单月不编造历史月份，
+实现 `lib/bundle-review.ts`、`components/QualityBoard.tsx`。
 证据：`lib/ai-features.ts`、`components/AiFeaturesPanel.tsx`、
-`app/api/ai/features/route.ts`、`tests/ai-features.test.ts`。
+`app/api/ai/features/route.ts`、`tests/ai-features.test.ts`、
+`tests/ai-features-extended.test.ts`、
+`tests/antibiotic-bundle-review.test.ts`；
+截图 `docs/screenshots/sepsis-antibiotic.png`、
+`docs/screenshots/quality-bundle-review.png`。
 
 ## 二、已实现但缺测试（1）
 

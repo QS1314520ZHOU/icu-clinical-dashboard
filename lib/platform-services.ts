@@ -37,6 +37,15 @@ async function demoQualitySummary(): Promise<QualitySummary> {
       map: item.snapshot.latest.map ?? null,
       interventions: detail?.interventions ?? [],
       snapshotHour: item.snapshot.hour,
+      episodeHour: item.snapshot.suspectedInfectionHour,
+      episodeMonth: item.snapshot.suspectedInfectionHour === null ? null
+        : new Intl.DateTimeFormat("zh-CN", {
+            timeZone: "Asia/Shanghai", year: "numeric", month: "long",
+          }).format(new Date(
+            new Date(item.snapshot.time).getTime()
+            - (item.snapshot.hour - item.snapshot.suspectedInfectionHour) * 3600_000,
+          )),
+      lactatePoints: detail?.series.lactate ?? [],
     };
   }));
   return buildDemoQuality(inputs);

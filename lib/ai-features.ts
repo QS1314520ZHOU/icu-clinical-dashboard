@@ -24,12 +24,15 @@ import { dataMode, DatasourceUnavailableError, datasourceStatus } from "./dataso
 import { loadDepartment, loadQuality, type DepartmentLoadResult, type QualityLoadResult } from "./platform-services";
 import type { QualitySummary } from "./quality-adapter";
 import { METRICS, RISK_LABEL, type Alert, type MetricCode } from "./types";
+import { antibioticTimeliness } from "./antibiotic-timeliness";
+import { buildWorkspace } from "./workspace-data";
 
 export const AI_FEATURES = [
   "patient-summary", "alert-explain", "dept-report", "nl-query",
   "quality-attribution",
   "handover-draft", "rounds-points", "order-check",
   "lab-interpretation", "transfer-summary", "family-communication",
+  "antibiotic-timeliness", "change-attribution", "similar-cases",
 ] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
@@ -1390,6 +1393,220 @@ async function assembleFamilyCommunication(
   ], "整理成家属沟通要点草稿，用通俗中文，分段写病情概况、治疗类别、沟通要点、需核实事项；不作预后确定性承诺；");
 }
 
+
+// ---------------------------------------------------------------- 抗生素时效解读 / 病情变化归因 / 相似病例
+
+async function assembleAntibioticTimeliness(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { detail } = ctx;
+  const workspace = buildWorkspace({
+    mode: demo ? "demo" : "real",
+    patient: detail.patient, stay: detail.stay, series: detail.series,
+    interventions: detail.interventions, latestHour: detail.snapshot.hour,
+    stays: detail.stays,
+  });
+  const timeliness = antibioticTimeliness({
+    interventions: detail.interventions,
+    cultureExams: workspace.exams.filter((e) => e.category === "培养"),
+    nowHour: detail.snapshot.hour,
+    suspectedInfectionHour: detail.snapshot.suspectedInfectionHour,
+    // 真实模式培养回报未接入（workspace exams 为空），明示不编造
+    cultureReportAvailable: demo,
+  });
+  const activeCourses = timeliness.courses.filter((c) => c.active);
+  const checks: string[] = [];
+  if (timeliness.firstDoseStatus === "late"
+    || timeliness.firstDoseStatus === "overdue-missing") {
+    checks.push("复盘首剂卡点（识别、医嘱、配药、执行各环节记录）");
+  }
+  if (timeliness.culture.reportStatus === "已回报"
+    || timeliness.culture.reportStatus === "初步回报") {
+    checks.push("培养已回报，核查药敏结果，由医护评估降阶梯机会（只提示核查，不下医嘱）");
+  } else if (timeliness.culture.sentHour !== null) {
+    checks.push("追踪培养回报，回报前不据此排除感染");
+  } else {
+    checks.push("核对血培养是否已送检及送检时机（抗生素前）");
+  }
+  if (activeCourses.length) {
+    checks.push("核查当前疗程继续用药指征、复查安排与停药评估时机");
+  }
+  return finishPatientDraft(ctx, "抗生素时效解读草稿", [
+    ctx.statusLine,
+    `时效（规则计算，识别时刻为${timeliness.recognitionBasis}）：${timeliness.lines.join("")}`,
+    `建议核查：${unique(checks).join("；")}。本项只提示核查，不下医嘱、不调剂量。`,
+  ], "整理成抗生素时效解读草稿，分段写首剂是否及时、疗程、培养回报与建议核查；"
+    + "只提示核查，严禁给出用药、剂量、停药或降阶梯处置指令；",
+  timeliness.missing);
+}
+
+
+
+const ORGAN_LABEL: Record<string, string> = {
+  respiratory: "呼吸", coagulation: "凝血", liver: "肝脏",
+  cardiovascular: "循环", cns: "神经", renal: "肾脏",
+};
+
+async function assembleChangeAttribution(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { detail } = ctx;
+  const hour = detail.snapshot.hour;
+  const before = [...detail.scoreHistory]
+    .reverse().find((s) => s.hour <= hour - 24) ?? null;
+  const organChanges: string[] = [];
+  if (before) {
+    for (const sub of detail.snapshot.sofa.subScores) {
+      const prev = before.organs?.[sub.organ] ?? null;
+      if (prev === null || sub.score === null || prev === sub.score) continue;
+      organChanges.push(
+        `${ORGAN_LABEL[sub.organ] ?? sub.label}系统子分 ${prev} → ${sub.score}`,
+      );
+    }
+  }
+  const recentInterventions = unique(detail.interventions
+    .filter((i) => i.startHour <= hour && i.startHour > hour - 24)
+    .map((i) => INTERVENTION_LABEL[i.type] ?? "其他干预"));
+  const sofaLine = before
+    ? `SOFA 24 小时对比：${before.sofa} → ${detail.snapshot.sofa.total}`
+      + `${before.sofaComplete && detail.snapshot.sofa.complete
+        ? "" : "（含不完整评分，总分为下限，变化仅作参考）"}。`
+    : "SOFA 24 小时对比数据不足，无法判定变化幅度（资料不足）。";
+  const extraMissing = [
+    ...(before ? [] : ["24 小时前评分缺失"]),
+    ...(ctx.trend.lines.length ? [] : ["指标 24 小时趋势对比数据不足"]),
+  ];
+  return finishPatientDraft(ctx, "病情变化归因草稿", [
+    ctx.statusLine,
+    `变化概览：${sofaLine}`
+      + `${ctx.trend.lines.length
+        ? `指标变化：${ctx.trend.lines.join("；")}。`
+        : "指标趋势对比数据不足，不编造变化。"}`,
+    `同时出现的变化（相关不等于因果，原因须床旁判断）：`
+      + `${organChanges.length
+        ? `器官子分变化包括${organChanges.join("、")}；`
+        : "器官子分无可比变化或对比数据不足；"}`
+      + `${detail.snapshot.earlyWarning.signals.length
+        ? `趋势信号包括${detail.snapshot.earlyWarning.signals
+            .map((s) => `${s.label}（${s.evidence}）`).join("、")}；`
+        : "无趋势早期预警信号（规则评估）；"}`
+      + `${recentInterventions.length
+        ? `近 24 小时新增干预类别包括${recentInterventions.join("、")}（不含剂量）。`
+        : "近 24 小时无新增干预类别记录。"}`,
+    "归因限制：本草稿只汇总评分、指标与事件的同时变化，不确诊、不判定因果；"
+      + "感染源、容量、药物等因素须结合床旁评估与检查结果判断。",
+  ], "整理成病情变化归因草稿，分段写变化概览、同时出现的变化、归因限制；"
+    + "只说相关不说因果，不确诊、不给处置指令；",
+  extraMissing);
+}
+
+/**
+ * 相似病例诊断匹配（透明口径：共享任一同类组即同类）；
+ * 同义表述归一组（脓毒症/脓毒性休克、肺炎/肺部感染）。
+ */
+const DIAGNOSIS_GROUPS: { label: string; terms: string[] }[] = [
+  { label: "脓毒症/脓毒性休克", terms: ["脓毒症", "脓毒性休克"] },
+  { label: "肺炎/肺部感染", terms: ["肺炎", "肺部感染"] },
+  { label: "腹腔感染", terms: ["腹腔感染"] },
+  { label: "胆道感染", terms: ["胆道感染"] },
+  { label: "心力衰竭", terms: ["心力衰竭"] },
+  { label: "心肌梗死/心源性休克", terms: ["心肌梗死", "心源性休克"] },
+  { label: "肾损伤", terms: ["肾损伤"] },
+  { label: "颅脑外伤", terms: ["颅脑外伤"] },
+  { label: "多发伤", terms: ["多发伤"] },
+  { label: "术后", terms: ["术后"] },
+];
+
+function diagnosisKeywords(diagnosis: string | null): string[] {
+  if (!diagnosis) return [];
+  return DIAGNOSIS_GROUPS
+    .filter((g) => g.terms.some((t) => diagnosis.includes(t)))
+    .map((g) => g.label);
+}
+
+async function assembleSimilarCases(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const detail = await loadPatientDetail(req, deps);
+  const ctx = patientContext(detail, demo);
+  const keywords = diagnosisKeywords(detail.patient.diagnosis);
+  const missing: string[] = [
+    "转归（好转/死亡/转出）字段未接入，不统计转归率",
+  ];
+  if (!keywords.length) {
+    return finishPatientDraft(ctx, "相似病例检索摘要草稿", [
+      ctx.statusLine,
+      "记录诊断未命中同类匹配关键词，无法检索相似病例，不编造统计。",
+    ], "整理成相似病例检索摘要草稿，说明无法检索的原因；不编造统计；",
+    [...missing, "记录诊断无法归类"]);
+  }
+  const overview = await deps.adapter.getOverview();
+  const sameCurrent = overview.items.filter((item) =>
+    item.patient.id !== detail.patient.id
+    && diagnosisKeywords(item.patient.diagnosis)
+      .some((k) => keywords.includes(k)));
+  // 历史已出科病例：逐人取住院记录聚合，只统计例数与住院时长，
+  // 不露个人标识；无历史数据时明示未接入/无数据。
+  const historical: { days: number }[] = [];
+  for (const item of sameCurrent) {
+    const other = await deps.adapter.getPatientDetail(item.patient.id)
+      .catch(() => null);
+    for (const stay of other?.stays ?? []) {
+      if (!stay.dischargeTime || !stay.admitTime) continue;
+      const days = (new Date(stay.dischargeTime).getTime()
+        - new Date(stay.admitTime).getTime()) / 86_400_000;
+      if (Number.isFinite(days) && days >= 0) historical.push({ days });
+    }
+  }
+  const sofaValues = sameCurrent.map((i) => i.snapshot.sofa.total)
+    .sort((a, b) => a - b);
+  const medianOf = (values: number[]): number | null => {
+    if (!values.length) return null;
+    const mid = Math.floor(values.length / 2);
+    return values.length % 2
+      ? values[mid] : Math.round(((values[mid - 1] + values[mid]) / 2) * 10) / 10;
+  };
+  const triggered = sameCurrent
+    .filter((i) => i.snapshot.sepsis.triggered).length;
+  const highRisk = sameCurrent
+    .filter((i) => i.snapshot.risk === "high").length;
+  const total = sameCurrent.length + historical.length;
+  const lines = [
+    ctx.statusLine,
+    `同类口径：记录诊断共享同类组「${keywords.join("、")}」的其他患者`
+      + `${demo ? "（演示数据）" : ""}，只聚合统计、不显示个人标识。`,
+  ];
+  if (total === 0) {
+    lines.push("当前无同类在科或历史已出科病例数据，无法统计，不编造。");
+    missing.push("同类病例数据为空");
+  } else {
+    lines.push(
+      `同类在科 ${sameCurrent.length} 例`
+      + `${sofaValues.length
+        ? `，SOFA 中位 ${medianOf(sofaValues)} 分（范围 ${sofaValues[0]}–${sofaValues[sofaValues.length - 1]} 分，含不完整评分为下限）`
+        : ""}`
+      + `，脓毒症规则筛查触发 ${triggered} 例，高风险 ${highRisk} 例。`,
+    );
+    lines.push(historical.length
+      ? `同类历史已出科 ${historical.length} 例，住院时长中位 `
+        + `${medianOf(historical.map((h) => Math.round(h.days * 10) / 10))} 天；`
+        + "转归字段未接入，好转/死亡/转出情况未知，不统计转归率。"
+      : "同类历史已出科病例无数据（历史病例接口未返回），转归情况未知，不编造。");
+    if (total < 3) {
+      lines.push("同类样本很少，统计仅供参考，不作预后判断。");
+    }
+  }
+  return finishPatientDraft(ctx, "相似病例检索摘要草稿", lines,
+    "整理成相似病例检索摘要草稿，分段写同类口径、聚合统计、数据限制；"
+    + "只聚合不列举个人，不作预后确定性判断；",
+  missing);
+}
+
 // ---------------------------------------------------------------- 编排
 
 /**
@@ -1446,6 +1663,15 @@ export async function runAiFeature(
       break;
     case "family-communication":
       assembled = await assembleFamilyCommunication(req, { adapter }, demo);
+      break;
+    case "antibiotic-timeliness":
+      assembled = await assembleAntibioticTimeliness(req, { adapter }, demo);
+      break;
+    case "change-attribution":
+      assembled = await assembleChangeAttribution(req, { adapter }, demo);
+      break;
+    case "similar-cases":
+      assembled = await assembleSimilarCases(req, { adapter }, demo);
       break;
     default:
       throw new AiFeatureError("功能不合法", 400, "bad_request");

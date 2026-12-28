@@ -255,6 +255,113 @@ export default function QualityBoard({
             </section>
           </div>
 
+
+          <section className="panel">
+            <h2 className="panel-title">
+              Bundle 时效复盘
+              {demo && <span className="tag-demo">演示</span>}
+              <span className="text-[12px] font-normal text-host-muted">
+                规则聚合，与正式完成率分开看
+              </span>
+            </h2>
+            {!summary.bundleReview ? (
+              <EmptyState inline kind="missing" title="时效复盘未接入"
+                detail="规则源未返回各 Bundle 项目的完成时间，实际耗时、卡点与月度分布暂不可评估，不编造数据；分项完成计数见上方。" />
+            ) : summary.bundleReview.cases === 0 ? (
+              <EmptyState inline kind="missing" title="暂无可复盘病例"
+                detail={`已确认纳入且识别时刻已知的病例为 0 例；待人工审核 ${summary.bundleReview.pendingReview} 例不进复盘分母。`} />
+            ) : (
+              <div className="space-y-3 px-4 py-3">
+                <p className="text-[13px] leading-6">
+                  复盘病例 {summary.bundleReview.cases} 例（已确认纳入）
+                  {summary.bundleReview.pendingReview > 0
+                    ? `，待人工审核 ${summary.bundleReview.pendingReview} 例不进复盘分母` : ""}
+                  {summary.bundleReview.bottlenecks.length > 0 && (
+                    <>；卡点最明显：<strong className="text-risk-warn">
+                      {summary.bundleReview.bottlenecks[0].label}
+                    </strong>
+                    （未达标 {summary.bundleReview.bottlenecks[0].late
+                      + summary.bundleReview.bottlenecks[0].missing}
+                    /{summary.bundleReview.bottlenecks[0].applicable} 例
+                    {summary.bundleReview.bottlenecks[0].avgOverdueMinutes !== null
+                      ? `，平均超时 ${summary.bundleReview.bottlenecks[0].avgOverdueMinutes} 分钟` : ""}）
+                    {summary.bundleReview.bottlenecks[1]
+                      ? `，其次 ${summary.bundleReview.bottlenecks[1].label}` : ""}
+                    </>
+                  )}
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Bundle 项目</th><th>时效目标</th><th>目标内</th>
+                        <th>超窗</th><th>未记录</th><th>中位耗时</th><th>平均超时</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summary.bundleReview.items.map((item) => (
+                        <tr key={item.code}>
+                          <td>{item.label}</td>
+                          <td className="tabular-nums">{item.windowHours} 小时</td>
+                          <td className="tabular-nums">
+                            {item.applicable === 0 ? "不适用"
+                              : `${item.withinTarget}/${item.applicable}`
+                                + (item.withinRate !== null ? `（${item.withinRate}%）` : "")}
+                          </td>
+                          <td className={`tabular-nums ${item.late > 0 ? "font-semibold text-risk-warn" : ""}`}>
+                            {item.applicable === 0 ? "—" : item.late}
+                          </td>
+                          <td className={`tabular-nums ${item.missing > 0 ? "font-semibold text-risk-warn" : ""}`}>
+                            {item.applicable === 0 ? "—" : item.missing}
+                          </td>
+                          <td className="tabular-nums">
+                            {item.medianMinutes === null ? "无完成记录" : `${item.medianMinutes} 分钟`}
+                          </td>
+                          <td className="tabular-nums">
+                            {item.avgOverdueMinutes === null ? "无超时" : `${item.avgOverdueMinutes} 分钟`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {summary.bundleReview.months.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr><th>月份（识别时刻）</th><th>病例</th>
+                          {summary.bundleReview.items.map((item) => (
+                            <th key={item.code}>{item.label}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summary.bundleReview.months.map((month) => (
+                          <tr key={month.month}>
+                            <td className="whitespace-nowrap">{month.month}</td>
+                            <td className="tabular-nums">{month.cases}</td>
+                            {month.items.map((item) => (
+                              <td key={item.code} className="tabular-nums">
+                                {item.applicable === 0 ? "不适用"
+                                  : `目标内 ${item.withinRate ?? "未知"}%`
+                                    + (item.medianMinutes !== null
+                                      ? ` · 中位 ${item.medianMinutes} 分钟` : " · 无完成记录")}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <p className="text-[12.5px] leading-5 text-host-muted">
+                  {summary.bundleReview.notes.join("")}
+                  {demo ? "演示截面仅覆盖当前月份，历史月份无数据不编造。" : ""}
+                </p>
+              </div>
+            )}
+          </section>
+
           <section className="panel">
             <h2 className="panel-title">患者明细</h2>
             <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">

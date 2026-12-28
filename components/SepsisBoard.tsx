@@ -21,6 +21,8 @@ import {
 } from "@/lib/workspace-data";
 import { findInfectionEpisodes } from "@/lib/infection";
 import { METRICS } from "@/lib/types";
+import AntibioticPanel from "./AntibioticPanel";
+import { AiDraftBlock } from "./AiFeaturesPanel";
 
 const STATUS_FILTERS: (SepsisStatus | "all")[] = [
   "all", "triggered", "review", "pending", "insufficient", "not-triggered",
@@ -208,6 +210,17 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
         </div>
       </section>
 
+      <AntibioticPanel
+        interventions={detail.interventions}
+        exams={workspace.exams}
+        ctx={ctx}
+        suspectedInfectionHour={snapshot.suspectedInfectionHour}
+        demo={demo}
+      />
+      <AiDraftBlock feature="antibiotic-timeliness" title="抗生素时效解读"
+        patientId={patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="生成解读" rows={6} />
+
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <section className="panel">
           <h2 className="panel-title">感染时间轴</h2>
@@ -266,6 +279,10 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
             )}
         </section>
       </div>
+
+      <AiDraftBlock feature="similar-cases" title="相似病例检索摘要"
+        patientId={patient.id} stayId={detail.stay.id} demo={demo}
+        buttonLabel="检索同类病例" rows={6} />
     </div>
   );
 }

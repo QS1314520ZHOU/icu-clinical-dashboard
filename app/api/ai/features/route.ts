@@ -11,7 +11,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/ai/features — AI 功能（患者摘要/预警解释/科室报告/自然语言查询/质控归因/
- * 交班/查房/医嘱核查/检验解读/转科小结/家属沟通）。契约：
+ * 交班/查房/医嘱核查/检验解读/转科小结/家属沟通/抗生素时效解读/
+ * 病情变化归因/相似病例检索摘要）。契约：
  * body {feature, patientId?, stayId?, alertId?, reportType?, question?, period?}
  * 200 {feature, mode:"llm"|"template", model, label, draft, citations,
  *      missing, requiresReview:true, demo, fallbackReason, intent, rows}
@@ -32,11 +33,14 @@ const ALLOWED_FIELDS = [
 
 const AGGREGATE_FEATURES: AiFeature[] = [
   "dept-report", "quality-attribution", "nl-query",
+  // 相似病例聚合其他患者统计，患者限定授权拒绝（只聚合不露标识）
+  "similar-cases",
 ];
 
 const PATIENT_FEATURES: AiFeature[] = [
   "patient-summary", "handover-draft", "rounds-points", "order-check",
   "lab-interpretation", "transfer-summary", "family-communication",
+  "antibiotic-timeliness", "change-attribution", "similar-cases",
 ];
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;

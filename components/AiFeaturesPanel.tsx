@@ -31,7 +31,10 @@ type FeatureCode =
   | "nl-query"
   | "handover-draft"
   | "rounds-points"
-  | "lab-interpretation";
+  | "lab-interpretation"
+  | "antibiotic-timeliness"
+  | "change-attribution"
+  | "similar-cases";
 
 interface FeatureResult {
   mode: "llm" | "template";
@@ -293,7 +296,8 @@ function DraftEditor({
 export function AiDraftBlock({
   feature, title, patientId, stayId, demo, buttonLabel, rows = 7,
 }: {
-  feature: "patient-summary" | "handover-draft" | "rounds-points" | "lab-interpretation";
+  feature: "patient-summary" | "handover-draft" | "rounds-points" | "lab-interpretation"
+    | "antibiotic-timeliness" | "change-attribution" | "similar-cases";
   title: string;
   patientId: string;
   stayId?: string;

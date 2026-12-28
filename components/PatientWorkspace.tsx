@@ -11,6 +11,7 @@ import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import { useMemo, useState } from "react";
 import RiskBadge from "./RiskBadge";
 import { AiDraftBlock, AlertExplainInline } from "./AiFeaturesPanel";
+import AntibioticPanel from "./AntibioticPanel";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
 import {
   ExamList, FluidPanel, InterventionTimeline, LabTable, MedTable,
@@ -644,6 +645,16 @@ export default function PatientWorkspace({
         <AiDraftBlock feature="patient-summary" title="病情摘要"
           patientId={patient.id} stayId={stay.id} demo={demo}
           buttonLabel="生成摘要" rows={6} />
+        <AntibioticPanel
+          interventions={detail.interventions}
+          exams={workspace.exams}
+          ctx={ctx}
+          suspectedInfectionHour={snapshot.suspectedInfectionHour}
+          demo={demo}
+        />
+        <AiDraftBlock feature="change-attribution" title="病情变化归因"
+          patientId={patient.id} stayId={stay.id} demo={demo}
+          buttonLabel="生成归因草稿" rows={6} />
         {clinicalChecksPanel()}
         {detail.backendAssessment && (
           <section className="panel">

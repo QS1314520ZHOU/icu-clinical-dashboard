@@ -28,6 +28,7 @@ import {
 } from "./icu05-denominator";
 import { timeoutEnvMs } from "./datasource";
 import { cleanGroupLabel, isDirtyDeptCode } from "./dept-code";
+import { buildBundleReview, type BundleReview } from "./bundle-review";
 
 export interface QualityPatientRow {
   patientId: string | null;
@@ -126,6 +127,11 @@ export interface QualitySummary {
   issues: string[];
   /** 字段级缺失说明（规则源未返回的字段明说，不推算） */
   missingFields: string[];
+  /**
+   * Bundle 时效复盘（每项耗时/卡点/月度分布，规则聚合）；
+   * 真实模式规则源未返回分项完成时间为 null，界面明示未接入。
+   */
+  bundleReview?: BundleReview | null;
 }
 
 export const K01_CONFLICT_NOTICE =
@@ -597,6 +603,8 @@ export function mapQualitySummary(args: {
     groups,
     issues,
     missingFields: [...new Set(missingFields)],
+    // 规则源不返回分项完成时间，时效复盘未接入，不编造耗时
+    bundleReview: null,
   };
 }
 
@@ -718,6 +726,12 @@ export interface DemoQualityPatientInput {
   map: number | null;
   interventions: { type: string; startHour: number; endHour: number | null }[];
   snapshotHour: number;
+  /** 识别参考时刻（疑似感染事件小时）；缺省未知，不进时效复盘 */
+  episodeHour?: number | null;
+  /** 识别时刻所在月（人话）；缺省未知，不进月度分布 */
+  episodeMonth?: string | null;
+  /** 乳酸观测（时效复盘测乳酸/复测）；缺省为空 */
+  lactatePoints?: { hour: number; value: number }[];
 }
 
 const BUNDLE_DEFS: { label: string; check: (p: DemoQualityPatientInput) => boolean | null }[] = [
@@ -874,5 +888,14 @@ export function buildDemoQuality(
     issues: patients.filter((p) => p.issue)
       .map((p) => `${p.bed} ${p.name}：${p.issue}`),
     missingFields: [],
+    bundleReview: buildBundleReview(inputs.map((p, i) => ({
+      candidateStatus: patients[i].candidateStatus,
+      episodeHour: p.episodeHour ?? null,
+      episodeMonth: p.episodeMonth ?? null,
+      nowHour: p.snapshotHour,
+      interventions: p.interventions,
+      lactatePoints: p.lactatePoints ?? [],
+      mapLatest: p.map,
+    }))),
   };
 }
