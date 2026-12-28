@@ -88,19 +88,26 @@ export default function RealtimeStatus({
   }, [mode, authorized, fingerprint]);
 
   const label = mode === "real" ? "推送未接入"
-    : !authorized ? "推送待宿主授权"
+    : !authorized ? "推送待授权"
     : mode === "invalid" ? "推送不可用"
-      : state === "connected" ? "演示模拟推送已连接"
-        : state === "reconnecting" ? "演示模拟推送重连中"
-          : state === "connecting" ? "演示模拟推送连接中" : "演示模拟推送已断开";
+      : state === "connected" ? "推送已连接"
+        : state === "reconnecting" ? "推送重连中"
+          : state === "connecting" ? "推送连接中" : "推送已断开";
   const title = lastEvent
     ? `最近事件：${REALTIME_EVENT_LABEL[lastEvent.type]} ${lastEvent.occurredAt}`
-    : label;
+    : mode === "demo" ? `演示模拟${label}` : label;
   return (
     <span
       title={title}
-      className="border border-[#d7e5f7] bg-[#f4f8ff] px-1.5 py-px text-[12px] font-semibold text-host-blue"
+      className="flex items-center gap-1.5 whitespace-nowrap text-[12px] text-host-muted"
     >
+      <span
+        aria-hidden="true"
+        className={`h-2 w-2 rounded-full ${
+          state === "connected" && authorized && mode === "demo"
+            ? "bg-risk-stable" : "bg-[#c3cedd]"
+        }`}
+      />
       {label}
       {lastEvent && state === "connected"
         ? ` · ${REALTIME_EVENT_LABEL[lastEvent.type]}` : ""}

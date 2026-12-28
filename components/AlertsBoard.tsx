@@ -18,7 +18,7 @@ import { formatDateTime } from "./clinical-panels";
 import { useHostAuthorization } from "./HostBridge";
 import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import {
-  ALERT_TYPE_LABEL, LIFECYCLE_FILTERS, STATUS_TO_LIFECYCLE,
+  LIFECYCLE_FILTERS, STATUS_TO_LIFECYCLE,
   alertSourceLabel, dispositionReason, escalationHint,
   lifecycleCounts, matchesLifecycle, type LifecycleFilter,
 } from "@/lib/alert-lifecycle";
@@ -47,6 +47,7 @@ export default function AlertsBoard({
   const [patientId, setPatientId] = useState<string>(initialPatientId ?? "all");
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(initialAlertId ?? null);
+  const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const highlightedRef = useRef<HTMLTableRowElement | null>(null);
@@ -157,8 +158,8 @@ export default function AlertsBoard({
 
   return (
     <div>
-      <div className="panel mb-3 px-4 py-3">
-        <div className="flex flex-nowrap gap-1.5">
+      <div className="panel mb-3 px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {LIFECYCLE_FILTERS.map((filter) => (
             <button key={filter.value} type="button" title={filter.mapping}
               className={`chip-btn ${lifecycle === filter.value ? "active" : ""}`}
@@ -167,7 +168,7 @@ export default function AlertsBoard({
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-3 pt-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
           <label className="text-[13px] text-host-muted">
             分级
             <select className="ml-2" value={level} onChange={(e) => setLevel(e.target.value)}>
@@ -204,17 +205,17 @@ export default function AlertsBoard({
               清除筛选
             </button>
           )}
-          <button type="button" className="btn btn-ghost" disabled={refreshing}
+          <button type="button" className="btn btn-quiet" disabled={refreshing}
             onClick={() => void refresh()}>
             {refreshing ? "刷新中…" : "刷新"}
           </button>
-          <span className="text-[13px] text-host-muted">
-            共 {alerts.length} 条，当前显示 {visible.length} 条
+          <span className="ml-auto text-[12px] text-host-muted">
+            共 {alerts.length} 条，显示 {visible.length} 条
           </span>
           {error && <span className="text-[13px] font-semibold text-risk-high">{error}</span>}
         </div>
         {deepLinkMissing && (
-          <p className="pt-2 text-[12.5px] font-semibold text-risk-warn">
+          <p className="pt-2 text-[13px] text-risk-warn">
             预警 {initialAlertId} 不在当前列表
           </p>
         )}
@@ -237,26 +238,26 @@ export default function AlertsBoard({
                 return [
                   <tr key={alert.id}
                     ref={highlighted ? highlightedRef : undefined}
-                    className={highlighted ? "bg-[#fff3d6] outline outline-2 outline-[#d97706]" : ""}>
+                    className={highlighted ? "bg-[#e8f1fd]" : ""}>
                     <td className="w-[76px]">
                       <RiskBadge level={alert.level} />
                       {hint.hinted && (
-                        <span className="mt-1 block whitespace-nowrap border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-[#92580a]">
-                          待升级提示
+                        <span className="mt-1 block whitespace-nowrap text-[12px] text-risk-warn">
+                          待升级
                         </span>
                       )}
                     </td>
                     <td className="whitespace-nowrap">
                       <span className="font-semibold tabular-nums">{alert.bed || "床位未知"}</span>
                       <Link href={`/patients/${encodeURIComponent(alert.patientId)}`}
-                        className="ml-2 font-semibold text-host-blue hover:underline">
+                        className="ml-2 text-host-blue hover:underline">
                         {alert.patientName || "未命名"}
                       </Link>
                     </td>
                     <td className="min-w-[180px]">
                       <span className="font-semibold">{alert.title}</span>
-                      <span className="block text-[12px] text-host-muted">
-                        {ALERT_TYPE_LABEL[alert.type]} · {alertSourceLabel(alert)}
+                      <span className="block text-[12px] leading-5 text-host-muted">
+                        {alertSourceLabel(alert)}
                       </span>
                     </td>
                     <td className="whitespace-nowrap tabular-nums">
@@ -264,7 +265,7 @@ export default function AlertsBoard({
                         ? formatDateTime(alert.time)
                         : "触发时间未知"}
                       {alert.escalatedHour !== null && alert.escalatedHour !== undefined && (
-                        <span className="block text-[12px] font-semibold text-risk-warn">
+                        <span className="block text-[12px] text-risk-warn">
                           已升级（第 {Math.round(alert.escalatedHour)}h）
                         </span>
                       )}
@@ -274,47 +275,65 @@ export default function AlertsBoard({
                         </span>
                       )}
                     </td>
-                    <td className="max-w-[420px]">
-                      {alert.evidence.reason || "证据缺失"}
-                      <span className="block text-[12px] text-host-muted tabular-nums">
-                        SOFA {alert.evidence.baselineSofa ?? "缺失"} → {alert.evidence.currentSofa ?? "缺失"}
-                        {alert.evidence.lactate !== null && alert.evidence.lactate !== undefined && Number.isFinite(alert.evidence.lactate) && ` · 乳酸 ${alert.evidence.lactate.toFixed(1)} mmol/L`}
-                        {alert.evidence.map !== null && alert.evidence.map !== undefined && Number.isFinite(alert.evidence.map) && ` · MAP ${Math.round(alert.evidence.map)} mmHg`}
-                        {alert.evidence.qsofa !== null && ` · qSOFA ${alert.evidence.qsofa}`}
-                        {alert.evidence.missing.length > 0 && ` · 缺失：${alert.evidence.missing.join("、")}`}
+                    <td className="max-w-[400px]">
+                      <span className={evidenceId === alert.id ? "" : "line-clamp-2"}>
+                        {alert.evidence.reason || "证据缺失"}
                       </span>
+                      {evidenceId === alert.id && (
+                        <span className="block pt-0.5 text-[12px] text-host-muted tabular-nums">
+                          SOFA {alert.evidence.baselineSofa ?? "缺失"} → {alert.evidence.currentSofa ?? "缺失"}
+                          {alert.evidence.lactate !== null && alert.evidence.lactate !== undefined && Number.isFinite(alert.evidence.lactate) && ` · 乳酸 ${alert.evidence.lactate.toFixed(1)} mmol/L`}
+                          {alert.evidence.map !== null && alert.evidence.map !== undefined && Number.isFinite(alert.evidence.map) && ` · MAP ${Math.round(alert.evidence.map)} mmHg`}
+                          {alert.evidence.qsofa !== null && ` · qSOFA ${alert.evidence.qsofa}`}
+                          {alert.evidence.missing.length > 0 && ` · 缺失：${alert.evidence.missing.join("、")}`}
+                        </span>
+                      )}
+                      <button
+                        type="button" className="btn-text !px-0 !py-0 text-[12px] text-host-blue"
+                        onClick={() => setEvidenceId(evidenceId === alert.id ? null : alert.id)}
+                      >
+                        {evidenceId === alert.id ? "收起依据" : "展开依据"}
+                      </button>
                     </td>
                     <td className="whitespace-nowrap">
-                      <span className={alert.status === "pending" ? "font-semibold text-[#92580a]" : "font-semibold"}>
+                      <span className={alert.status === "pending" ? "text-risk-warn" : ""}>
                         {STATUS_TO_LIFECYCLE[alert.status]}
                       </span>
-                      <span className="block text-[12px] text-host-muted">
-                        签收/处置人：{alert.handledBy ?? "未签收"}
-                        {alert.handledAt
-                          ? ` · ${formatDateTime(alert.handledAt)}`
-                          : ""}
-                      </span>
+                      {alert.handledBy && (
+                        <span className="block text-[12px] leading-5 text-host-muted">
+                          {alert.handledBy}
+                          {alert.handledAt
+                            ? ` · ${formatDateTime(alert.handledAt)}`
+                            : ""}
+                        </span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap">
-                      <div className="flex flex-nowrap gap-1.5">
+                      {/* 操作收敛：签收为主操作（高风险实心、其余描边），
+                          解除描边，关闭/审计文字按钮 */}
+                      <div className="flex flex-nowrap items-center gap-1.5">
                         {ACTIONS.filter((a) => a.status !== alert.status).map((action) => (
                           <button key={action.status} type="button"
-                            className={action.status === "acknowledged" ? "btn" : "btn btn-ghost"}
+                            className={
+                              action.status === "acknowledged"
+                                ? alert.level === "high" ? "btn" : "btn btn-ghost"
+                                : action.status === "resolved" ? "btn btn-quiet" : "btn-text"
+                            }
                             disabled={busyId === alert.id}
                             onClick={() => act(alert.id, action.status)}>
-                            {action.label}
+                            {action.status === "ignored" ? "关闭" : action.label}
                           </button>
                         ))}
                         {alert.status !== "pending" && (
-                          <button type="button" className="btn btn-ghost"
+                          <button type="button" className="btn btn-quiet"
                             disabled={busyId === alert.id}
                             onClick={() => act(alert.id, "pending")}>
                             重开
                           </button>
                         )}
-                        <button type="button" className="btn btn-ghost"
+                        <button type="button" className="btn-text"
                           onClick={() => setExpandedId(expanded ? null : alert.id)}>
-                          {expanded ? "收起审计" : "审计记录"}
+                          {expanded ? "收起" : "审计"}
                         </button>
                       </div>
                     </td>

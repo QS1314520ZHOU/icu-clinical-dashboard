@@ -112,10 +112,10 @@ export default function OverviewBoard({
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
         <label className="text-[13px] text-host-muted">
-          风险筛选
-          <select className="ml-2" value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)}>
+          风险
+          <select className="ml-1.5" value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)}>
             <option value="all">全部</option>
             {(Object.keys(RISK_LABEL) as RiskLevel[]).map((level) => (
               <option key={level} value={level}>{RISK_LABEL[level]}</option>
@@ -124,34 +124,31 @@ export default function OverviewBoard({
         </label>
         <label className="text-[13px] text-host-muted">
           医疗组
-          <select className="ml-2" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
+          <select className="ml-1.5" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
             <option value="all">全部</option>
             {groups.map((group) => (
               <option key={group} value={group}>{group}</option>
             ))}
           </select>
         </label>
-        <button type="button" onClick={() => router.refresh()}
-          className="border border-[#b9cde8] bg-white px-3 py-1 text-[13px] font-semibold text-host-blue">
-          刷新
-        </button>
-        <label className="text-[13px] text-host-muted">
-          检索
-          <input
-            type="search" className="ml-2 w-44" placeholder="姓名 / 住院号 / 床号"
-            value={query} onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
+        <input
+          type="search" className="w-44" placeholder="姓名 / 住院号 / 床号"
+          aria-label="检索患者"
+          value={query} onChange={(e) => setQuery(e.target.value)}
+        />
         <label className="text-[13px] text-host-muted">
           排序
-          <select className="ml-2" value={sort} onChange={(e) => setSort(e.target.value)}>
+          <select className="ml-1.5" value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="risk">按风险</option>
             <option value="sofa">按 SOFA</option>
             <option value="bed">按床号</option>
             <option value="los">按入科天数</option>
           </select>
         </label>
-        <span className="text-[13px] text-host-muted">显示 {visible.length} / {cards.length} 床</span>
+        <button type="button" onClick={() => router.refresh()} className="btn btn-quiet">
+          刷新
+        </button>
+        <span className="ml-auto text-[12px] text-host-muted">显示 {visible.length} / {cards.length} 床</span>
       </div>
 
       <DeptHandoverList
@@ -161,82 +158,73 @@ export default function OverviewBoard({
           .map((c) => ({ patientId: c.patientId, bed: c.bed, name: c.name }))}
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 min-[1400px]:grid-cols-4">
         {visible.map((card) => (
           <article
             key={card.patientId}
             className="panel flex flex-col border-l-4"
             style={{ borderLeftColor: RISK_BAR[card.risk] }}
           >
-            <div className="flex items-center gap-2 border-b border-[#e3ecf8] bg-[#f7fafd] px-3 py-2">
-              <span className="text-[16px] font-semibold tabular-nums">{card.bed ?? "床位未知"}</span>
-              <span className="min-w-0 flex-1 truncate text-center text-[15px] font-semibold">{card.name ?? "姓名未知"}</span>
-              <span className="whitespace-nowrap text-[12px] text-host-muted tabular-nums">
-                {card.losDays === null ? "入科天数未知" : `入科${card.losDays}天`}
+            <div className="flex items-center gap-2.5 rounded-t-lg border-b border-[#e3ecf8] bg-[#f7fafd] px-3 py-1.5">
+              <span className="text-[15px] font-semibold tabular-nums">{card.bed ?? "床位未知"}</span>
+              <span className="min-w-0 truncate text-[15px] font-semibold">{card.name ?? "姓名未知"}</span>
+              <span className="ml-auto whitespace-nowrap text-[12px] text-host-muted tabular-nums">
+                {card.losDays === null ? "入科天数未知" : `入科 ${card.losDays} 天`}
               </span>
               <span title="患者状态"><RiskBadge level={card.risk} /></span>
             </div>
 
-            <div className="flex flex-1 gap-3 px-3 pt-3">
-              <div className="flex w-[52px] shrink-0 flex-col items-center gap-1.5">
+            <div className="flex flex-1 gap-3 px-3 pt-2.5">
+              <div className="flex w-11 shrink-0 flex-col items-center gap-1">
                 {avatarSrc(card.age, card.sex) ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
                     src={avatarSrc(card.age, card.sex)!} alt="患者头像"
-                    width={52} height={52} className="block h-[52px] w-[52px] object-cover"
+                    width={44} height={44} className="block h-11 w-11 rounded object-cover"
                   />
                 ) : (
-                  <div className="flex h-[52px] w-[52px] items-center justify-center bg-[#f0efed] text-[12px] text-host-muted">
+                  <div className="flex h-11 w-11 items-center justify-center rounded bg-[#f0efed] text-[12px] text-host-muted">
                     未知
                   </div>
                 )}
-                <span className="text-[13px] font-semibold tabular-nums">{card.sex || "未知"} · {card.age === null ? "年龄未知" : `${card.age}岁`}</span>
+                <span className="whitespace-nowrap text-[12px] text-host-muted tabular-nums">{card.sex || "未知"} · {card.age === null ? "年龄未知" : `${card.age}岁`}</span>
               </div>
 
-              <div className="min-w-0 flex-1 text-[13px] leading-6">
+              <div className="min-w-0 flex-1 text-[13px] leading-[22px]">
                 <div className="line-clamp-2" title={card.diagnosis ?? "诊断未知"}>
-                  <span className="font-semibold text-host-muted">诊断：</span>{card.diagnosis || "未知"}
+                  <span className="text-host-muted">诊断：</span>{card.diagnosis || "未知"}
                 </div>
                 <div className="tabular-nums">
-                  <span className="font-semibold text-host-muted">入科：</span>{formatAdmit(card.admitTime)}
-                  {card.mrn && (
-                    <span className="ml-2">
-                      <span className="font-semibold text-host-muted">诊疗号：</span>{card.mrn}
-                    </span>
-                  )}
-                </div>
-                <div className="tabular-nums">
-                  <span className="font-semibold text-host-muted">住院号：</span>
-                  {card.admissionNo ?? card.mrn ?? "未知"}
-                  <span className="ml-2 font-semibold text-host-muted">医疗组：</span>
+                  <span className="text-host-muted">入科：</span>{formatAdmit(card.admitTime)}
+                  <span className="ml-2.5 text-host-muted">医疗组：</span>
                   {card.medicalGroup ?? "未知"}
                 </div>
                 <div>
-                  <span className="font-semibold text-host-muted">责任医生：</span>
+                  <span className="text-host-muted">责任医生：</span>
                   {card.bedDoctor ?? "未知"}
                   {card.pendingAlertCount > 0 && (
                     <Link
                       href={`/alerts?patientId=${encodeURIComponent(card.patientId)}`}
-                      className="ml-2 font-semibold text-risk-high hover:underline"
+                      className="ml-2.5 text-risk-warn hover:underline"
                     >
                       待处理预警 {card.pendingAlertCount}
                     </Link>
                   )}
                 </div>
                 <div className="tabular-nums">
-                  <span className="font-semibold text-host-muted">SOFA</span>{" "}
-                  <strong className={`text-[16px] ${card.sofa >= 10 ? "text-risk-high" : card.sofa >= 6 ? "text-risk-warn" : ""}`}>
+                  <span className="text-host-muted">SOFA</span>{" "}
+                  <strong className={`text-[17px] ${card.sofa >= 10 ? "text-risk-high" : card.sofa >= 6 ? "text-risk-warn" : ""}`}>
                     {card.sofaComplete ? card.sofa : `≥${card.sofa}`}
                   </strong>
                   <span className="mx-1.5 text-host-muted">·</span>
-                  <span className="font-semibold text-host-muted">qSOFA</span>{" "}
-                  <strong className={`text-[16px] ${card.qsofa >= 2 ? "text-risk-warn" : ""}`}>{card.qsofa}</strong>
+                  <span className="text-host-muted">qSOFA</span>{" "}
+                  <strong className={`text-[17px] ${card.qsofa >= 2 ? "text-risk-warn" : ""}`}>{card.qsofa}</strong>
                   {card.riskUncertain && <span className="ml-1.5 text-[12px] text-risk-warn">数据不完整</span>}
                 </div>
               </div>
             </div>
 
-            <div className="mx-3 mt-2 flex flex-wrap gap-x-2.5 gap-y-0.5 border-t border-[#eef3fa] pt-2 text-[12.5px] tabular-nums">
+            <div className="mx-3 mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 border-t border-[#eef3fa] pt-1.5 text-[12.5px] leading-5 tabular-nums">
               {VITAL_CODES.map((code) => {
                 const value = card.vitals[code];
                 const severity = vitalSeverity(code, value);
@@ -264,7 +252,7 @@ export default function OverviewBoard({
                 className="block hover:underline"
               >
               <div
-                className={`mx-3 mt-1.5 truncate border-l-2 pl-2 text-[12.5px] leading-5 ${
+                className={`mx-3 mt-1 truncate border-l-2 pl-2 text-[13px] leading-5 ${
                   card.alertLevel === "high"
                     ? "border-risk-high text-risk-high"
                     : "border-risk-warn text-[#92580a]"
@@ -276,18 +264,18 @@ export default function OverviewBoard({
               </Link>
             )}
 
-            <div className="mt-auto flex flex-wrap items-center gap-1.5 px-3 py-2.5">
+            <div className="mt-auto flex flex-wrap items-center gap-1.5 px-3 py-2">
               {card.tags.map((tag) => (
                 <span
                   key={tag.label} title={tag.tooltip}
-                  className={`inline-flex h-6 items-center border px-1.5 text-[12px] font-semibold ${TAG_STYLE[tag.level]}`}
+                  className={`inline-flex h-6 items-center rounded border px-1.5 text-[12px] ${TAG_STYLE[tag.level]}`}
                 >
                   {tag.label}
                 </span>
               ))}
               <Link
                 href={`/patients/${encodeURIComponent(card.patientId)}`}
-                className="ml-auto text-[13px] font-semibold text-host-blue hover:underline"
+                className="ml-auto text-[13px] text-host-blue hover:underline"
               >
                 详情 →
               </Link>
@@ -296,12 +284,12 @@ export default function OverviewBoard({
         ))}
 
         {!filtering && Array.from({ length: emptyBeds }, (_, i) => (
-          <article key={`empty-${i}`} className="panel flex min-h-[180px] flex-col bg-[#f4f6f9]">
-            <div className="flex items-center justify-between border-b border-[#e3ecf8] px-3 py-2 text-[16px] font-semibold text-host-muted">
+          <article key={`empty-${i}`} className="panel flex flex-col bg-[#f7fafd]">
+            <div className="flex items-center justify-between rounded-t-lg border-b border-[#e3ecf8] px-3 py-1.5 text-[15px] text-host-muted">
               <span>空床</span>
-              <span className="border border-[#d7d5d2] bg-[#f0efed] px-1.5 text-[12px] font-semibold leading-5">空闲</span>
+              <span className="rounded border border-[#d8dde5] bg-[#f2f4f7] px-1.5 text-[12px] leading-5">空闲</span>
             </div>
-            <div className="flex flex-1 items-center justify-center text-[16px] font-semibold text-host-muted">
+            <div className="flex flex-1 items-center justify-center py-8 text-[15px] text-host-muted">
               空床
             </div>
           </article>

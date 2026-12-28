@@ -221,15 +221,13 @@ export function HostBridgeStatus({
   if (mode === "demo") {
     return (
       <label className="flex items-center gap-1.5 text-[12px] text-host-muted">
-        <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px font-semibold text-risk-warn">
-          演示模拟宿主
-        </span>
+        模拟宿主
         <select
           aria-label="演示模拟宿主授权"
           value={presetId}
           disabled={busy}
           onChange={(e) => switchPreset(e.target.value)}
-          className="border border-[#b9cde8] bg-white px-1 py-0.5 text-[12px] text-host-text"
+          className="px-1 py-0.5 text-[12px] text-host-text"
         >
           {DEMO_HOST_PRESETS.map((preset) => (
             <option key={preset.id} value={preset.id}>
@@ -246,7 +244,7 @@ export function HostBridgeStatus({
       : context.state === "legacy-context" ? "宿主上下文已接收（只读）"
         : context.state === "expired" ? "宿主会话已过期" : "宿主未初始化";
   return (
-    <span className="border border-[#d7e5f7] bg-[#f4f8ff] px-1.5 py-px text-[12px] font-semibold text-host-blue">
+    <span className="whitespace-nowrap text-[12px] text-host-muted">
       {label}
     </span>
   );

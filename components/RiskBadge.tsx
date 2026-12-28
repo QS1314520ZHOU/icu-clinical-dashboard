@@ -17,7 +17,7 @@ export const RISK_BAR: Record<RiskLevel, string> = {
 /** 风险标签：颜色之外始终带文字。 */
 export default function RiskBadge({ level }: { level: RiskLevel }) {
   return (
-    <span className={`inline-block whitespace-nowrap border px-1.5 py-px text-[12px] font-semibold leading-5 ${STYLE[level]}`}>
+    <span className={`inline-block whitespace-nowrap rounded border px-1.5 text-[12px] font-semibold leading-5 ${STYLE[level]}`}>
       {RISK_LABEL[level]}
     </span>
   );

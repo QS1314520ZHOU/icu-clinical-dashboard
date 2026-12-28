@@ -96,7 +96,7 @@ const SEPSIS_STYLE: Record<SepsisStatus, string> = {
 
 export function SepsisStatusBadge({ status }: { status: SepsisStatus }) {
   return (
-    <span className={`inline-block border px-1.5 py-px text-[12px] font-semibold leading-5 ${SEPSIS_STYLE[status]}`}>
+    <span className={`inline-block whitespace-nowrap rounded border px-1.5 text-[12px] font-semibold leading-5 ${SEPSIS_STYLE[status]}`}>
       {SEPSIS_STATUS_LABEL[status]}
     </span>
   );

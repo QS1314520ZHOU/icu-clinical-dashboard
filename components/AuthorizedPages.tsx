@@ -148,28 +148,29 @@ export function OverviewPageClient() {
           { label: "器官异常", value: String(stats.organAbnormal), tone: "" },
           { label: "待处理预警", value: String(overview.pendingAlerts), tone: overview.pendingAlerts > 0 ? "warn" : "" },
         ];
+        const qualityText = qualityReport
+          ? dataQualityStateText(qualityReport)
+          : "未知（暂不可用，不按正常处理）";
         return (
           <div>
             <div className="panel mb-3">
-              <div className="flex flex-wrap items-center">
+              <div className="flex flex-wrap items-stretch px-2 py-2.5">
                 {statItems.map((stat, i) => (
                   <div
                     key={stat.label}
-                    className={`flex items-baseline gap-2 px-4 py-3 ${i > 0 ? "border-l border-[#e3ecf8]" : ""}`}
+                    className={`px-3 ${i > 0 ? "border-l border-[#e3ecf8]" : ""}`}
                   >
-                    <span className="text-[13px] text-host-muted">{stat.label}</span>
-                    <span className={`text-[20px] font-semibold leading-none tabular-nums ${stat.tone === "high" ? "text-risk-high" : stat.tone === "warn" ? "text-risk-warn" : "text-host-text"}`}>
+                    <div className="text-[12px] leading-5 text-host-muted">{stat.label}</div>
+                    <div className={`text-[26px] font-semibold leading-8 tabular-nums ${stat.tone === "high" ? "text-risk-high" : stat.tone === "warn" ? "text-risk-warn" : "text-host-text"}`}>
                       {stat.value}
-                    </span>
+                    </div>
                   </div>
                 ))}
-                <div className="ml-auto px-4 py-3 text-right text-[13px] text-host-muted">
+                <div className="ml-auto flex flex-col justify-center px-3 text-right text-[12px] leading-5 text-host-muted">
                   <div>
-                    {overview.datasource.label}
-                    {overview.datasource.mode === "demo" ? "（演示）" : ""}
                     {overview.asOf
-                      ? ` · 数据截面 ${new Date(overview.asOf).toLocaleString("zh-CN", { hour12: false })}`
-                      : ` · 数据截至入科后第 ${overview.hour} 小时`}
+                      ? `数据截面 ${new Date(overview.asOf).toLocaleString("zh-CN", { hour12: false })}`
+                      : `数据截至入科后第 ${overview.hour} 小时`}
                   </div>
                   {(stats.sofaIncomplete > 0 || (overview.modelStatus && !overview.modelStatus.available)) && (
                     <div>
@@ -180,25 +181,23 @@ export function OverviewPageClient() {
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-[#e3ecf8] bg-[#f7fafd] px-4 py-2 text-[13px]">
-                <span className="font-semibold text-host-muted">医疗组分布</span>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-b-lg border-t border-[#e3ecf8] bg-[#f7fafd] px-4 py-1.5 text-[13px] leading-6">
+                <span className="text-host-muted">医疗组</span>
                 {stats.groupDistribution.map((group) => (
                   <span key={group.group} className="tabular-nums">
-                    {group.group} <strong>{group.count}</strong> 人
+                    {group.group} {group.count} 人
                     {group.highRisk > 0 && (
-                      <span className="ml-1 font-semibold text-risk-high">高风险 {group.highRisk}</span>
+                      <span className="ml-1 text-risk-high">高风险 {group.highRisk}</span>
                     )}
                   </span>
                 ))}
+                <span
+                  className="ml-auto min-w-0 max-w-[52%] truncate text-[12px] text-host-muted"
+                  title={`数据质量：${qualityText}`}
+                >
+                  数据质量：{qualityText}
+                </span>
               </div>
-            </div>
-            <div className="panel mb-3 px-4 py-2 text-[13px] leading-6">
-              <span className="font-semibold">
-                数据质量{overview.datasource.mode === "demo" ? "（演示）" : ""}：
-              </span>
-              {qualityReport
-                ? <span>{dataQualityStateText(qualityReport)}</span>
-                : <span>未知（暂不可用，不按正常处理）</span>}
             </div>
             <OverviewBoard cards={cards} emptyBeds={stats.emptyBeds} demo={overview.datasource.mode === "demo"} />
           </div>
@@ -391,7 +390,7 @@ export function AlertsPageClient({
   );
   return (
     <div>
-      <h1 className="mb-3 text-[16px] font-semibold">预警中心</h1>
+      <h1 className="page-title mb-3">预警中心</h1>
       <AuthorizedGate state={state}>
         {(data) => (
           <AlertsBoard

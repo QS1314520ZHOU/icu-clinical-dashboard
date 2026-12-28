@@ -36,7 +36,7 @@ export default function DepartmentBoard({
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[16px] font-semibold">科室分析{demo ? "（演示）" : ""}</h1>
           {demo && (
-            <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
+            <span className="tag-demo">
               流量 演示派生
             </span>
           )}

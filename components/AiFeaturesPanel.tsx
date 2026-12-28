@@ -208,7 +208,7 @@ function ResultMeta({ result }: { result: FeatureResult }) {
           {result.label}
         </span>
         {result.demo && (
-          <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
+          <span className="tag-demo">
             演示数据
           </span>
         )}
@@ -303,11 +303,11 @@ export function AiDraftBlock({
       <h2 className="panel-title">
         {title}
         {demo && (
-          <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
+          <span className="tag-demo">
             演示
           </span>
         )}
-        <span className="text-[12.5px] font-normal text-host-muted">草稿待人工审核</span>
+        <span className="text-[12px] font-normal text-host-muted">草稿待人工审核</span>
         <button
           type="button"
           className="btn ml-auto"
@@ -394,13 +394,13 @@ export function NlQuerySearch() {
         onChange={(e) => setQuestion(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
         onFocus={() => { if (runState.status !== "idle") setOpen(true); }}
-        className="w-48"
+        className="w-40"
         aria-label="自然语言查询"
         placeholder="查：今天谁 SOFA 涨了"
       />
       <button
         type="button"
-        className="btn ml-1.5"
+        className="btn btn-ghost ml-1.5"
         disabled={runState.loading || !question.trim()}
         onClick={submit}
       >
@@ -549,12 +549,12 @@ export function DeptHandoverList({
       <h2 className="panel-title">
         科室交班清单
         {demo && (
-          <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
+          <span className="tag-demo">
             演示
           </span>
         )}
-        <span className="text-[12.5px] font-normal text-host-muted">
-          全科 {patients.length} 人 · 草稿待人工审核
+        <span className="text-[12px] font-normal text-host-muted">
+          全科 {patients.length} 人 · 草稿待审核
         </span>
         <span className="ml-auto flex gap-1.5">
           {open && (

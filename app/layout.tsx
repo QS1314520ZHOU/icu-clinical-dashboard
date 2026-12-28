@@ -23,8 +23,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const mode = dataMode();
   const ds = datasourceStatus();
   const db = databaseConfigStatus();
+  // 演示标记中性灰；连接/异常才用状态色
   const badgeClass = ds.state === "demo"
-    ? "border-[#b9dcf6] bg-[#e5f2fc] text-[#1558b0]"
+    ? "border-[#d8dde5] bg-[#f2f4f7] text-host-muted"
     : ds.state === "connected"
       ? "border-[#c4e2d0] bg-[#e9f5ee] text-risk-stable"
       : "border-[#f3c2c2] bg-[#fdecec] text-risk-high";
@@ -39,38 +40,29 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           allowedOrigins={allowedHostOrigins()}
           demoPresetId={demoPresetId}
         >
-          <header className="border-b-2 border-host-blue bg-white">
-            <div className="mx-auto flex max-w-[1440px] items-stretch justify-between px-4">
-              <div className="flex min-w-0 flex-1 items-center gap-4">
-                <div className="shrink-0 py-3 text-[17px] font-semibold text-host-blue">
+          <header className="border-b border-[#d9e4f2] bg-white shadow-[0_1px_3px_rgba(30,60,110,0.06)]">
+            <div className="mx-auto flex h-[52px] max-w-[1440px] items-stretch px-4">
+              <div className="flex shrink-0 items-center gap-2 pr-2">
+                <span className="text-[16px] font-semibold text-host-blue">
                   ICU 临床监护
-                  <span
-                    title={ds.detail}
-                    className={`ml-2 border px-1.5 py-px align-middle text-[12px] font-semibold ${badgeClass}`}
-                  >
-                    {ds.label}
-                  </span>
-                  <span
-                    title={db.detail}
-                    className="ml-2 border border-[#d7e5f7] bg-[#f4f8ff] px-1.5 py-px align-middle text-[12px] font-semibold text-host-blue"
-                  >
-                    {db.label}
-                  </span>
-                </div>
-                <PlatformNav />
-              </div>
-              <div className="hidden shrink-0 items-center gap-2 py-2 md:flex">
-                <NlQuerySearch />
-                <span className="hidden text-[13px] text-host-muted 2xl:inline">
-                  重症医学科
                 </span>
+                <span
+                  title={`${ds.detail}；${db.detail}`}
+                  className={`rounded border px-1.5 text-[12px] leading-5 ${badgeClass}`}
+                >
+                  {ds.label}
+                </span>
+              </div>
+              <PlatformNav />
+              <div className="ml-auto hidden shrink-0 items-center gap-3 pl-3 md:flex">
+                <NlQuerySearch />
                 <HostBridgeStatus mode={mode} demoPresetId={demoPresetId} />
                 <RealtimeStatus mode={mode} />
               </div>
             </div>
           </header>
           <HostAccessBanner mode={mode} />
-          <main className="mx-auto max-w-[1440px] px-4 py-4">{children}</main>
+          <main className="mx-auto max-w-[1440px] px-4 py-3">{children}</main>
           <footer className="mx-auto max-w-[1440px] px-4 pb-6 text-[12px] text-host-muted">
             {modeFooterText(mode)}
           </footer>

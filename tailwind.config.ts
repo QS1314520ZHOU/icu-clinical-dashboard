@@ -9,7 +9,7 @@ const config: Config = {
           blue: "#1e6fd9",
           dark: "#1558b0",
           bright: "#2f8bff",
-          bg: "#eef2f8",
+          bg: "#eef3fa",
           head: "#c9dbfa",
           row: "#f4f8ff",
           border: "#d3e0f0",

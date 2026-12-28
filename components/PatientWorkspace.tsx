@@ -147,11 +147,11 @@ export default function PatientWorkspace({
   return (
     <>
     <div className="screen-only space-y-3">
-      <div className="panel px-4 py-3">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <Link href="/" className="text-[13px] font-semibold text-host-blue hover:underline">← 总览</Link>
-          <span className="text-[16px] font-semibold tabular-nums">{stay.bed || "床位未知"}</span>
-          <span className="text-[17px] font-semibold">{patient.name || "未命名"}</span>
+      <div className="panel px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <Link href="/" className="text-[13px] text-host-blue hover:underline">← 总览</Link>
+          <span className="text-[15px] font-semibold tabular-nums">{stay.bed || "床位未知"}</span>
+          <span className="page-title">{patient.name || "未命名"}</span>
           <span className="text-host-muted tabular-nums">
             {patient.age === null ? "年龄未知" : `${patient.age}岁`} · {patient.sex || "未知"}
           </span>
@@ -159,35 +159,33 @@ export default function PatientWorkspace({
           <RiskBadge level={snapshot.risk} />
           <SepsisStatusBadge status={sepsisStatus.status} />
           {demo && (
-            <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 text-[12px] font-semibold leading-5 text-risk-warn">
-              演示数据
-            </span>
+            <span className="tag-demo">演示数据</span>
           )}
           {detail.isHistorical && (
-            <span className="border border-[#b9cde8] bg-[#e8f1fd] px-1.5 text-[12px] font-semibold leading-5 text-[#1558b0]">
+            <span className="rounded border border-[#b9cde8] bg-[#e8f1fd] px-1.5 text-[12px] leading-5 text-[#1558b0]">
               历史住院（已出科）
             </span>
           )}
           <span className="ml-auto text-[13px] text-host-muted tabular-nums">
-            SOFA <strong className="text-[16px] text-host-text">
+            SOFA <strong className="text-[18px] text-host-text">
               {snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}`}
             </strong>
-            {" · "}qSOFA <strong className="text-[16px] text-host-text">{snapshot.qsofa.total}</strong>
+            {" · "}qSOFA <strong className="text-[18px] text-host-text">{snapshot.qsofa.total}</strong>
             {" · "}截面 {formatDateTime(snapshot.asOf ?? snapshot.time)}
           </span>
-          <button type="button" className={aiPanel === "handover" ? "btn" : "btn btn-ghost"}
+          <button type="button" className={aiPanel === "handover" ? "btn btn-ghost border-host-blue bg-[#e8f1fd]" : "btn btn-ghost"}
             onClick={() => setAiPanel(aiPanel === "handover" ? null : "handover")}>
             交班草稿
           </button>
-          <button type="button" className={aiPanel === "rounds" ? "btn" : "btn btn-ghost"}
+          <button type="button" className={aiPanel === "rounds" ? "btn btn-ghost border-host-blue bg-[#e8f1fd]" : "btn btn-ghost"}
             onClick={() => setAiPanel(aiPanel === "rounds" ? null : "rounds")}>
             查房要点
           </button>
-          <button type="button" className="btn btn-ghost" onClick={() => window.print()}>
+          <button type="button" className="btn btn-quiet" onClick={() => window.print()}>
             打印报告
           </button>
         </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-1 pt-2 text-[13px] text-host-muted tabular-nums">
+        <div className="flex flex-wrap gap-x-5 gap-y-1 pt-1.5 text-[12px] text-host-muted tabular-nums">
           <span>住院号：{patient.admissionNo ?? patient.mrn ?? "未知"}</span>
           <span>医疗组：{patient.medicalGroup ?? "未知"}</span>
           <span>责任医生：{patient.bedDoctor ?? "未知"}</span>
@@ -195,8 +193,8 @@ export default function PatientWorkspace({
           {stay.dischargeTime && <span>出科：{formatDateTime(stay.dischargeTime)}</span>}
           <span>评分窗：{snapshot.window}</span>
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#e3ecf8] pt-2 text-[12.5px]">
-          <span className="font-semibold text-host-muted">住院记录</span>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#e3ecf8] pt-2 text-[12px]">
+          <span className="text-host-muted">住院记录</span>
           {sortedStays.map((s) => {
             const historical = Boolean(s.dischargeTime);
             const diagnosis = s.archetype?.startsWith("历史住院：")
@@ -217,9 +215,6 @@ export default function PatientWorkspace({
               </Link>
             );
           })}
-          {detail.stays.length === 1 && detail.historyCapability.supported && (
-            <span className="text-host-muted">无其他入科记录</span>
-          )}
           {!detail.historyCapability.supported && (
             <span className="text-risk-warn">
               {detail.historyCapability.reason ?? "真实接口暂不支持历史住院"}
@@ -321,7 +316,7 @@ export default function PatientWorkspace({
       <section className="panel">
         <h2 className="panel-title">
           Bundle 时效倒计时
-          <span className="text-[12.5px] font-normal text-host-muted">
+          <span className="text-[12px] font-normal text-host-muted">
             规则提醒，非正式判定
           </span>
         </h2>
@@ -338,11 +333,11 @@ export default function PatientWorkspace({
               <tbody>
                 {bundle.items.map((item) => (
                   <tr key={item.code}>
-                    <td className="font-semibold">{item.label}</td>
+                    <td>{item.label}</td>
                     <td className="tabular-nums">{item.windowHours} 小时</td>
                     <td className={
-                      item.status === "overdue" || item.status === "done-late" ? "font-semibold text-risk-warn"
-                        : item.status === "due" ? "font-semibold text-risk-warn" : ""
+                      item.status === "overdue" || item.status === "done-late" || item.status === "due"
+                        ? "text-risk-warn" : ""
                     }>
                       {item.status === "done" || item.status === "done-late"
                         ? `已记录（${fmtHour(item.doneHour!)}${item.status === "done-late" ? "，超窗" : ""}）`
@@ -380,30 +375,46 @@ export default function PatientWorkspace({
       subScores: snapshot.sofa.subScores,
       qsofaNow: snapshot.qsofa.total,
     });
-    const checkList = (items: typeof deterioration, empty: string) =>
-      items.length === 0
-        ? <p className="text-[13px] text-host-muted">{empty}</p>
-        : (
-          <ul className="space-y-1.5">
-            {items.map((item) => (
-              <li key={item.code} className="text-[13px] leading-6">
-                <span className={`font-semibold ${
-                  item.level === "high" ? "text-risk-high"
-                    : item.level === "warn" ? "text-risk-warn" : ""
-                }`}>{item.title}</span>
-                <span className="ml-2 tabular-nums text-host-muted">{item.basis}</span>
-                <span className="block text-host-muted">{item.action}</span>
-              </li>
-            ))}
-          </ul>
-        );
+    // 按严重度折叠：危急（high）全展开；轻异常默认折叠，点开看核查动作，
+    // 避免核查项成墙。无危急时展开最重一项，其余折叠。
+    const checkItem = (item: (typeof deterioration)[number]) => (
+      <li key={item.code} className="text-[13px] leading-6">
+        <span className={`${
+          item.level === "high" ? "font-semibold text-risk-high"
+            : item.level === "warn" ? "text-risk-warn" : "text-[#92580a]"
+        }`}>{item.title}</span>
+        <span className="ml-2 tabular-nums text-host-muted">{item.basis}</span>
+        <span className="block text-host-muted">{item.action}</span>
+      </li>
+    );
+    const checkList = (items: typeof deterioration, empty: string) => {
+      if (items.length === 0) {
+        return <p className="text-[13px] text-host-muted">{empty}</p>;
+      }
+      const rank = { high: 3, warn: 2, watch: 1, stable: 0 } as const;
+      const sorted = [...items].sort((a, b) => rank[b.level] - rank[a.level]);
+      const shown = sorted.filter((i) => i.level === "high");
+      if (shown.length === 0) shown.push(sorted[0]);
+      const folded = sorted.filter((i) => !shown.includes(i));
+      return (
+        <div>
+          <ul className="space-y-1.5">{shown.map(checkItem)}</ul>
+          {folded.length > 0 && (
+            <details className="explain pt-1.5">
+              <summary>其余 {folded.length} 项轻异常核查</summary>
+              <ul className="space-y-1.5 pt-1.5">{folded.map(checkItem)}</ul>
+            </details>
+          )}
+        </div>
+      );
+    };
     return (
       <div className="space-y-3">
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           <section className="panel">
             <h2 className="panel-title">
               恶化趋势核查
-              <span className="text-[12.5px] font-normal text-host-muted">
+              <span className="text-[12px] font-normal text-host-muted">
                 趋势规则，非模型预测
               </span>
             </h2>
@@ -414,7 +425,7 @@ export default function PatientWorkspace({
           <section className="panel">
             <h2 className="panel-title">
               关键指标核查
-              <span className="text-[12.5px] font-normal text-host-muted">
+              <span className="text-[12px] font-normal text-host-muted">
                 只提示核查，不下医嘱
               </span>
             </h2>
@@ -425,7 +436,7 @@ export default function PatientWorkspace({
         </div>
         <section className="panel">
           <h2 className="panel-title">评分变化解读</h2>
-          <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">
+          <ul className="grid grid-cols-1 gap-x-8 px-4 py-3 pl-9 text-[13px] leading-6 md:grid-cols-2" style={{ listStyleType: "disc" }}>
             {riskLines.map((line) => <li key={line}>{line}</li>)}
           </ul>
         </section>
@@ -498,37 +509,6 @@ export default function PatientWorkspace({
   function overviewTab() {
     return (
       <div className="space-y-3">
-        <AiDraftBlock feature="patient-summary" title="病情摘要"
-          patientId={patient.id} stayId={stay.id} demo={demo}
-          buttonLabel="生成摘要" rows={6} />
-        {clinicalChecksPanel()}
-        {detail.backendAssessment && (
-          <section className="panel">
-            <h2 className="panel-title">
-              Java 后端评估
-              <span className="ml-auto text-[12px] font-normal text-host-muted">
-                规则 {detail.backendAssessment.ruleVersion ?? "未知"} · 评估时间{" "}
-                {formatDateTime(detail.backendAssessment.assessedAt)}
-              </span>
-            </h2>
-            <div className="px-4 py-3 text-[13px] leading-6">
-              脓毒症筛查：<strong>
-                {detail.backendAssessment.sepsis === true ? "需复核"
-                  : detail.backendAssessment.sepsis === false ? "未触发" : "数据不足/不可用"}
-              </strong>
-              {detail.backendAssessment.level ? `（${detail.backendAssessment.level}）` : ""}
-              {" · "}qSOFA {detail.backendAssessment.qsofa ?? "缺失"}
-              {" · "}SOFA 后端未提供自动评分
-              {detail.backendAssessment.bundle
-                ? ` · ICU-05 Bundle：${icu05StatusLabel(detail.backendAssessment.bundle.status)}` : ""}
-              {detail.backendAssessment.evidence.length > 0 && (
-                <ul className="list-disc pl-5 text-host-muted">
-                  {detail.backendAssessment.evidence.map((e, i) => <li key={i}>{e}</li>)}
-                </ul>
-              )}
-            </div>
-          </section>
-        )}
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
           <section className="panel xl:col-span-2">
             <h2 className="panel-title">关键指标</h2>
@@ -540,9 +520,9 @@ export default function PatientWorkspace({
                   (code === "map" && value < 65) || (code === "spo2" && value < 90)
                   || (code === "lactate" && value >= 4));
                 return (
-                  <div key={code} className={`border px-2.5 py-2 ${critical ? "border-[#f3c2c2] bg-[#fdecec]" : "border-[#d3e0f0]"}`}>
+                  <div key={code} className={`rounded-md border px-2.5 py-1.5 ${critical ? "border-[#f3c2c2] bg-[#fdecec]" : "border-[#e3ecf8] bg-[#f7fafd]"}`}>
                     <div className="text-[12px] text-host-muted">{METRICS[code].label}</div>
-                    <div className={`text-[16px] font-semibold tabular-nums ${critical ? "text-risk-high" : abnormal ? "text-risk-warn" : ""}`}>
+                    <div className={`text-[20px] font-semibold leading-7 tabular-nums ${critical ? "text-risk-high" : abnormal ? "text-risk-warn" : ""}`}>
                       {value === null || value === undefined
                         ? "缺失" : value.toFixed(METRICS[code].decimals)}
                       <span className="ml-1 text-[12px] font-normal text-host-muted">{METRICS[code].unit}</span>
@@ -559,9 +539,9 @@ export default function PatientWorkspace({
             <section className="panel">
               <h2 className="panel-title">评分与风险</h2>
               <div className="space-y-1.5 px-4 py-3 text-[13px] leading-6">
-                <div>SOFA <strong className="tabular-nums">{snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}`}</strong> / 24
+                <div>SOFA <strong className="text-[18px] tabular-nums">{snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}`}</strong> / 24
                   {!snapshot.sofa.complete && <span className="ml-1 text-risk-warn">不完整，总分为下限</span>}</div>
-                <div>qSOFA <strong className="tabular-nums">{snapshot.qsofa.total}</strong> / 3
+                <div>qSOFA <strong className="text-[18px] tabular-nums">{snapshot.qsofa.total}</strong> / 3
                   {snapshot.qsofa.items.map((i) => (
                     <span key={i.label} className="ml-2 text-host-muted">
                       {i.label} {i.hit === null ? "缺失" : i.hit ? "命中" : "未命中"}
@@ -595,6 +575,37 @@ export default function PatientWorkspace({
             </section>
           </div>
         </div>
+        <AiDraftBlock feature="patient-summary" title="病情摘要"
+          patientId={patient.id} stayId={stay.id} demo={demo}
+          buttonLabel="生成摘要" rows={6} />
+        {clinicalChecksPanel()}
+        {detail.backendAssessment && (
+          <section className="panel">
+            <h2 className="panel-title">
+              Java 后端评估
+              <span className="ml-auto text-[12px] font-normal text-host-muted">
+                规则 {detail.backendAssessment.ruleVersion ?? "未知"} · 评估时间{" "}
+                {formatDateTime(detail.backendAssessment.assessedAt)}
+              </span>
+            </h2>
+            <div className="px-4 py-3 text-[13px] leading-6">
+              脓毒症筛查：<strong>
+                {detail.backendAssessment.sepsis === true ? "需复核"
+                  : detail.backendAssessment.sepsis === false ? "未触发" : "数据不足/不可用"}
+              </strong>
+              {detail.backendAssessment.level ? `（${detail.backendAssessment.level}）` : ""}
+              {" · "}qSOFA {detail.backendAssessment.qsofa ?? "缺失"}
+              {" · "}SOFA 后端未提供自动评分
+              {detail.backendAssessment.bundle
+                ? ` · ICU-05 Bundle：${icu05StatusLabel(detail.backendAssessment.bundle.status)}` : ""}
+              {detail.backendAssessment.evidence.length > 0 && (
+                <ul className="list-disc pl-5 text-host-muted">
+                  {detail.backendAssessment.evidence.map((e, i) => <li key={i}>{e}</li>)}
+                </ul>
+              )}
+            </div>
+          </section>
+        )}
       </div>
     );
   }
