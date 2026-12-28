@@ -233,7 +233,7 @@ input[type="text"]:focus, input[type="search"]:focus, select:focus {
   z-index: 20;
   transform: translate(-50%, calc(-100% - 8px));
   min-width: 150px;
-  max-width: 240px;
+  max-width: min(240px, calc(100vw - 16px));
   padding: 6px 8px;
   border: 1px solid #b9cde8;
   background: #fff;
@@ -242,7 +242,8 @@ input[type="text"]:focus, input[type="search"]:focus, select:focus {
   line-height: 1.55;
   color: #1f2a3a;
   pointer-events: none;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .chart-tooltip.abnormal {
   border-color: #d97706;
@@ -364,3 +365,15 @@ svg, img {
 body.embed-mode header, body.embed-mode footer,
 body.embed-mode .host-access-banner { display: none; }
 body.embed-mode main { max-width: none; }
+
+/* 无障碍：全局键盘焦点可见、长串换行、交互目标最小高 */
+:focus-visible {
+  outline: 2px solid #2f8bff;
+  outline-offset: 1px;
+}
+td, .panel {
+  overflow-wrap: anywhere;
+}
+.btn, .chip-btn {
+  min-height: 32px;
+}

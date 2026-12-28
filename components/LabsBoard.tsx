@@ -62,9 +62,9 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
             {clearance !== null ? ` · 乳酸清除率（窗内首末）${clearance}%` : ""}
           </span>
           <span className="ml-auto flex gap-4 text-[13px] font-semibold">
-            <Link href={`/organ?patient=${encodeURIComponent(patient.id)}`} className="text-host-blue hover:underline">SOFA 器官评估 →</Link>
-            <Link href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="text-host-blue hover:underline">脓毒症专科 →</Link>
-            <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=labs`} className="text-host-blue hover:underline">患者工作台 →</Link>
+            <Link prefetch={false} href={`/organ?patient=${encodeURIComponent(patient.id)}`} className="text-host-blue hover:underline">SOFA 器官评估 →</Link>
+            <Link prefetch={false} href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="text-host-blue hover:underline">脓毒症专科 →</Link>
+            <Link prefetch={false} href={`/patients/${encodeURIComponent(patient.id)}?tab=labs`} className="text-host-blue hover:underline">患者工作台 →</Link>
           </span>
         </div>
         <div className="pt-3">
@@ -87,7 +87,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
               ? workspace.exams.filter((e) => e.category === c).length
               : workspace.labs.filter((l) => l.category === c).length;
             return (
-              <button key={c} type="button" className={`chip-btn ${category === c ? "active" : ""}`}
+              <button key={c} type="button" aria-pressed={category === c} className={`chip-btn ${category === c ? "active" : ""}`}
                 onClick={() => pickCategory(c)}>
                 {c}{count ? ` ${count}` : " 无数据"}
               </button>

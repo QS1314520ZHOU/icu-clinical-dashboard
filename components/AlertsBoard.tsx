@@ -54,15 +54,18 @@ export default function AlertsBoard({
   const [sortMode, setSortMode] = useState<AlertSortMode>("pending-longest");
   const [expandedId, setExpandedId] = useState<string | null>(initialAlertId ?? null);
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [totalCount, setTotalCount] = useState<number>(
     initialTotal ?? initial.length);
   const highlightedRef = useRef<HTMLTableRowElement | null>(null);
 
+  // 截面时间未知时不退回真实当前时间（演示/滞后截面会全误报超时）：
+  // 以 epoch 派生使超时档位落 unknown，界面明示
+  const asOfKnown = Boolean(asOfTime && Number.isFinite(new Date(asOfTime).getTime()));
   const now = useMemo(
-    () => (asOfTime ? new Date(asOfTime) : new Date()),
-    [asOfTime],
+    () => (asOfKnown ? new Date(asOfTime as string) : new Date(0)),
+    [asOfKnown, asOfTime],
   );
   const counts = useMemo(() => lifecycleCounts(alerts, now), [alerts, now]);
   const timeliness = useMemo(() => alertTimeliness(alerts), [alerts]);
@@ -93,32 +96,47 @@ export default function AlertsBoard({
     && !alerts.some((a) => a.id === initialAlertId);
 
   const [refreshing, setRefreshing] = useState(false);
+  const refreshSeq = useRef(0);
+  const refreshAbort = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
+    // 序号+取消：旧刷新响应不得覆盖新列表/刚完成的处置
+    const seq = ++refreshSeq.current;
+    refreshAbort.current?.abort();
+    const controller = new AbortController();
+    refreshAbort.current = controller;
     setRefreshing(true);
     try {
       const res = await fetch("/api/alerts?size=100", {
         cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         headers: grantToken ? { [HOST_GRANT_HEADER]: grantToken } : undefined,
       });
       const data = await res.json().catch(() => null);
+      if (seq !== refreshSeq.current) return;
       if (!res.ok) {
         throw new Error(data?.error ?? `预警刷新失败（${res.status}）`);
       }
-      if (Array.isArray(data.alerts)) {
-        setAlerts(data.alerts);
-        setTotalCount(typeof data.total === "number" ? data.total : data.alerts.length);
-        setError(null);
+      if (!Array.isArray(data?.alerts)) {
+        throw new Error("预警响应格式异常，已保留当前列表，请重试");
       }
+      setAlerts(data.alerts);
+      setTotalCount(typeof data.total === "number" ? data.total : data.alerts.length);
+      setError(null);
     } catch (e) {
+      if (seq !== refreshSeq.current) return;
+      if (e instanceof DOMException && e.name === "AbortError") return;
       setError(humanizeErrorText(
         e instanceof Error ? e.message : null,
         "预警刷新失败，已保留当前列表，请重试"));
     } finally {
-      setRefreshing(false);
+      if (seq === refreshSeq.current) setRefreshing(false);
     }
   }, [grantToken]);
-
-  useEffect(() => { void refresh(); }, [refresh]);
+  // 初载数据已由页面装配传入，不再挂载即重拉同一接口；卸载取消在途刷新
+  useEffect(() => () => {
+    refreshSeq.current += 1;
+    refreshAbort.current?.abort();
+  }, []);
 
   useEffect(() => {
     if (initialAlertId && highlightedRef.current) {
@@ -135,7 +153,7 @@ export default function AlertsBoard({
       if (!input.trim()) { setError(`${label}预警必须填写处置原因`); return; }
       reason = input.trim();
     }
-    setBusyId(id);
+    setBusyIds((prev) => new Set(prev).add(id));
     setError(null);
     try {
       const res = await fetch(`/api/alerts/${encodeURIComponent(id)}`, {
@@ -151,18 +169,27 @@ export default function AlertsBoard({
         const body = await res.json().catch(() => null);
         throw new Error(body?.error ?? `请求失败（${res.status}）`);
       }
-      const updated: Alert = await res.json();
+      const updated = await res.json().catch(() => null) as Alert | null;
+      if (!updated || typeof updated.id !== "string") {
+        // 处置已提交但响应不可解析：不诱导重复处置，提示刷新确认
+        refreshSeq.current += 1;
+        setError("处置已提交，响应异常，请刷新确认状态，勿重复处置");
+        return;
+      }
+      refreshSeq.current += 1; // 在途刷新快照作废，防打回旧状态
       setAlerts((prev) => prev.map((a) => (a.id === id ? updated : a)));
     } catch (e) {
       setError(humanizeErrorText(
         e instanceof Error ? e.message : null,
         "预警处置失败，请重试，仍失败请联系管理员"));
     } finally {
-      setBusyId(null);
+      setBusyIds((prev) => {
+        const next = new Set(prev); next.delete(id); return next;
+      });
     }
   }
 
-  const visible = sortAlerts(alerts.filter((alert) => {
+  const visible = useMemo(() => sortAlerts(alerts.filter((alert) => {
     if (!matchesLifecycle(alert, lifecycle, now)) return false;
     if (level !== "all" && alert.level !== level) return false;
     if (source !== "all" && alertSourceLabel(alert) !== source) return false;
@@ -172,7 +199,8 @@ export default function AlertsBoard({
       if (!hay.includes(search.trim())) return false;
     }
     return true;
-  }), sortMode, now);
+  }), sortMode, now),
+  [alerts, lifecycle, level, source, patientId, search, sortMode, now]);
 
   return (
     <div>
@@ -180,7 +208,7 @@ export default function AlertsBoard({
         <div className="flex flex-wrap items-center gap-1.5">
           {LIFECYCLE_FILTERS.map((filter) => (
             <button key={filter.value} type="button" title={filter.mapping}
-              className={`chip-btn ${lifecycle === filter.value ? "active" : ""}`}
+              aria-pressed={lifecycle === filter.value} className={`chip-btn ${lifecycle === filter.value ? "active" : ""}`}
               onClick={() => setLifecycle(filter.value)}>
               {filter.label} {counts[filter.value]}
             </button>
@@ -241,12 +269,17 @@ export default function AlertsBoard({
               ? `共 ${totalCount} 条，本页仅加载前 ${alerts.length} 条，显示 ${visible.length} 条`
               : `共 ${alerts.length} 条，显示 ${visible.length} 条`}
           </span>
-          {error && <span className="text-[13px] font-semibold text-risk-high">{error}</span>}
+          {error && <span role="alert" className="text-[13px] font-semibold text-risk-high">{error}</span>}
         </div>
         {totalCount > alerts.length && (
           <p className="pt-2 text-[13px] text-risk-warn">
             预警列表已截断：共 {totalCount} 条，本页仅加载前 {alerts.length} 条，
             计数与时效按已加载预警统计，未加载预警不在此列。
+          </p>
+        )}
+        {!asOfKnown && (
+          <p className="pt-2 text-[13px] text-risk-warn">
+            数据截面时间未知，待处理时长与超时档位不可统计，不按当前时间推算。
           </p>
         )}
         {deepLinkMissing && (
@@ -281,7 +314,7 @@ export default function AlertsBoard({
       </div>
 
       <section className="panel">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
           <table className="data-table">
             <thead>
               <tr>
@@ -313,7 +346,7 @@ export default function AlertsBoard({
                     </td>
                     <td className="whitespace-nowrap">
                       <span className="font-semibold tabular-nums">{alert.bed || "床位未知"}</span>
-                      <Link href={`/patients/${encodeURIComponent(alert.patientId)}`}
+                      <Link prefetch={false} href={`/patients/${encodeURIComponent(alert.patientId)}`}
                         className="ml-2 text-host-blue hover:underline">
                         {alert.patientName || "未命名"}
                       </Link>
@@ -395,14 +428,14 @@ export default function AlertsBoard({
                                 ? alert.level === "high" ? "btn" : "btn btn-ghost"
                                 : action.status === "resolved" ? "btn btn-quiet" : "btn-text"
                             }
-                            disabled={busyId === alert.id}
+                            disabled={busyIds.has(alert.id)}
                             onClick={() => act(alert.id, action.status)}>
                             {action.status === "ignored" ? "关闭" : action.label}
                           </button>
                         ))}
                         {alert.status !== "pending" && (
                           <button type="button" className="btn btn-quiet"
-                            disabled={busyId === alert.id}
+                            disabled={busyIds.has(alert.id)}
                             onClick={() => act(alert.id, "pending")}>
                             重开
                           </button>

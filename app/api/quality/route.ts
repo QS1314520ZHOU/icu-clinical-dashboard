@@ -35,7 +35,8 @@ export async function GET(request: Request) {
           error: result.unavailableReason ?? "质控规则源未接通",
           conflictNotice: K01_CONFLICT_NOTICE,
         },
-        { status: result.unavailableStatus ?? 503 },
+        // 未接通统一 503（上游 502 细节在 error 文案），前端按未接通态展示
+        { status: 503 },
       );
     }
     return NextResponse.json({

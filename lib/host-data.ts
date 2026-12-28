@@ -15,12 +15,14 @@ export function authFingerprint(
   context: HostAuthorizationContext, grantToken: string | null,
 ): string {
   const c = effectiveHostContext(context);
+  // 令牌续期/过期时刻变化不改变权限范围，不触发全量重拉与整树重挂；
+  // 真过期由 effectiveHostContext 的 state=expired 体现，仍会清数据。
+  void grantToken;
   return [
     c.state, c.source, c.demo ? "demo" : "real",
     [...c.permissions].sort().join(","),
     [...c.deptCodes].sort().join(","),
-    c.patientId ?? "", c.stayId ?? "", c.expiresAt ?? "",
-    grantToken ?? "",
+    c.patientId ?? "", c.stayId ?? "",
   ].join("|");
 }
 
@@ -102,11 +104,15 @@ export async function hostFetchJson<T = unknown>(
   path: string, opts: HostFetchOptions,
 ): Promise<T> {
   const fetchFn = opts.fetchFn ?? fetch;
+  // 本系统 API 挂起时不无限加载：30s 超时与调用方取消信号合并
+  const timeout = AbortSignal.timeout(30_000);
+  const signal = opts.signal
+    ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const res = await fetchFn(path, {
     method: opts.method ?? "GET",
     cache: "no-store",
     credentials: "same-origin",
-    signal: opts.signal,
+    signal,
     headers: {
       ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(opts.grantToken ? { [HOST_GRANT_HEADER]: opts.grantToken } : {}),
@@ -121,6 +127,9 @@ export async function hostFetchJson<T = unknown>(
       res.status, body?.code ?? null,
       body as Record<string, unknown> | null,
     );
+  }
+  if (body === null || typeof body !== "object") {
+    throw new HostDataError("数据响应格式异常，请重试", 502, "bad_response");
   }
   return body as T;
 }

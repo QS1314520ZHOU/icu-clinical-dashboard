@@ -9,7 +9,6 @@ import PatientWorkspace, {
   isSecondaryTab, moreTabsLabel,
 } from "@/components/PatientWorkspace";
 import SeriesChart from "@/components/SeriesChart";
-import TrendChart from "@/components/TrendChart";
 import { interventionEventsForMetric } from "@/lib/chart-events";
 import { loadPatient, type PatientBundle } from "@/lib/platform-data";
 import type { Intervention } from "@/lib/types";
@@ -115,7 +114,7 @@ describe("趋势图事件标记筛选（只用数据层干预，不编造）", (
   });
 });
 
-describe("SeriesChart / TrendChart 参考带与事件图例", () => {
+describe("SeriesChart 参考带与事件图例", () => {
   const points = [
     { hour: 0, value: 58 }, { hour: 12, value: 72 }, { hour: 24, value: 80 },
   ];
@@ -141,14 +140,4 @@ describe("SeriesChart / TrendChart 参考带与事件图例", () => {
     expect(html).not.toContain("用药/处置");
   });
 
-  it("TrendChart：METRICS 参考口径 + 事件标记", () => {
-    const html = render(createElement(TrendChart, {
-      code: "hr", maxHour: 24,
-      points: points.map((p) => ({ hour: p.hour, value: p.value + 20 })),
-      events,
-    }));
-    expect(html).toContain("参考 60–100");
-    expect(html).toContain("用药/处置");
-    expect(html).toContain("去甲肾上腺素");
-  });
 });

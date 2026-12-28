@@ -38,6 +38,7 @@ export default function TimelineBoard({
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [categories, setCategories] = useState<TimelineCategory[]>([]);
+  const [showAllEvents, setShowAllEvents] = useState(false);
   const [fromHour, setFromHour] = useState<string>(
     initialFromHour === null ? "" : String(initialFromHour));
   const [toHour, setToHour] = useState<string>(
@@ -159,7 +160,7 @@ export default function TimelineBoard({
           <span className="text-[13px] text-host-muted">
             截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
-          <Link href="/replay" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href="/replay" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             全科时间回放 →
           </Link>
         </div>
@@ -220,7 +221,7 @@ export default function TimelineBoard({
           </span>
         </div>
         <div className="flex flex-wrap gap-1.5 pt-3">
-          <button type="button" className={`chip-btn ${categories.length === 0 ? "active" : ""}`}
+          <button type="button" aria-pressed={categories.length === 0} className={`chip-btn ${categories.length === 0 ? "active" : ""}`}
             onClick={() => setCategories([])}>
             全部事件
           </button>
@@ -228,7 +229,7 @@ export default function TimelineBoard({
             const count = events.filter((e) => e.category === category).length;
             return (
               <button key={category} type="button"
-                className={`chip-btn ${categories.includes(category) ? "active" : ""}`}
+                aria-pressed={categories.includes(category)} className={`chip-btn ${categories.includes(category) ? "active" : ""}`}
                 onClick={() => toggleCategory(category)}>
                 {TIMELINE_CATEGORY_LABEL[category]} {count}
               </button>
@@ -317,7 +318,7 @@ export default function TimelineBoard({
             detail="调整时间范围或事件分类后再看；未接入的数据源事件不会出现在此" />
         ) : (
           <ol className="relative ml-4 border-l-2 border-[#c9dbfa] py-2">
-            {visible.map((event) => {
+            {(showAllEvents ? visible : visible.slice(0, 200)).map((event) => {
               const reached = event.hour <= cursor;
               return (
                 <li key={event.id}
@@ -343,6 +344,13 @@ export default function TimelineBoard({
               );
             })}
           </ol>
+        )}
+        {visible.length > 200 && !showAllEvents && (
+          <p className="px-4 py-2 text-[13px] text-host-muted">
+            仅显示前 200 条事件，共 {visible.length} 条。
+            <button type="button" className="ml-2 font-semibold text-host-blue hover:underline"
+              onClick={() => setShowAllEvents(true)}>显示全部</button>
+          </p>
         )}
       </section>
     </div>

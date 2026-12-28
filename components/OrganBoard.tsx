@@ -48,7 +48,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
             截面 {formatDateTime(overview.asOf ?? overview.time)}
             {" · "}缺失不算正常
           </span>
-          <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=organ`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href={`/patients/${encodeURIComponent(patient.id)}?tab=organ`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
           </Link>
         </div>
@@ -65,7 +65,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
 
       <section className="panel">
         <h2 className="panel-title">全科评分</h2>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
           <table className="data-table">
             <thead>
               <tr>
@@ -78,7 +78,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
               {overview.items.map((item) => (
                 <tr key={item.patient.id} className={item.patient.id === patient.id ? "bg-[#e8f1fd]" : ""}>
                   <td>
-                    <Link href={`/organ?patient=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-host-blue hover:underline">
+                    <Link prefetch={false} href={`/organ?patient=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-host-blue hover:underline">
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
                     <span className="block text-host-muted lg:ml-2 lg:inline">{item.patient.medicalGroup ?? "医疗组未知"}</span>
@@ -99,7 +99,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
                         </span>}
                   </td>
                   <td>
-                    <Link href={`/patients/${encodeURIComponent(item.patient.id)}?tab=organ`} className="font-semibold text-host-blue hover:underline">
+                    <Link prefetch={false} href={`/patients/${encodeURIComponent(item.patient.id)}?tab=organ`} className="font-semibold text-host-blue hover:underline">
                       详情
                     </Link>
                   </td>
@@ -130,7 +130,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
               formatHour={fmtHour} source={demo ? "规则计算（演示）" : "本地规则参考"} />
           </div>
-          <div className="overflow-x-auto px-4 pb-3">
+          <div className="overflow-x-auto px-4 pb-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
             <table className="data-table">
               <thead>
                 <tr>

@@ -47,9 +47,13 @@ export function parsePage(raw: string | null, fallback: number): number | null {
 
 export function handleAdapterError(error: unknown) {
   if (error instanceof DatasourceUnavailableError) {
+    // 上游状态码不透传：上游 404/401 不是本系统「患者不存在/未授权」，
+    // 统一 502（未配置 503、状态冲突 409 保留语义），防误报掩盖故障
+    const status = error.httpStatus === 503 || error.httpStatus === 409
+      ? error.httpStatus : 502;
     return NextResponse.json(
       { error: error.message, code: "datasource_unavailable", datasource: error.status },
-      { status: error.httpStatus },
+      { status },
     );
   }
   if (error instanceof IdentityConflictError) {
@@ -71,10 +75,12 @@ export function handleAdapterError(error: unknown) {
       { error: error.message, code: "database_unavailable" }, { status: 503 },
     );
   }
-  // 上游数据/信封/映射等未知异常统一 JSON，不回 Next 默认 HTML 500
-  const message = error instanceof Error ? error.message : "服务内部错误";
+  // 未知异常：原始信息只进服务端日志（不含患者数据由调用方保证），
+  // 客户端只回通用文案，防文件路径/内部细节直出
+  console.error("[api] unhandled error:", error);
   return NextResponse.json(
-    { error: message, code: "upstream_or_internal_error" }, { status: 502 },
+    { error: "服务内部错误，请稍后重试", code: "internal_error" },
+    { status: 500 },
   );
 }
 

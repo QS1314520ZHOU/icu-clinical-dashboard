@@ -1158,8 +1158,10 @@ async function assembleNlQuery(
   const templateDraft = [
     `【查询结果】${label}：共 ${executed.total} 条。`,
     ...(listLines.length ? listLines : ["无符合条件的结果（缺失项见下，不等于全部正常）。"]),
-    ...(executed.total > listLines.length
-      ? [`其余 ${executed.total - listLines.length} 条见结果列表。`] : []),
+    ...(executed.total > executed.rows.length
+      ? [`结果列表仅显示前 ${executed.rows.length} 条，共 ${executed.total} 条，其余未显示。`]
+      : executed.total > listLines.length
+        ? [`其余 ${executed.total - listLines.length} 条见结果列表。`] : []),
     ...executed.notes,
     REVIEW_LINE,
   ].join("\n");
@@ -2047,6 +2049,8 @@ async function assembleNutritionPatrol(
     factsText: factLines.join("\n"),
     templateDraft: ["【全科营养巡查清单草稿】", ...factLines,
       ...rows.slice(0, 20).map((r) => `${r.bed ?? "床位未知"} ${r.name ?? "姓名未知"}：${r.detail}`),
+      ...(rows.length > 20
+        ? [`草稿仅列前 20 人，共 ${rows.length} 人，完整清单见结果列表。`] : []),
       REVIEW_LINE].join("\n"),
     citations: [demo ? "演示派生聚合" : "真实截面聚合", "巡查清单标识不喂模型"],
     missing: demo ? [] : ["营养结构化数据未接入，全科巡查项未知"],
@@ -2458,6 +2462,8 @@ async function assembleRespiratoryPatrol(
     factsText: factLines.join("\n"),
     templateDraft: ["【全科呼吸巡查清单草稿】", ...factLines,
       ...rows.slice(0, 20).map((r) => `${r.bed ?? "床位未知"} ${r.name ?? "姓名未知"}：${r.detail}`),
+      ...(rows.length > 20
+        ? [`草稿仅列前 20 人，共 ${rows.length} 人，完整清单见结果列表。`] : []),
       REVIEW_LINE].join("\n"),
     citations: [demo ? "演示派生聚合" : "真实截面聚合", "巡查清单标识不喂模型"],
     missing: demo ? [] : ["呼吸机参数与VAP结构化记录未接入"],
@@ -2576,9 +2582,10 @@ async function assembleSimilarCases(
   // 历史已出科病例：逐人取住院记录聚合，只统计例数与住院时长，
   // 不露个人标识；无历史数据时明示未接入/无数据。
   const historical: { days: number }[] = [];
+  let detailFailed = 0;
   for (const item of sameCurrent) {
     const other = await deps.adapter.getPatientDetail(item.patient.id)
-      .catch(() => null);
+      .catch(() => { detailFailed += 1; return null; });
     for (const stay of other?.stays ?? []) {
       if (!stay.dischargeTime || !stay.admitTime) continue;
       const days = (new Date(stay.dischargeTime).getTime()
@@ -2598,6 +2605,9 @@ async function assembleSimilarCases(
     .filter((i) => i.snapshot.sepsis.triggered).length;
   const highRisk = sameCurrent
     .filter((i) => i.snapshot.risk === "high").length;
+  if (detailFailed > 0) {
+    missing.push(`${detailFailed} 例同类患者详情读取失败，历史病例数可能少计`);
+  }
   const total = sameCurrent.length + historical.length;
   const lines = [
     ctx.statusLine,

@@ -38,6 +38,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="zh-CN">
       <body className="font-sans">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:bg-white focus:px-3 focus:py-2 focus:text-host-blue"
+        >
+          跳过导航到主内容
+        </a>
         <HostBridgeProvider
           mode={mode}
           allowedOrigins={allowedHostOrigins()}
@@ -70,7 +76,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <EmbedChrome />
           </Suspense>
           <HostAccessBanner mode={mode} />
-          <main className="mx-auto max-w-[1440px] px-3 py-3 sm:px-4">{children}</main>
+          <main id="main-content" className="mx-auto max-w-[1440px] px-3 py-3 sm:px-4">{children}</main>
           <footer className="mx-auto max-w-[1440px] px-3 pb-6 text-[12px] text-host-muted sm:px-4">
             {modeFooterText(mode)}
           </footer>

@@ -12,7 +12,7 @@ ICU 智能监护与临床决策支持平台总控任务的仪表盘项目：
 ## 快速启动（演示模式，MongoDB 可选）
 
 ```bash
-npm install
+npm ci  # 需 Node >=22.24（见 .nvmrc）
 npm run dev        # http://localhost:3000
 npm run build && npm start
 npm test

@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
         guard.context.stayId ? { stayId: guard.context.stayId } : undefined,
       );
       if (!detail) {
-        return NextResponse.json({ error: "患者不存在" }, { status: 404 });
+        return NextResponse.json({ error: "患者不存在", code: "not_found" }, { status: 404 });
       }
       const actualScope = scopeGuard(guard.context, detail.patient.id, detail.stay.id);
       if (actualScope) return actualScope;

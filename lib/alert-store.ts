@@ -81,6 +81,15 @@ export function persistAlertStatus(
 ): AlertAuditEntry {
   const store = load(path);
   const fromStatus = alert.status;
+  // 幂等：重复提交同一状态（双标签/重试）不重复追加历史与审计
+  const existing = store.alerts[alert.id];
+  if (existing && existing.status === status && fromStatus === status) {
+    return {
+      alertId: alert.id, actor: existing.handledBy ?? actor,
+      at: existing.handledAt ?? new Date().toISOString(),
+      fromStatus, toStatus: status,
+    };
+  }
   const at = new Date().toISOString();
   const entry: AlertAuditEntry = { alertId: alert.id, actor, at, fromStatus, toStatus: status };
   const prev = store.alerts[alert.id];

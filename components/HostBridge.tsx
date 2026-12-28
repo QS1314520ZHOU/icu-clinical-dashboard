@@ -203,17 +203,23 @@ export function HostBridgeStatus({
   const [presetId, setPresetId] = useState(demoPresetId);
   const [busy, setBusy] = useState(false);
 
+  const [switchError, setSwitchError] = useState<string | null>(null);
   async function switchPreset(next: string) {
+    const prev = presetId;
     setPresetId(next);
     setBusy(true);
+    setSwitchError(null);
     try {
-      await fetch("/api/host/session", {
+      const res = await fetch("/api/host/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ preset: next }),
       });
+      if (!res.ok) throw new Error(`切换失败（${res.status}）`);
       window.location.reload();
-    } finally {
+    } catch {
+      setPresetId(prev); // 失败回滚，不显示与服务端不一致的预设
+      setSwitchError("模拟宿主切换失败，请重试");
       setBusy(false);
     }
   }
@@ -235,6 +241,7 @@ export function HostBridgeStatus({
             </option>
           ))}
         </select>
+        {switchError && <span role="alert" className="text-risk-high">{switchError}</span>}
       </label>
     );
   }

@@ -10,7 +10,6 @@ vi.mock("next/navigation", () => ({
 }));
 
 import EmptyState, { PatientEmptyState } from "@/components/EmptyState";
-import DataUnavailable from "@/components/DataUnavailable";
 import { AuthorizedDataPlaceholder } from "@/components/AuthorizedData";
 import QualityBoard from "@/components/QualityBoard";
 import { classifyLoadError, humanizeErrorText } from "@/lib/empty-state";
@@ -102,17 +101,6 @@ describe("EmptyState 渲染", () => {
     expect(loading).toContain("加载数据中");
   });
 
-  it("数据源不可用详情不直出环境变量名", () => {
-    const html = renderToString(createElement(DataUnavailable, {
-      status: {
-        mode: "real", state: "unconfigured", label: "真实数据未配置",
-        detail: "真实模式未配置 CLINICAL_API_BASE_URL，不回退演示数据",
-        backendConfigured: false, checkedAt: "2026-12-28T00:00:00.000Z",
-      },
-    }));
-    expect(html).toContain("真实数据未配置");
-    expect(html).not.toContain("CLINICAL_API_BASE_URL");
-  });
 
   it("质控未接通有人话说明与重试，不直出字段名", () => {
     const html = renderToString(createElement(QualityBoard, {

@@ -190,7 +190,7 @@
   - 真实 Agent/LLM Provider 未配置；
   - RAG 指南/制度知识库问答、引用校验（Citation）未接入 Dashboard；
   - LLM 预警解释生成未实现（预警解释为规则/原文字段）；
-  - SBAR/病程草稿 AI 生成与人工审核/回写未实现（AI 台的 SBAR 是本地规则草稿，`lib/ai-workspace.ts`）；
+  - SBAR/病程草稿 AI 生成与人工审核/回写未实现（AI 台的 SBAR 是本地规则草稿，`lib/ai-features.ts（原 ai-workspace 规则拼装已删除）`）；
   - 多 Agent 编排/工具调用/审计未实现；源库 `clinical_tasks` 10,431、`llm_call_logs` 2,880、`ai_monitor_logs` 61,262 等未接入 Dashboard，且非全部为临床可用产出。
 - **影响**：⑳AI 辅助与模型预测未实现；AI 功能完成度 1/6=16.67%；不能把规则摘要/SBAR 规则草稿包装为 AI 能力。
 - **状态**：`API_CONFIRMED`（`/api/agent` 契约与 Provider 抽象）/ `NOT_IMPLEMENTED`（RAG/解释/草稿/多 Agent）/ `BLOCKED`（真实 Provider）。
@@ -269,6 +269,6 @@
   - `db-overview.json`、`sc-metrics.json`、`sc-metrics2.json`、`dc-metrics.json`、`reconcile.json`、`extra.json`、`more.out`
   - 本轮补查脚本：`q9.js`~`q16.js`
   - 注意：`db-overview.json`、`sc-metrics.json`、`extra.json`、`more.out` 等含未脱敏原始样本，禁止外传/粘贴报告。
-- 代码（只读）：`lib/adapters/index.ts`、`lib/adapters/mapping.ts`、`lib/quality-adapter.ts`、`lib/icu05-denominator.ts`、`lib/integration-status.ts`、`lib/sofa.ts`、`lib/sepsis.ts`、`lib/department-stats.ts`、`lib/workspace-data.ts`、`lib/realtime.ts`、`lib/ai-provider.ts`、`lib/ai-workspace.ts`、`lib/risk-view.ts`、`app/api/**/route.ts`、`app/**/page.tsx`
+- 代码（只读）：`lib/adapters/index.ts`、`lib/adapters/mapping.ts`、`lib/quality-adapter.ts`、`lib/icu05-denominator.ts`、`lib/integration-status.ts`、`lib/sofa.ts`、`lib/sepsis.ts`、`lib/department-stats.ts`、`lib/workspace-data.ts`、`lib/realtime.ts`、`lib/ai-provider.ts`、`lib/ai-features.ts（原 ai-workspace 规则拼装已删除）`、`lib/risk-view.ts`、`app/api/**/route.ts`、`app/**/page.tsx`
 - 既有约束文档：`docs/REAL_DATA_MAPPING.md`、`docs/FEATURE_CHECKLIST.md`、`docs/JAVA_API.md`、`docs/AI_ML_AGENT_ARCHITECTURE.md`、`docs/SSR_DATA_SECURITY.md`
 - 同批报告：`DATABASE_AUDIT_REPORT.md`、`DATABASE_FIELD_MAPPING.md`、`FEATURE_DATA_COVERAGE.md`、`DATA_RECONCILIATION_REPORT.md`、`IMPLEMENTATION_ROADMAP.md`

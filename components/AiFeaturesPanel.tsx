@@ -17,6 +17,7 @@ import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import { ALERT_STATUS_LABEL, RISK_LABEL } from "@/lib/types";
 import EmptyState from "./EmptyState";
 import { humanizeErrorText } from "@/lib/empty-state";
+import { authFingerprint } from "@/lib/host-data";
 
 export interface AiFeatureAlert {
   id: string;
@@ -116,10 +117,14 @@ async function fetchFeature(
   token: string | null,
   feature: FeatureCode,
   extra: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<{ ok: true; result: FeatureResult } | { ok: false; unconfigured: boolean; error: string }> {
   const res = await fetch("/api/ai/features", {
     method: "POST",
     cache: "no-store",
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(120_000)])
+      : AbortSignal.timeout(120_000),
     headers: {
       "Content-Type": "application/json",
       ...(token ? { [HOST_GRANT_HEADER]: token } : {}),
@@ -136,12 +141,16 @@ async function fetchFeature(
         "AI 服务请求失败"),
     };
   }
-  return { ok: true, result: parseResult(body ?? {}) };
+  if (!body || typeof body.draft !== "string") {
+    return { ok: false, unconfigured: false, error: "AI 响应格式异常，请重试" };
+  }
+  return { ok: true, result: parseResult(body) };
 }
 
 /** 单项功能的请求状态机：loading 防连点、序号防竞态、切患者清状态。 */
 function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
-  const { grantToken } = useHostAuthorization();
+  const { context, grantToken } = useHostAuthorization();
+  const fingerprint = authFingerprint(context, grantToken);
   const tokenRef = useRef<string | null>(grantToken);
   tokenRef.current = grantToken;
   const [status, setStatus] = useState<RunStatus>("idle");
@@ -151,9 +160,11 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
   const [confirmed, setConfirmed] = useState(false);
   const seqRef = useRef(0);
   const loadingRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   function reset() {
     seqRef.current += 1;
+    abortRef.current?.abort();
     loadingRef.current = false;
     setStatus("idle");
     setResult(null);
@@ -162,11 +173,12 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
     setConfirmed(false);
   }
 
-  // 切患者清状态，防上一位患者草稿残留误读
+  // 切患者/授权变化清状态并取消在途请求（顶栏查询常驻，授权失效清结果）
   useEffect(() => {
     reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [patientId]);
+  }, [patientId, fingerprint]);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   function setDraft(text: string) {
     setDraftState(text);
@@ -180,9 +192,12 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
     setStatus("loading");
     setError(null);
     setConfirmed(false);
+    const controller = new AbortController();
+    abortRef.current = controller;
     void (async () => {
       try {
-        const outcome = await fetchFeature(tokenRef.current, feature, extra);
+        const outcome = await fetchFeature(
+          tokenRef.current, feature, extra, controller.signal);
         if (seq !== seqRef.current) return; // 已切患者/已重置，丢弃旧响应
         if (!outcome.ok) {
           setError(outcome.error);
@@ -200,6 +215,7 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
         setStatus("done");
       } catch (err) {
         if (seq !== seqRef.current) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setError(humanizeErrorText(err instanceof Error ? err.message : null, "AI 调用失败"));
         setStatus("error");
       } finally {
@@ -286,7 +302,7 @@ function DraftEditor({
         placeholder="服务未返回草稿内容，可在此手工填写"
       />
       {runState.result.rows && runState.result.rows.length > 0 && (
-        <div className="overflow-x-auto pt-2">
+        <div className="overflow-x-auto pt-2" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
           <table className="data-table" style={{ tableLayout: "fixed" }}>
             <thead><tr><th style={{ width: 150 }}>床位 / 患者</th><th>巡查要点</th></tr></thead>
             <tbody>
@@ -529,7 +545,7 @@ export function NlQuerySearch() {
               )}
               {runState.result.rows !== null && (
                 runState.result.rows.length > 0 ? (
-                  <div className="overflow-x-auto pt-2">
+                  <div className="overflow-x-auto pt-2" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
                     <table className="data-table">
                       <thead>
                         <tr><th>床号</th><th>姓名</th><th>详情</th></tr>
@@ -550,7 +566,7 @@ export function NlQuerySearch() {
                 )
               )}
               {runState.result.rows && runState.result.rows.length > 0 && (
-        <div className="overflow-x-auto pt-2">
+        <div className="overflow-x-auto pt-2" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
           <table className="data-table" style={{ tableLayout: "fixed" }}>
             <thead><tr><th style={{ width: 150 }}>床位 / 患者</th><th>巡查要点</th></tr></thead>
             <tbody>
@@ -586,10 +602,11 @@ interface HandoverEntry {
  * 每份可编辑、人工确认。默认折叠，交班时展开。
  */
 export function DeptHandoverList({
-  patients, demo,
+  patients, demo, totalPatients,
 }: {
   patients: { patientId: string; bed: string | null; name: string | null }[];
   demo: boolean;
+  totalPatients?: number;
 }) {
   const { grantToken } = useHostAuthorization();
   const tokenRef = useRef<string | null>(grantToken);
@@ -598,6 +615,15 @@ export function DeptHandoverList({
   const [entries, setEntries] = useState<Record<string, HandoverEntry>>({});
   const [busyAll, setBusyAll] = useState(false);
   const busyRef = useRef<Set<string>>(new Set());
+  const disposedRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    disposedRef.current = false;
+    return () => {
+      disposedRef.current = true;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   // 患者清单变化（刷新/换科）清掉已不在清单内的草稿，防串人
   const idsKey = patients.map((p) => p.patientId).join(",");
@@ -619,7 +645,11 @@ export function DeptHandoverList({
       },
     }));
     try {
-      const outcome = await fetchFeature(tokenRef.current, "handover-draft", { patientId });
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const outcome = await fetchFeature(
+        tokenRef.current, "handover-draft", { patientId }, controller.signal);
+      if (disposedRef.current) return;
       setEntries((prev) => ({
         ...prev,
         [patientId]: outcome.ok
@@ -647,7 +677,7 @@ export function DeptHandoverList({
     setBusyAll(true);
     try {
       for (const patient of patients) {
-        // 逐个顺序生成，任一失败不中断其余患者
+        if (disposedRef.current) break;
         await generate(patient.patientId);
       }
     } finally {
@@ -665,7 +695,9 @@ export function DeptHandoverList({
           </span>
         )}
         <span className="text-[12px] font-normal text-host-muted">
-          全科 {patients.length} 人 · 草稿待审核
+          {totalPatients !== undefined && totalPatients > patients.length
+            ? `已加载 ${patients.length} / 全科共 ${totalPatients} 人（仅生成已加载）`
+            : `全科 ${patients.length} 人`} · 草稿待审核
         </span>
         <span className="ml-auto flex gap-1.5">
           {open && (
@@ -675,7 +707,8 @@ export function DeptHandoverList({
               disabled={busyAll || patients.length === 0}
               onClick={() => void generateAll()}
             >
-              {busyAll ? "逐个生成中…" : "逐个生成全部"}
+              {busyAll ? "逐个生成中…" : totalPatients !== undefined && totalPatients > patients.length
+                ? "逐个生成已加载" : "逐个生成全部"}
             </button>
           )}
           <button

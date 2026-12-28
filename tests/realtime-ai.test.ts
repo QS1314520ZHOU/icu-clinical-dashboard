@@ -220,7 +220,7 @@ describe("AI Provider 四状态", () => {
     // patientId 变化时 reset 并递增序号丢弃旧响应，防跨患者残留
     expect(source).toContain("seqRef.current += 1");
     expect(source).toContain("if (seq !== seqRef.current) return");
-    expect(source).toContain("}, [patientId]);");
+    expect(source).toContain("}, [patientId, fingerprint]);");
   });
 });
 

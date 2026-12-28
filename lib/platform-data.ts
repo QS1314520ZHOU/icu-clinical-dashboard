@@ -8,11 +8,7 @@ import { agentStatus } from "./agent";
 import { dataMode } from "./datasource";
 import { buildWorkspace, type PatientWorkspace } from "./workspace-data";
 
-export async function loadOverview() {
-  const overview = await getAdapter().getOverview();
-  return { overview, mode: overview.datasource.mode === "real" ? "real" as const : "demo" as const };
-}
-
+/** 测试装配用（生产页面走 AuthorizedPages 授权后加载，勿在页面引用） */
 export async function loadSelected(patientIdParam?: string) {
   const adapter = getAdapter();
   const overview = await adapter.getOverview();

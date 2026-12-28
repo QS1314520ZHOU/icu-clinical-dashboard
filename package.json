@@ -29,5 +29,9 @@
     "start": "next start",
     "test": "vitest run"
   },
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=22.24"
+  },
+  "packageManager": "npm@10.9.0"
 }

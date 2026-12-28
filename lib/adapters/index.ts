@@ -205,6 +205,7 @@ class DemoAdapter implements ClinicalDataAdapter {
 
 export class HttpClinicalAdapter implements ClinicalDataAdapter {
   private engineCache: { engine: ClinicalEngine; alerts: Alert[]; at: number } | null = null;
+  private engineInFlight: Promise<{ engine: ClinicalEngine; alerts: Alert[] }> | null = null;
 
   constructor(
     private baseUrl: string,
@@ -262,6 +263,15 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     if (this.engineCache && Date.now() - this.engineCache.at < 30_000) {
       return this.engineCache;
     }
+    // singleflight：缓存过期瞬间并发请求合并为一次全量拉取，
+    // 防重复镜像写与旧截面覆盖新缓存
+    if (this.engineInFlight) return this.engineInFlight;
+    this.engineInFlight = this.loadEngineFresh()
+      .finally(() => { this.engineInFlight = null; });
+    return this.engineInFlight;
+  }
+
+  private async loadEngineFresh(): Promise<{ engine: ClinicalEngine; alerts: Alert[] }> {
     const kind = clinicalApiKind();
     let engine: ClinicalEngine;
     if (kind === "sepsis-java") {
@@ -326,6 +336,12 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
         alertTotal = typeof data?.total === "number" ? data.total : (data?.items?.length ?? 0);
         alerts.push(...mapSepsisJavaAlerts(body));
         if (!data?.items?.length) break;
+      }
+      if (alerts.length < alertTotal) {
+        throw new DatasourceUnavailableError(realDatasourceStatus(
+          "unavailable",
+          `预警数 ${alertTotal} 超出单次拉取上限 ${MAX_PATIENT_PAGES * PATIENT_PAGE_SIZE}，拒绝截断展示`,
+        ));
       }
       await this.mirrorAlerts(alerts);
       this.engineCache = { engine, alerts, at: Date.now() };
@@ -574,6 +590,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     const { alerts } = await this.loadEngine();
     const current = alerts.find((a) => a.id === id);
     if (!current) return null;
+    if (current.status === status) return current; // 同状态重复处置幂等
     const body = await this.request(`/api/clinical/alerts/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify({ status, handledBy: actor, reason: reason?.trim() || undefined }),

@@ -7,19 +7,25 @@
  * platform-data/platform-services 一致；未授权不请求、过期/撤销清数据
  * （见 components/AuthorizedData.tsx）。DEMO 同样走授权后加载路径。
  */
-import OverviewBoard, { type OverviewCard } from "./OverviewBoard";
-import AlertsBoard from "./AlertsBoard";
-import QualityBoard from "./QualityBoard";
-import DepartmentBoard from "./DepartmentBoard";
-import PatientWorkspace from "./PatientWorkspace";
-import TimelineBoard from "./TimelineBoard";
-import MonitorBoard from "./MonitorBoard";
-import LabsBoard from "./LabsBoard";
-import OrganBoard from "./OrganBoard";
-import SepsisBoard from "./SepsisBoard";
-import { NutritionBoard, RespiratoryBoard } from "./NutritionRespiratoryBoards";
-import RiskBoard from "./RiskBoard";
-import AiBoard from "./AiBoard";
+import dynamic from "next/dynamic";
+import type { OverviewCard } from "./OverviewBoard";
+// 按页懒加载 Board：原静态 import 使每页背全部页面代码（约 +88KB gzip）
+const OverviewBoard = dynamic(() => import("./OverviewBoard"));
+const AlertsBoard = dynamic(() => import("./AlertsBoard"));
+const QualityBoard = dynamic(() => import("./QualityBoard"));
+const DepartmentBoard = dynamic(() => import("./DepartmentBoard"));
+const PatientWorkspace = dynamic(() => import("./PatientWorkspace"));
+const TimelineBoard = dynamic(() => import("./TimelineBoard"));
+const MonitorBoard = dynamic(() => import("./MonitorBoard"));
+const LabsBoard = dynamic(() => import("./LabsBoard"));
+const OrganBoard = dynamic(() => import("./OrganBoard"));
+const SepsisBoard = dynamic(() => import("./SepsisBoard"));
+const NutritionBoard = dynamic(() =>
+  import("./NutritionRespiratoryBoards").then((m) => m.NutritionBoard));
+const RespiratoryBoard = dynamic(() =>
+  import("./NutritionRespiratoryBoards").then((m) => m.RespiratoryBoard));
+const RiskBoard = dynamic(() => import("./RiskBoard"));
+const AiBoard = dynamic(() => import("./AiBoard"));
 import { AuthorizedGate, useAuthorizedData } from "./AuthorizedData";
 import EmptyState from "./EmptyState";
 import { HostDataError, hostFetchJson } from "@/lib/host-data";
@@ -89,16 +95,19 @@ export function OverviewPageClient() {
   const state = useAuthorizedData<OverviewData>(
     "page:read", "overview",
     async (signal, grantToken) => {
-      const overview = await hostFetchJson<PatientsResponse>(
-        "/api/patients?size=100", { signal, grantToken });
-      // 数据质量为聚合接口，患者限定授权会被拒绝：失败明示未知，不掩盖总览
-      const qualityReport = await hostFetchJson<{ report: DataQualityReport }>(
-        "/api/data-quality", { signal, grantToken })
-        .then((r) => r.report)
-        .catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === "AbortError") throw error;
-          return null;
-        });
+      // 总览与数据质量并行拉取（原串行瀑布）；数据质量为聚合接口，
+      // 患者限定授权会被拒绝：失败明示未知，不掩盖总览
+      const [overview, qualityReport] = await Promise.all([
+        hostFetchJson<PatientsResponse>(
+          "/api/patients?size=100", { signal, grantToken }),
+        hostFetchJson<{ report: DataQualityReport }>(
+          "/api/data-quality", { signal, grantToken })
+          .then((r) => r.report)
+          .catch((error: unknown) => {
+            if (error instanceof DOMException && error.name === "AbortError") throw error;
+            return null;
+          }),
+      ]);
       return { overview, qualityReport };
     },
   );
@@ -206,7 +215,7 @@ export function OverviewPageClient() {
             {stats.truncated && (
               <p className="mb-3 rounded-md border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-1.5 text-[13px] leading-6 text-[#92580a]">
                 在院共 {stats.occupied} 人，本页仅加载前 {stats.loadedCount} 人；
-                高风险、脓毒症预警、器官异常与医疗组分布按已加载患者统计，
+                高风险、脓毒症预警、器官异常、SOFA 不完整与医疗组分布按已加载患者统计，
                 未加载患者不在卡片中，请勿按全科结论处理。
               </p>
             )}
@@ -282,6 +291,16 @@ const SELECTED_BOARDS = {
   nutrition: NutritionBoard, respiratory: RespiratoryBoard,
 } as const;
 
+function TruncationBanner({ bundle }: { bundle: SelectedBundle }) {
+  if (!bundle.listTruncated) return null;
+  return (
+    <p className="mb-3 rounded-md border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-1.5 text-[13px] leading-6 text-[#92580a]">
+      在院共 {bundle.listTotal} 人，本页患者列表仅加载前 {bundle.overview.items.length} 人；
+      全科队列与计数按已加载患者统计，未加载患者不在列表中，请勿按全科结论处理。
+    </p>
+  );
+}
+
 export function SelectedPageClient({
   patient, kind,
 }: {
@@ -295,7 +314,12 @@ export function SelectedPageClient({
   );
   return (
     <AuthorizedGate state={state}>
-      {(bundle) => <Board bundle={bundle} />}
+      {(bundle) => (
+        <div>
+          <TruncationBanner bundle={bundle} />
+          <Board bundle={bundle} />
+        </div>
+      )}
     </AuthorizedGate>
   );
 }
@@ -333,11 +357,14 @@ export function TimelinePageClient({
           initialToHour = toInternal(to) ?? initialToHour;
         }
         return (
-          <TimelineBoard
-            bundle={bundle}
-            initialFromHour={initialFromHour}
-            initialToHour={initialToHour}
-          />
+          <div>
+            <TruncationBanner bundle={bundle} />
+            <TimelineBoard
+              bundle={bundle}
+              initialFromHour={initialFromHour}
+              initialToHour={initialToHour}
+            />
+          </div>
         );
       }}
     </AuthorizedGate>
@@ -412,18 +439,21 @@ export function AlertsPageClient({
   const state = useAuthorizedData<AlertsData>(
     "alert:read", "alerts",
     async (signal, grantToken) => {
-      const result = await hostFetchJson<{
-        alerts: Alert[]; total?: number;
-        datasource: OverviewResult["datasource"];
-      }>("/api/alerts?size=100", { signal, grantToken });
-      // 截面时间取总览（需 page:read）；无该权限时退回当前时间，不阻断预警
-      const asOfTime = await hostFetchJson<PatientsResponse>(
-        "/api/patients?size=1", { signal, grantToken })
-        .then((o) => o.asOf ?? o.time)
-        .catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === "AbortError") throw error;
-          return null;
-        });
+      // 预警与截面时间并行；截面取总览（需 page:read），无权限时为未知
+      // （不退回当前时间，超时档位不可统计由页面明示）
+      const [result, asOfTime] = await Promise.all([
+        hostFetchJson<{
+          alerts: Alert[]; total?: number;
+          datasource: OverviewResult["datasource"];
+        }>("/api/alerts?size=100", { signal, grantToken }),
+        hostFetchJson<PatientsResponse>(
+          "/api/patients?size=1", { signal, grantToken })
+          .then((o) => o.asOf ?? o.time)
+          .catch((error: unknown) => {
+            if (error instanceof DOMException && error.name === "AbortError") throw error;
+            return null;
+          }),
+      ]);
       return {
         alerts: result.alerts,
         total: result.total ?? result.alerts.length,
@@ -437,6 +467,7 @@ export function AlertsPageClient({
       <AuthorizedGate state={state}>
         {(data) => (
           <AlertsBoard
+            key={`${initialPatientId ?? ""}|${initialAlertId ?? ""}`}
             initial={data.alerts}
             initialTotal={data.total}
             initialPatientId={initialPatientId}

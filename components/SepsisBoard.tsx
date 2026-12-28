@@ -94,14 +94,14 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
           <span className="text-[13px] text-host-muted">
             规则筛查，非诊断 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
-          <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=sepsis`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href={`/patients/${encodeURIComponent(patient.id)}?tab=sepsis`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
           </Link>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 pt-3">
           {STATUS_FILTERS.map((status) => (
             <button key={status} type="button"
-              className={`chip-btn ${statusFilter === status ? "active" : ""}`}
+              aria-pressed={statusFilter === status} className={`chip-btn ${statusFilter === status ? "active" : ""}`}
               onClick={() => setStatusFilter(status)}>
               {status === "all" ? `全部 ${rows.length}` : `${SEPSIS_STATUS_LABEL[status]} ${counts.get(status) ?? 0}`}
             </button>
@@ -120,7 +120,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
 
       <section className="panel">
         <h2 className="panel-title">全科筛查列表{demo ? "" : "（规则参考）"}</h2>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
           <table className="data-table">
             <thead>
               <tr>
@@ -133,7 +133,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
               {visibleRows.map(({ item, status }) => (
                 <tr key={item.patient.id} className={item.patient.id === patient.id ? "bg-[#e8f1fd]" : ""}>
                   <td>
-                    <Link href={`/sepsis?patient=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-host-blue hover:underline">
+                    <Link prefetch={false} href={`/sepsis?patient=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-host-blue hover:underline">
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
                     <span className="block text-host-muted lg:ml-2 lg:inline">{item.patient.medicalGroup ?? "医疗组未知"}</span>
@@ -158,7 +158,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
                   <td>{item.tags.some((t) => t.label === "升压") ? "使用中" : "未记录"}</td>
                   <td className="tabular-nums">
                     {item.pendingAlertCount > 0
-                      ? <Link href={`/alerts?patientId=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-risk-high hover:underline">
+                      ? <Link prefetch={false} href={`/alerts?patientId=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-risk-high hover:underline">
                           {item.pendingAlertCount}
                         </Link>
                       : 0}

@@ -93,7 +93,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
             {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 更新时间 {formatDateTime(snapshot.asOf ?? snapshot.time)}
             {demo ? "" : " · 设备未接入"}
           </span>
-          <Link href={`/patients/${encodeURIComponent(patient.id)}?tab=monitor`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href={`/patients/${encodeURIComponent(patient.id)}?tab=monitor`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
           </Link>
         </div>
@@ -108,7 +108,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
           <span className="ml-auto flex items-center gap-1.5 text-[13px] text-host-muted">
             时间范围
             {RANGES.map((r) => (
-              <button key={r} type="button" className={`chip-btn ${range === r ? "active" : ""}`}
+              <button key={r} type="button" aria-pressed={range === r} className={`chip-btn ${range === r ? "active" : ""}`}
                 onClick={() => setRange(r)}>{r}h</button>
             ))}
           </span>

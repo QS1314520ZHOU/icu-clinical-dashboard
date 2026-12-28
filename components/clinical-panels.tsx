@@ -10,7 +10,7 @@ import {
   type ExamResult, type FluidBucket, type LabItem, type Medication,
   type PatientWorkspace, type SepsisStatus,
 } from "@/lib/workspace-data";
-import type { Intervention, RiskLevel } from "@/lib/types";
+import { RISK_LABEL, type Intervention, type RiskLevel } from "@/lib/types";
 import type { SubScore } from "@/lib/sofa";
 
 export interface TimeCtx {
@@ -68,8 +68,9 @@ export function PatientPicker({
           onChange={(e) => setQuery(e.target.value)} />
       )}
       {visible.map((p) => (
-        <Link
+        <Link prefetch={false}
           key={p.id}
+          aria-current={p.id === selectedId ? "page" : undefined}
           href={`${basePath}?patient=${encodeURIComponent(p.id)}`}
           className={`border px-2 py-1 text-[12.5px] tabular-nums ${
             p.id === selectedId
@@ -77,9 +78,10 @@ export function PatientPicker({
               : "border-[#b9cde8] bg-white text-host-text hover:border-host-blue hover:text-host-blue"
           }`}
         >
-          <span className={`mr-1 inline-block h-2 w-2 rounded-full ${
+          <span aria-hidden="true" className={`mr-1 inline-block h-2 w-2 rounded-full ${
             p.risk === "high" ? "bg-risk-high" : p.risk === "warn" ? "bg-risk-warn"
               : p.risk === "watch" ? "bg-risk-watch" : "bg-risk-stable"}`} />
+          <span className="sr-only">风险{RISK_LABEL[p.risk]} </span>
           {p.bed ?? "床位未知"} {p.name ?? "姓名未知"}
         </Link>
       ))}
@@ -117,7 +119,7 @@ export function LabTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
       <table className="data-table">
         <thead>
           <tr>
@@ -141,7 +143,18 @@ export function LabTable({
                   selectedCode === item.code ? "bg-[#e8f1fd]" : ""
                 }`}
               >
-                <td className="font-semibold">{item.label}</td>
+                <td className="font-semibold">
+                  {onSelect ? (
+                    <button
+                      type="button"
+                      aria-pressed={selectedCode === item.code}
+                      className="font-semibold hover:text-host-blue hover:underline"
+                      onClick={(e) => { e.stopPropagation(); onSelect(item.code); }}
+                    >
+                      {item.label}
+                    </button>
+                  ) : item.label}
+                </td>
                 <td className={`tabular-nums ${abnormal ? "font-semibold text-risk-warn" : ""}`}>
                   {latest ? `${latest.value.toFixed(item.decimals)} ${item.unit} ${trend}` : "缺失"}
                 </td>
@@ -220,7 +233,7 @@ export function MedTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
       <table className="data-table">
         <thead>
           <tr><th>药品</th><th>类别</th><th>剂量</th><th>途径/频次</th><th>起止</th><th>状态</th><th>目的/说明</th><th>来源</th></tr>
@@ -278,7 +291,7 @@ export function FluidPanel({
         {stat("24h 平衡", totals.balance24)}
         {stat(`24h 尿量（覆盖 ${totals.coverageHours}h）`, totals.urine24)}
       </div>
-      <div className="overflow-x-auto px-4 py-3">
+      <div className="overflow-x-auto px-4 py-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
         <table className="data-table">
           <thead>
             <tr><th>时段（4h）</th><th>入量</th><th>尿量</th><th>其他出量</th><th>出量合计</th><th>平衡</th><th>累计平衡</th><th className="w-[110px] lg:w-[180px]">平衡图</th></tr>

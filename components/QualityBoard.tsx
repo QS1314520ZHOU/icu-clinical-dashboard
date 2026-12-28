@@ -35,6 +35,7 @@ export default function QualityBoard({
 }) {
   const [candidateFilter, setCandidateFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [showAllPatients, setShowAllPatients] = useState(false);
   const demo = mode === "demo";
 
   const stat = (label: string, value: string, note?: string, danger = false) => (
@@ -149,7 +150,7 @@ export default function QualityBoard({
             <section className="panel">
               <h2 className="panel-title">Bundle 分项指标</h2>
               {summary.bundleItems.length ? (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
                   <table className="data-table">
                     <thead><tr><th>Bundle 项目</th><th>完成 / 适用</th><th className="w-[38%]">完成情况</th></tr></thead>
                     <tbody>
@@ -219,7 +220,7 @@ export default function QualityBoard({
             <section className="panel">
               <h2 className="panel-title">医疗组对比</h2>
               {summary.groups.length ? (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
                   <table className="data-table">
                     <thead>
                       <tr><th>医疗组</th><th>分母</th><th>完成</th><th>完成率</th><th>待复核</th></tr>
@@ -293,7 +294,7 @@ export default function QualityBoard({
                     </>
                   )}
                 </p>
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -329,7 +330,7 @@ export default function QualityBoard({
                   </table>
                 </div>
                 {summary.bundleReview.months.length > 0 && (
-                  <div className="overflow-x-auto">
+                  <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
                     <table className="data-table">
                       <thead>
                         <tr><th>月份（识别时刻）</th><th>病例</th>
@@ -370,7 +371,7 @@ export default function QualityBoard({
             <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
               {["all", "confirmed", "high_probability", "probable", "pending_review", "not_candidate", "undetermined"].map((value) => (
                 <button key={value} type="button"
-                  className={`chip-btn ${candidateFilter === value ? "active" : ""}`}
+                  aria-pressed={candidateFilter === value} className={`chip-btn ${candidateFilter === value ? "active" : ""}`}
                   onClick={() => setCandidateFilter(value)}>
                   {value === "all" ? `全部 ${summary.patients.length}`
                     : `${CANDIDATE_LABEL[value] ?? icu05StatusLabel(value)} ${candidateCounts.get(value) ?? 0}`}
@@ -380,7 +381,7 @@ export default function QualityBoard({
                 placeholder="搜索床位/姓名/医疗组" aria-label="搜索患者明细"
                 className="ml-auto w-44 max-w-full" />
             </div>
-            <div className="overflow-x-auto py-3">
+            <div className="overflow-x-auto py-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -389,11 +390,11 @@ export default function QualityBoard({
                   </tr>
                 </thead>
                 <tbody>
-                  {patients.map((p, idx) => (
+                  {(showAllPatients ? patients : patients.slice(0, 100)).map((p, idx) => (
                     <tr key={`${p.patientId ?? p.bed ?? idx}-${idx}`}>
                       <td className="whitespace-nowrap">
                         {p.patientId && demo ? (
-                          <Link href={`/sepsis?patient=${encodeURIComponent(p.patientId)}`}
+                          <Link prefetch={false} href={`/sepsis?patient=${encodeURIComponent(p.patientId)}`}
                             className="text-host-blue hover:underline">
                             {p.bed ?? "床位未知"} {p.name ?? "姓名未知"}
                           </Link>
@@ -420,6 +421,13 @@ export default function QualityBoard({
                   ))}
                 </tbody>
               </table>
+              {patients.length > 100 && !showAllPatients && (
+                <p className="px-4 py-2 text-[13px] text-host-muted">
+                  仅显示前 100 条，共 {patients.length} 条。
+                  <button type="button" className="ml-2 font-semibold text-host-blue hover:underline"
+                    onClick={() => setShowAllPatients(true)}>显示全部</button>
+                </p>
+              )}
               {patients.length === 0 && (
                 <EmptyState inline kind="empty" title="该筛选下暂无患者明细"
                   detail="切换候选状态或清除检索后再看" />

@@ -36,11 +36,15 @@ export default function ReplayBoard() {
   const [loading, setLoading] = useState(false);
   const [asOf, setAsOf] = useState("");
   const requestSeq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async (h: number, asOfValue?: string) => {
     if (!authorized) return; // 未授权不请求患者数据
     const seq = ++requestSeq.current;
+    abortRef.current?.abort(); // 播放/拖动时取消上一截面请求，防堆积
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     try {
       const query = asOfValue
@@ -48,6 +52,7 @@ export default function ReplayBoard() {
         : `hour=${h}`;
       const res = await fetch(`/api/replay?${query}`, {
         cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         headers: grantToken ? { [HOST_GRANT_HEADER]: grantToken } : undefined,
       });
       const body = await res.json().catch(() => null);
@@ -56,7 +61,8 @@ export default function ReplayBoard() {
       else {
         setError(humanizeErrorText(body?.error, "回放数据暂不可用"));
       }
-    } catch {
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
       if (seq === requestSeq.current) setError("回放请求失败");
     } finally {
       if (seq === requestSeq.current) setLoading(false);
@@ -212,7 +218,7 @@ export default function ReplayBoard() {
               <div className="flex items-center justify-between">
                 <span>
                   <span className="font-semibold tabular-nums">{item.bed}</span>
-                  <Link href={`/patients/${encodeURIComponent(item.patientId)}`} className="ml-2 font-semibold text-host-blue hover:underline">
+                  <Link prefetch={false} href={`/patients/${encodeURIComponent(item.patientId)}`} className="ml-2 font-semibold text-host-blue hover:underline">
                     {item.name}
                   </Link>
                 </span>

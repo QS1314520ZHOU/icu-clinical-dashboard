@@ -153,6 +153,7 @@ export default function OverviewBoard({
 
       <DeptHandoverList
         demo={demo}
+        totalPatients={totalPatients}
         patients={[...cards]
           .sort((a, b) => (a.bed ?? "").localeCompare(b.bed ?? ""))
           .map((c) => ({ patientId: c.patientId, bed: c.bed, name: c.name }))}
@@ -173,6 +174,7 @@ export default function OverviewBoard({
             <div className="flex items-baseline gap-2">
               <span className="shrink-0 text-[13px] font-semibold tabular-nums text-host-blue">{card.bed ?? "床位未知"}</span>
               <Link
+                prefetch={false}
                 href={`/patients/${encodeURIComponent(card.patientId)}`}
                 className="min-w-0 truncate text-[18px] font-semibold leading-6 hover:text-host-blue hover:underline"
               >

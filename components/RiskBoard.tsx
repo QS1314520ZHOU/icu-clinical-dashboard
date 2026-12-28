@@ -91,7 +91,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
           <span className="text-[13px] text-host-muted">
             截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
-          <Link href={`/patients/${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href={`/patients/${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             患者工作台 →
           </Link>
         </div>
@@ -118,7 +118,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
       <section className="panel">
         <h2 className="panel-title">全科七任务规则信号</h2>
         <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
-          <button type="button" className={`chip-btn ${taskFilter === "all" ? "active" : ""}`}
+          <button type="button" aria-pressed={taskFilter === "all"} className={`chip-btn ${taskFilter === "all" ? "active" : ""}`}
             onClick={() => setTaskFilter("all")}>
             全部患者 {rows.length}
           </button>
@@ -129,14 +129,14 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
             }).length;
             return (
               <button key={task.code} type="button"
-                className={`chip-btn ${taskFilter === task.code ? "active" : ""}`}
+                aria-pressed={taskFilter === task.code} className={`chip-btn ${taskFilter === task.code ? "active" : ""}`}
                 onClick={() => { setTaskFilter(task.code); setSelectedTask(task.code); }}>
                 {task.label} 关注以上 {count}
               </button>
             );
           })}
         </div>
-        <div className="overflow-x-auto px-0 py-3">
+        <div className="overflow-x-auto px-0 py-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
           <table className="data-table">
             <thead>
               <tr>
@@ -149,7 +149,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
               {visibleRows.map(({ item, tasks }) => (
                 <tr key={item.patient.id} className={item.patient.id === patient.id ? "bg-[#e8f1fd]" : ""}>
                   <td className="whitespace-nowrap">
-                    <Link href={`/risk?patient=${encodeURIComponent(item.patient.id)}`}
+                    <Link prefetch={false} href={`/risk?patient=${encodeURIComponent(item.patient.id)}`}
                       className="font-semibold text-host-blue hover:underline">
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
@@ -157,7 +157,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
                   </td>
                   {tasks.map((task) => (
                     <td key={task.code}>
-                      <Link href={`/risk?patient=${encodeURIComponent(item.patient.id)}`}
+                      <Link prefetch={false} href={`/risk?patient=${encodeURIComponent(item.patient.id)}`}
                         title={`${item.stay.bed ?? "床位未知"} ${item.patient.name ?? "姓名未知"} · ${task.label}：${task.applicability}；${task.applicabilityReason}`}
                         onClick={() => setSelectedTask(task.code)}>
                         <TaskLevelBadge level={task.level} />
@@ -187,7 +187,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
         <div className="flex flex-wrap gap-1.5 px-4 pt-3">
           {selectedTasks.map((task) => (
             <button key={task.code} type="button"
-              className={`chip-btn ${selectedTask === task.code ? "active" : ""}`}
+              aria-pressed={selectedTask === task.code} className={`chip-btn ${selectedTask === task.code ? "active" : ""}`}
               onClick={() => setSelectedTask(task.code)}>
               {task.label} · {RISK_TASK_LEVEL_LABEL[task.level]}
             </button>

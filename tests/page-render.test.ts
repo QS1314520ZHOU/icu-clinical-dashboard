@@ -131,10 +131,6 @@ describe("Board 不完整/未知字段渲染（缺失≠正常）", () => {
       expectClean(html, label);
     });
 
-  // 已知缺陷（待 lib/ai-workspace.ts 责任方修，超出本轮可改范围）：
-  // buildAiSections 病情摘要/SBAR 直接插值 bed/patientName，
-  // 床位/姓名缺失（null）时渲染「null null」（ai-workspace.ts:120,235）。
-  // 修好后本用例会因 it.fails 反转而报错，届时去掉 .fails 并入上方清单。
   it("AI Board 不完整数据无脏值", () => {
     const html = render(createElement(AiBoard, { bundle: incompleteBundle() }));
     expectClean(html, "AI");

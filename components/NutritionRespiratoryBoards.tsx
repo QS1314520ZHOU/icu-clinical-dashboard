@@ -39,7 +39,7 @@ const worstLevel = (checks: RuleCheck[]): CheckLevel =>
 
 function CheckList({ checks }: { checks: RuleCheck[] }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
       <table className="data-table" style={{ tableLayout: "fixed" }}>
         <colgroup><col style={{ width: 168 }} /><col style={{ width: 84 }} /><col /></colgroup>
         <thead><tr><th>核查项</th><th>状态</th><th>依据</th></tr></thead>
@@ -82,8 +82,8 @@ function SubHead({ children }: { children: React.ReactNode }) {
 /** 计算口径表：公式 + 本患者代入 + 结果 + 指南来源，缺失不代入。 */
 function CalcTable({ rows }: { rows: CalcRow[] }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="data-table calc-table" style={{ tableLayout: "fixed", minWidth: 860 }}>
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+      <table className="data-table calc-table" style={{ tableLayout: "fixed", minWidth: 640 }}>
         <colgroup>
           <col style={{ width: "13%" }} /><col style={{ width: "31%" }} />
           <col style={{ width: "27%" }} /><col style={{ width: "15%" }} />
@@ -221,7 +221,7 @@ function PageHead({ bundle, title, basePath }: {
         <span className="text-[13px] text-host-muted">
           规则评估 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
         </span>
-        <Link href={`/patients/${encodeURIComponent(patient.id)}`}
+        <Link prefetch={false} href={`/patients/${encodeURIComponent(patient.id)}`}
           className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
           患者工作台 →
         </Link>
@@ -413,7 +413,7 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
         {det.days.length === 0
           ? <p className="text-[13px] text-host-muted">给予量未接入，达标趋势未知（不估算）。</p>
           : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
               <table className="data-table" style={{ tableLayout: "fixed" }}>
                 <thead><tr><th>入科天</th><th>热量目标</th><th>热量给予</th><th>达标</th><th>蛋白目标</th><th>蛋白给予</th><th>达标</th></tr></thead>
                 <tbody>
@@ -455,7 +455,7 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
         {det.tolerance === null
           ? <p className="text-[13px] text-host-muted">耐受记录未接入，胃残余/腹胀/腹泻/呕吐未知。</p>
           : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
               <table className="data-table" style={{ tableLayout: "fixed" }}>
                 <thead><tr><th>时点</th><th>胃残余</th><th>腹胀</th><th>腹泻</th><th>呕吐</th></tr></thead>
                 <tbody>
@@ -534,14 +534,14 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
           ))}
           <div className="text-[12px] text-host-muted self-end">分母只含可判定患者{!demo && "，真实模式营养结构化数据未接入故未知"}</div>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
           <table className="data-table" style={{ tableLayout: "fixed" }}>
             <thead><tr><th>床位 / 患者</th><th>途径</th><th>核查</th></tr></thead>
             <tbody>
               {rows.map(({ item, route, worst }) => (
                 <tr key={item.patient.id} className={item.patient.id === detail.patient.id ? "bg-[#e8f1fd]" : ""}>
                   <td>
-                    <Link href={`/nutrition?patient=${encodeURIComponent(item.patient.id)}`}
+                    <Link prefetch={false} href={`/nutrition?patient=${encodeURIComponent(item.patient.id)}`}
                       className="font-semibold text-host-blue hover:underline">
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
@@ -824,14 +824,14 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
         <CheckList checks={airwayChecks(airway)} />
       </Fold>
       <Fold title="全科氧合概览">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
           <table className="data-table" style={{ tableLayout: "fixed" }}>
             <thead><tr><th>床位 / 患者</th><th>FiO₂</th><th>氧合指数</th><th>SpO₂</th></tr></thead>
             <tbody>
               {rows.map(({ item, fio2, pf, spo2 }) => (
                 <tr key={item.patient.id} className={item.patient.id === detail.patient.id ? "bg-[#e8f1fd]" : ""}>
                   <td>
-                    <Link href={`/respiratory?patient=${encodeURIComponent(item.patient.id)}`}
+                    <Link prefetch={false} href={`/respiratory?patient=${encodeURIComponent(item.patient.id)}`}
                       className="font-semibold text-host-blue hover:underline">
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>

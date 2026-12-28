@@ -96,7 +96,7 @@ export function PatientEmptyState({
         kind="not-found"
         title="患者不存在或已出科"
         detail={`链接中的患者（${patientNotFound}）不在当前在院名单中，未自动切换到其他患者，请从总览重新选择。`}
-        action={<Link href="/" className="btn btn-ghost">返回总览</Link>}
+        action={<Link prefetch={false} href="/" className="btn btn-ghost">返回总览</Link>}
       />
     );
   }
@@ -105,7 +105,7 @@ export function PatientEmptyState({
       kind="empty"
       title="暂无在院患者"
       detail="当前科室没有在院患者数据，暂无内容可显示。"
-      action={<Link href="/" className="btn btn-ghost">返回总览</Link>}
+      action={<Link prefetch={false} href="/" className="btn btn-ghost">返回总览</Link>}
     />
   );
 }

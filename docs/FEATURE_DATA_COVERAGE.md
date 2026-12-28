@@ -208,11 +208,11 @@
 | 1 | LLM 患者问答 / Agent 调用 | 路由 `GET/POST /api/agent` + Provider 抽象/校验/超时/未配置 503 契约完成；`AGENT_API_BASE_URL` 未配置，真实调用不可用 | `lib/ai-provider.ts`、`app/api/agent/route.ts` | ✓（仅契约/路由；真实 `BLOCKED`） |
 | 2 | RAG 指南/制度知识库问答与引用校验 | 未实现（无知识库接口/引用来源；Java 侧 `KnowledgeBase`/`CitationEvidenceGuard` 不在 Dashboard 路径） | 审计范围无接口/映射 | ✗ |
 | 3 | LLM 预警解释生成 | 未实现（预警解释/预警中心为规则/原文字段；无 LLM 生成接口） | `lib/adapters/mapping.ts`、`lib/risk-view.ts` | ✗ |
-| 4 | SBAR/病程草稿 AI 生成与审核回写 | 未实现（AI 台“SBAR 交班（规则草稿）”为本地规则拼装，非 AI；无草稿审核/回写接口） | `lib/ai-workspace.ts` | ✗ |
+| 4 | SBAR/病程草稿 AI 生成与审核回写 | 未实现（AI 台“SBAR 交班（规则草稿）”为本地规则拼装，非 AI；无草稿审核/回写接口） | `lib/ai-features.ts（原 ai-workspace 规则拼装已删除）` | ✗ |
 | 5 | 机器学习风险预测（7 任务） | 未实现（`model.prediction` 恒 null；`models/status` 仅状态映射；仅趋势规则） | `lib/risk-view.ts`、`mapModelStatus` | ✗ |
 | 6 | 多 Agent 编排/工具调用/审计 | 未实现（无编排/审计接口；源库 `clinical_tasks`/`llm_call_logs` 等未接入） | `lib/integration-status.ts` | ✗ |
 
-补充：`/ai` 页面的本地规则分析（病情摘要、24h 变化、生命体征分析、检验分析、SOFA 解释、脓毒症解释、SBAR 规则草稿、预警分析）均有 `lib/ai-workspace.ts` 实现，但它们是**确定性规则拼装**，不是 LLM/AI 端到端能力，故不计入 AI 功能完成度分子。源库 AI 日志集合（`ai_monitor_logs` 61,262、`llm_call_logs` 2,880、`integrated_risk_reports` 641 等）存在但无 Dashboard 映射，且无模型特征/版本/性能证据。
+补充：`/ai` 页面的本地规则分析（病情摘要、24h 变化、生命体征分析、检验分析、SOFA 解释、脓毒症解释、SBAR 规则草稿、预警分析）均有 `lib/ai-features.ts（原 ai-workspace 规则拼装已删除）` 实现，但它们是**确定性规则拼装**，不是 LLM/AI 端到端能力，故不计入 AI 功能完成度分子。源库 AI 日志集合（`ai_monitor_logs` 61,262、`llm_call_logs` 2,880、`integrated_risk_reports` 641 等）存在但无 Dashboard 映射，且无模型特征/版本/性能证据。
 
 ---
 
@@ -230,5 +230,5 @@
   - `db-overview.json`（含未脱敏样本，禁止外传）
   - `sc-metrics.json`、`sc-metrics2.json`、`dc-metrics.json`、`reconcile.json`、`extra.json`、`more.out`
   - 本轮补查脚本：`q9.js`、`q10.js`、`q11.js`、`q12.js`、`q13.js`、`q14.js`
-- 代码证据：`app/**/page.tsx`、`app/api/**/route.ts`、`lib/adapters/`、`lib/quality-adapter.ts`、`lib/icu05-denominator.ts`、`lib/integration-status.ts`、`lib/sofa.ts`、`lib/sepsis.ts`、`lib/department-stats.ts`、`lib/workspace-data.ts`、`lib/realtime.ts`、`lib/ai-provider.ts`、`lib/ai-workspace.ts`、`lib/risk-view.ts`
+- 代码证据：`app/**/page.tsx`、`app/api/**/route.ts`、`lib/adapters/`、`lib/quality-adapter.ts`、`lib/icu05-denominator.ts`、`lib/integration-status.ts`、`lib/sofa.ts`、`lib/sepsis.ts`、`lib/department-stats.ts`、`lib/workspace-data.ts`、`lib/realtime.ts`、`lib/ai-provider.ts`、`lib/ai-features.ts（原 ai-workspace 规则拼装已删除）`、`lib/risk-view.ts`
 - 同批报告：`DATABASE_AUDIT_REPORT.md`、`DATABASE_FIELD_MAPPING.md`、`DATA_RECONCILIATION_REPORT.md`、`MISSING_FEATURES.md`、`IMPLEMENTATION_ROADMAP.md`

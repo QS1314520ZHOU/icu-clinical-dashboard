@@ -18,7 +18,7 @@
 | 模块 | 证据 |
 |---|---|
 | 历史住院选择器（当前/历史区分、深链 stay、全页签切换不串数据、Mock 三人多次入科、真实不支持明示） | `lib/seed.ts`、`lib/repository.ts`、`components/PatientWorkspace.tsx`，`tests/history-print-chart.test.ts` |
-| 图表 Tooltip（指标/数值/单位/采集时间/来源/状态、异常突出、缺失断线不绘 0） | `components/SeriesChart.tsx`、`TrendChart.tsx`、`lib/chart-tooltip.ts`，同上测试 |
+| 图表 Tooltip（指标/数值/单位/采集时间/来源/状态、异常突出、缺失断线不绘 0） | `components/SeriesChart.tsx`、`lib/chart-tooltip.ts`，同上测试 |
 | 打印（工作台打印区、导航按钮筛选隐藏、时间来源 DEMO 标识、非正式病历页眉） | `lib/print-report.ts`、`app/globals.css` print 样式，同上测试 |
 | 实时推送框架（统一事件、SSE Provider 抽象、DEMO 模拟事件、断线重连/去重/状态、真实未接入明示、不轮询冒充） | `lib/realtime.ts`、`app/api/realtime/stream`、`components/RealtimeStatus.tsx`，`tests/realtime-ai.test.ts` |
 | 宿主授权框架（postMessage 版本化协议、origin/source/结构/大小/重复/过期校验、后端验证边界、科室范围、DEMO 模拟宿主、会话过期清上下文） | `lib/host-bridge.ts`、`lib/host-session.ts`、`components/HostBridge.tsx`，`tests/host-bridge.test.ts` |

@@ -42,7 +42,7 @@ export default function DepartmentBoard({
               流量 演示派生
             </span>
           )}
-          <Link href="/quality" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href="/quality" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             ICU-05 质控 →
           </Link>
         </div>
@@ -78,7 +78,7 @@ export default function DepartmentBoard({
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <section className="panel">
           <h2 className="panel-title">医疗组工作量</h2>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
             <table className="data-table">
               <thead>
                 <tr>
@@ -134,7 +134,7 @@ export default function DepartmentBoard({
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         <section className="panel">
           <h2 className="panel-title">预警数量</h2>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
             <table className="data-table">
               <thead><tr><th>口径</th><th>数量</th></tr></thead>
               <tbody>
@@ -155,7 +155,7 @@ export default function DepartmentBoard({
             </table>
           </div>
           <p className="px-4 py-2 text-[12.5px] text-host-muted">
-            <Link href="/alerts" className="font-semibold text-host-blue hover:underline">
+            <Link prefetch={false} href="/alerts" className="font-semibold text-host-blue hover:underline">
               进入预警中心处置 →
             </Link>
           </p>

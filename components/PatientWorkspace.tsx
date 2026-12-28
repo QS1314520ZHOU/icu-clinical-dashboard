@@ -176,7 +176,7 @@ export default function PatientWorkspace({
     <div className="screen-only space-y-3">
       <div className="panel px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Link href="/" className="text-[13px] text-host-blue hover:underline">← 总览</Link>
+          <Link prefetch={false} href="/" className="text-[13px] text-host-blue hover:underline">← 总览</Link>
           <span className="text-[15px] font-semibold tabular-nums">{stay.bed || "床位未知"}</span>
           <span className="page-title">{patient.name || "未命名"}</span>
           <span className="text-host-muted tabular-nums">
@@ -227,9 +227,10 @@ export default function PatientWorkspace({
             const diagnosis = s.archetype?.startsWith("历史住院：")
               ? s.archetype.replace("历史住院：", "") : null;
             return (
-              <Link
+              <Link prefetch={false}
                 key={s.id}
                 href={`/patients/${encodeURIComponent(patient.id)}?stay=${encodeURIComponent(s.id)}&tab=${tab}`}
+                aria-pressed={s.id === stay.id}
                 className={`chip-btn tabular-nums ${s.id === stay.id ? "active" : ""}`}
                 aria-current={s.id === stay.id ? "page" : undefined}
               >
@@ -299,7 +300,7 @@ export default function PatientWorkspace({
             {TABS.filter((item) => item.primary).map((item) => (
               <button
                 key={item.id} type="button"
-                className={`chip-btn whitespace-nowrap ${tab === item.id ? "active" : ""}`}
+                aria-pressed={tab === item.id} className={`chip-btn whitespace-nowrap ${tab === item.id ? "active" : ""}`}
                 aria-current={tab === item.id ? "page" : undefined}
                 onClick={() => selectTab(item.id)}
               >
@@ -308,7 +309,7 @@ export default function PatientWorkspace({
             ))}
             <button
               type="button"
-              className={`chip-btn whitespace-nowrap ${!moreOpen && isSecondaryTab(tab) ? "active" : ""}`}
+              aria-pressed={!moreOpen && isSecondaryTab(tab)} className={`chip-btn whitespace-nowrap ${!moreOpen && isSecondaryTab(tab) ? "active" : ""}`}
               aria-expanded={moreOpen}
               onClick={() => setMoreOpen((open) => !open)}
             >
@@ -318,7 +319,7 @@ export default function PatientWorkspace({
               {TABS.filter((item) => !item.primary).map((item) => (
                 <button
                   key={item.id} type="button"
-                  className={`chip-btn whitespace-nowrap ${tab === item.id ? "active" : ""}`}
+                  aria-pressed={tab === item.id} className={`chip-btn whitespace-nowrap ${tab === item.id ? "active" : ""}`}
                   aria-current={tab === item.id ? "page" : undefined}
                   onClick={() => selectTab(item.id)}
                 >
@@ -394,7 +395,7 @@ export default function PatientWorkspace({
             资料不足：{bundle.missing.join("；")}
           </p>
         ) : (
-          <div className="overflow-x-auto px-4 py-3">
+          <div className="overflow-x-auto px-4 py-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
             <table className="data-table">
               <thead>
                 <tr><th>项目</th><th>时效窗</th><th>状态</th><th>说明</th></tr>
@@ -520,7 +521,7 @@ export default function PatientWorkspace({
       case "vitals": return (
         <section className="panel">
           <h2 className="panel-title">生命体征趋势</h2>
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 lg:grid-cols-2">
             {VITAL_CODES.map((code) => metricChart(code))}
           </div>
           {snapshot.staleMetrics.length > 0 && (
@@ -537,10 +538,10 @@ export default function PatientWorkspace({
           <h2 className="panel-title">检查结果</h2>
           <div className="flex flex-wrap gap-1.5 px-4 pt-3">
             {["全部", "培养", "影像", "心电", "超声"].map((f) => (
-              <button key={f} type="button" className={`chip-btn ${examFilter === f ? "active" : ""}`}
+              <button key={f} type="button" aria-pressed={examFilter === f} className={`chip-btn ${examFilter === f ? "active" : ""}`}
                 onClick={() => setExamFilter(f)}>{f}</button>
             ))}
-            <Link href={`/labs?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link prefetch={false} href={`/labs?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               检验检查页 →
             </Link>
           </div>
@@ -600,7 +601,7 @@ export default function PatientWorkspace({
                 );
               })}
             </div>
-            <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 pb-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 pb-3 lg:grid-cols-2">
               {metricChart("hr")}{metricChart("map")}{metricChart("spo2")}{metricChart("lactate")}
             </div>
           </section>
@@ -697,11 +698,11 @@ export default function PatientWorkspace({
         <section className="panel">
           <h2 className="panel-title">
             多参数监护
-            <Link href={`/monitor?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link prefetch={false} href={`/monitor?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               监护页 →
             </Link>
           </h2>
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 lg:grid-cols-2 xl:grid-cols-3">
             {(["hr", "sbp", "map", "rr", "spo2", "temp"] as MetricCode[]).map((code) => metricChart(code))}
             {m.ibp && (
               <SeriesChart label="IBP 平均压" unit="mmHg" decimals={0} refRange={[65, 105]}
@@ -735,13 +736,13 @@ export default function PatientWorkspace({
       <section className="panel">
         <h2 className="panel-title">
           检验结果{!demo ? "（适配层）" : ""}
-          <Link href={`/labs?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href={`/labs?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             检验检查页 →
           </Link>
         </h2>
         <div className="flex flex-wrap gap-1.5 px-4 pt-3">
           {LAB_CATEGORIES.filter((c) => c !== "培养" && c !== "影像").map((c) => (
-            <button key={c} type="button" className={`chip-btn ${labCategory === c ? "active" : ""}`}
+            <button key={c} type="button" aria-pressed={labCategory === c} className={`chip-btn ${labCategory === c ? "active" : ""}`}
               onClick={() => {
                 setLabCategory(c);
                 const first = workspace.labs.find((l) => l.category === c);
@@ -777,8 +778,8 @@ export default function PatientWorkspace({
                 />
               )}
               <div className="flex gap-4 pt-1 text-[13px]">
-                <Link href={`/organ?patient=${encodeURIComponent(patient.id)}`} className="font-semibold text-host-blue hover:underline">器官评估 →</Link>
-                <Link href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="font-semibold text-host-blue hover:underline">脓毒症专科 →</Link>
+                <Link prefetch={false} href={`/organ?patient=${encodeURIComponent(patient.id)}`} className="font-semibold text-host-blue hover:underline">器官评估 →</Link>
+                <Link prefetch={false} href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="font-semibold text-host-blue hover:underline">脓毒症专科 →</Link>
               </div>
             </div>
           </div>
@@ -807,7 +808,7 @@ export default function PatientWorkspace({
         </section>
         <section className="panel">
           <h2 className="panel-title">血流动力学趋势</h2>
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 lg:grid-cols-2">
             {metricChart("map")}{metricChart("lactate")}{metricChart("hr")}{metricChart("urine")}
           </div>
         </section>
@@ -834,7 +835,7 @@ export default function PatientWorkspace({
         </section>
         <section className="panel">
           <h2 className="panel-title">氧合与通气趋势</h2>
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 lg:grid-cols-2">
             {metricChart("spo2")}{metricChart("pfRatio")}{metricChart("fio2")}{metricChart("rr")}
             {workspace.monitor.etco2 && (
               <SeriesChart label="EtCO₂" unit="mmHg" decimals={0} refRange={[35, 45]}
@@ -879,7 +880,7 @@ export default function PatientWorkspace({
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
               formatHour={fmtHour} source={demo ? "规则计算（演示）" : "本地规则参考"} />
           </div>
-          <div className="overflow-x-auto px-4 pb-3">
+          <div className="overflow-x-auto px-4 pb-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
             <table className="data-table">
               <thead>
                 <tr>
@@ -916,7 +917,7 @@ export default function PatientWorkspace({
         <section className="panel">
           <h2 className="panel-title">
             脓毒症评估（规则筛查，非诊断）
-            <Link href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link prefetch={false} href={`/sepsis?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               脓毒症专科 →
             </Link>
           </h2>
@@ -993,7 +994,7 @@ export default function PatientWorkspace({
         <section className="panel">
           <h2 className="panel-title">
             风险预测
-            <Link href={`/risk?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+            <Link prefetch={false} href={`/risk?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               风险预测页 →
             </Link>
           </h2>
@@ -1037,7 +1038,7 @@ export default function PatientWorkspace({
       <section className="panel">
         <h2 className="panel-title">
           预警事件
-          <Link href={`/alerts?patientId=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href={`/alerts?patientId=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             预警中心处置 →
           </Link>
         </h2>
@@ -1111,7 +1112,7 @@ export default function PatientWorkspace({
       <section className="panel">
         <h2 className="panel-title">
           临床时间轴
-          <Link href={`/timeline?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
+          <Link prefetch={false} href={`/timeline?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             时间轴回放 →
           </Link>
         </h2>

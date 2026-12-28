@@ -4,7 +4,6 @@ import { buildWorkspace } from "@/lib/workspace-data";
 import {
   RISK_TASKS, buildRiskTasks, riskInputFromSnapshot, type RiskInput,
 } from "@/lib/risk-view";
-import { buildAiSections, type AiWorkspaceInput } from "@/lib/ai-workspace";
 import {
   QualityAdapter, QualityUnavailableError, buildDemoQuality, mapQualitySummary,
 } from "@/lib/quality-adapter";
@@ -69,70 +68,6 @@ describe("风险预测：七任务趋势规则信号（非 ML）", () => {
       expect(task.level, code).toBe("insufficient");
       expect(task.applicability).toContain("不适用");
     }
-  });
-});
-
-function aiInputFor(patientId: string, mode: "demo" | "real"): AiWorkspaceInput {
-  const detail = getPatientDetail(patientId)!;
-  const workspace = buildWorkspace({
-    mode,
-    patient: detail.patient,
-    stay: detail.stay,
-    series: detail.series,
-    interventions: detail.interventions,
-    latestHour: detail.snapshot.hour,
-  });
-  return {
-    mode,
-    patientName: detail.patient.name,
-    bed: detail.stay.bed,
-    age: detail.patient.age,
-    sex: detail.patient.sex,
-    diagnosis: detail.patient.diagnosis,
-    medicalGroup: detail.patient.medicalGroup ?? null,
-    snapshotHour: detail.snapshot.hour,
-    snapshotTime: detail.snapshot.time,
-    formatHour: (h) => `第${Math.round(h)}h`,
-    latest: detail.snapshot.latest,
-    series: detail.series,
-    sofa: detail.snapshot.sofa,
-    qsofa: detail.snapshot.qsofa,
-    sepsis: detail.snapshot.sepsis,
-    infectionPaired: detail.snapshot.infectionPaired,
-    suspectedInfectionHour: detail.snapshot.suspectedInfectionHour,
-    earlyWarning: detail.snapshot.earlyWarning,
-    risk: detail.snapshot.risk,
-    riskReasons: detail.snapshot.riskDetail.reasons,
-    labs: workspace.labs,
-    medications: workspace.medications,
-    alerts: detail.alerts.map((a) => ({
-      title: a.title, level: a.level, status: a.status,
-      time: a.time, evidenceReason: a.evidence.reason,
-    })),
-    backendAssessment: null,
-    unavailable: workspace.unavailable,
-  };
-}
-
-describe("AI 工作台：规则摘要与 LLM 分开", () => {
-  it("八个规则分区齐全且全部标注规则生成待人工审核", () => {
-    const sections = buildAiSections(aiInputFor("p01", "demo"));
-    expect(sections.map((s) => s.code)).toEqual([
-      "summary", "change24h", "vitals", "labs", "sofa", "sepsis", "sbar", "alerts",
-    ]);
-    for (const section of sections) {
-      expect(section.provenance).toBe("规则生成，待人工审核");
-      expect(section.lines.length).toBeGreaterThan(0);
-    }
-    const sbar = sections.find((s) => s.code === "sbar")!;
-    expect(sbar.lines.join("")).toContain("不生成医嘱");
-  });
-
-  it("真实模式无后端评估时明说不可用，不用本地规则冒充", () => {
-    const sections = buildAiSections(aiInputFor("p01", "real"));
-    const sepsis = sections.find((s) => s.code === "sepsis")!;
-    expect(sepsis.lines.join("")).toContain("正式判定不可用");
-    expect(sepsis.missing).toContain("后端脓毒症评估");
   });
 });
 

@@ -68,7 +68,7 @@ export async function GET(request: NextRequest) {
   try {
     const bundle = await loadPatient(patientId, guard.context.stayId ?? undefined);
     if (!bundle) {
-      return NextResponse.json({ error: "患者不存在" }, { status: 404 });
+      return NextResponse.json({ error: "患者不存在", code: "not_found" }, { status: 404 });
     }
     const { detail, workspace, mode } = bundle;
     const actualScope = scopeGuard(guard.context, detail.patient.id, detail.stay.id);
