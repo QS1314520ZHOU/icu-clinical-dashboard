@@ -20,6 +20,7 @@ import SepsisBoard from "./SepsisBoard";
 import RiskBoard from "./RiskBoard";
 import AiBoard from "./AiBoard";
 import { AuthorizedGate, useAuthorizedData } from "./AuthorizedData";
+import EmptyState from "./EmptyState";
 import { HostDataError, hostFetchJson } from "@/lib/host-data";
 import {
   buildWorkspace, computeOverviewStats, type PatientWorkspace as Workspace,
@@ -158,7 +159,7 @@ export function OverviewPageClient() {
                 {statItems.map((stat, i) => (
                   <div
                     key={stat.label}
-                    className={`px-3 ${i > 0 ? "border-l border-[#e3ecf8]" : ""}`}
+                    className={`min-w-[72px] flex-1 px-3 ${i > 0 ? "border-l border-[#e3ecf8]" : ""}`}
                   >
                     <div className="text-[12px] leading-5 text-host-muted">{stat.label}</div>
                     <div className={`text-[26px] font-semibold leading-8 tabular-nums ${stat.tone === "high" ? "text-risk-high" : stat.tone === "warn" ? "text-risk-warn" : "text-host-text"}`}>
@@ -166,7 +167,7 @@ export function OverviewPageClient() {
                     </div>
                   </div>
                 ))}
-                <div className="ml-auto flex flex-col justify-center px-3 text-right text-[12px] leading-5 text-host-muted">
+                <div className="flex w-full flex-col justify-center px-3 pt-1 text-left text-[12px] leading-5 text-host-muted lg:ml-auto lg:w-auto lg:pt-0 lg:text-right">
                   <div>
                     {overview.asOf
                       ? `数据截面 ${new Date(overview.asOf).toLocaleString("zh-CN", { hour12: false })}`
@@ -192,7 +193,7 @@ export function OverviewPageClient() {
                   </span>
                 ))}
                 <span
-                  className="ml-auto min-w-0 max-w-[52%] truncate text-[12px] text-host-muted"
+                  className="min-w-0 text-[12px] leading-5 text-host-muted xl:ml-auto xl:max-w-[52%] xl:truncate"
                   title={`数据质量：${qualityText}`}
                 >
                   数据质量：{qualityText}
@@ -350,9 +351,11 @@ export function PatientPageClient({
   return (
     <AuthorizedGate state={state}>
       {(data) => data.notFound ? (
-        <div className="panel px-4 py-10 text-center">
-          <p className="font-semibold">页面或患者不存在</p>
-        </div>
+        <EmptyState
+          kind="not-found"
+          title="页面或患者不存在"
+          detail="该患者不存在、已出科或不在当前授权范围，未自动切换到其他患者，请返回总览重新选择。"
+        />
       ) : (
         <PatientWorkspace bundle={data.bundle} initialTab={tab} />
       )}
@@ -444,6 +447,7 @@ export function QualityPageClient() {
           mode={data.mode}
           summary={data.summary}
           unavailableReason={data.unavailableReason}
+          onRetry={state.retry}
         />
       )}
     </AuthorizedGate>

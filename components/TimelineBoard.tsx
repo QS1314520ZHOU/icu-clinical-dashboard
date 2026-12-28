@@ -6,6 +6,7 @@
  * 全科回放保留在 /replay，本页为单患者统一时间轴。
  */
 import Link from "next/link";
+import EmptyState, { PatientEmptyState } from "./EmptyState";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import RiskBadge from "./RiskBadge";
@@ -97,7 +98,7 @@ export default function TimelineBoard({
   }, [detail, workspace, mode]);
 
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
+    return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
   const { patient, snapshot } = detail;
   const ctx: TimeCtx = { mode, snapshotHour: snapshot.hour, snapshotTime: snapshot.time };
@@ -293,7 +294,7 @@ export default function TimelineBoard({
           ].map((cell) => (
             <div key={cell.label} className="border border-[#d3e0f0] bg-[#f7fafd] px-2 py-2">
               <dt className="text-[12px] text-host-muted">{cell.label}</dt>
-              <dd className={`text-[16px] font-semibold tabular-nums ${cell.danger ? "text-risk-high" : ""}`}>
+              <dd className={`text-[15px] font-semibold tabular-nums [overflow-wrap:anywhere] ${cell.danger ? "text-risk-high" : ""}`}>
                 {cell.value}
               </dd>
             </div>
@@ -310,9 +311,8 @@ export default function TimelineBoard({
       <section className="panel">
         <h2 className="panel-title">事件时间轴</h2>
         {visible.length === 0 ? (
-          <p className="px-4 py-10 text-center text-host-muted">
-            该范围/筛选下暂无事件
-          </p>
+          <EmptyState inline kind="empty" title="该范围/筛选下暂无事件"
+            detail="调整时间范围或事件分类后再看；未接入的数据源事件不会出现在此" />
         ) : (
           <ol className="relative ml-4 border-l-2 border-[#c9dbfa] py-2">
             {visible.map((event) => {

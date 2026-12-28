@@ -2,6 +2,7 @@
 
 /** 检验检查：分类、最新/趋势/参考/异常/时间/来源、联合趋势、SOFA/脓毒症入口。 */
 import Link from "next/link";
+import EmptyState, { PatientEmptyState } from "./EmptyState";
 import { useState } from "react";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
 import { AiDraftBlock } from "./AiFeaturesPanel";
@@ -22,7 +23,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
   const [jointCode, setJointCode] = useState<string>("lactate");
   const [onlyAbnormal, setOnlyAbnormal] = useState(false);
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
+    return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
   const { patient, snapshot } = detail;
   const demo = mode === "demo";
@@ -107,8 +108,9 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
             <div className="px-4 py-3">
               <LabTable items={visibleItems} ctx={ctx}
                 selectedCode={selected?.code} onSelect={setCode} />
-              {onlyAbnormal && visibleItems.length === 0 && (
-                <p className="pt-2 text-[13px] text-host-muted">该分类无已知异常（缺失不算正常）</p>
+              {onlyAbnormal && visibleItems.length === 0 && categoryItems.length > 0 && (
+                <EmptyState inline kind="empty" title="该分类无已知异常"
+                  detail="缺失或未回报的指标不算正常" />
               )}
             </div>
             {selected && (

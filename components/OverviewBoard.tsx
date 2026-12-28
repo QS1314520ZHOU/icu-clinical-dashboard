@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import RiskBadge, { RISK_BAR } from "./RiskBadge";
+import EmptyState from "./EmptyState";
 import { DeptHandoverList } from "./AiFeaturesPanel";
 import {
   METRICS, RISK_LABEL,
@@ -140,7 +141,7 @@ export default function OverviewBoard({
           .map((c) => ({ patientId: c.patientId, bed: c.bed, name: c.name }))}
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 min-[1400px]:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 min-[1400px]:grid-cols-4">
         {visible.map((card) => {
           const abnormalVitals = VITAL_CODES
             .map((code) => ({ code, value: card.vitals[code], severity: vitalSeverity(code, card.vitals[code]) }))
@@ -207,9 +208,25 @@ export default function OverviewBoard({
           </article>
         ))}
       </div>
-      {visible.length === 0 && (
-        <div className="panel px-4 py-10 text-center text-host-muted">暂无患者</div>
-      )}
+      {visible.length === 0 && (filtering || emptyBeds === 0) && (filtering ? (
+        <EmptyState
+          kind="empty"
+          title="筛选后暂无患者"
+          detail="当前风险、医疗组或检索条件下没有患者，调整或清除筛选后再看。"
+          action={(
+            <button type="button" className="btn btn-ghost"
+              onClick={() => { setRiskFilter("all"); setGroupFilter("all"); setQuery(""); }}>
+              清除筛选
+            </button>
+          )}
+        />
+      ) : (
+        <EmptyState
+          kind="empty"
+          title="暂无在院患者"
+          detail="当前科室没有在院患者数据。"
+        />
+      ))}
     </div>
   );
 }

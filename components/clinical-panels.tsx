@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import RiskBadge from "./RiskBadge";
+import EmptyState from "./EmptyState";
 import {
   isAbnormal, labLatest, SEPSIS_STATUS_LABEL,
   type ExamResult, type FluidBucket, type LabItem, type Medication,
@@ -110,7 +111,10 @@ export function LabTable({
 }) {
   const fmtHour = hourFormatter(ctx);
   if (!items.length) {
-    return <p className="px-4 py-4 text-[13px] text-host-muted">该分类无数据（未接入/缺失）</p>;
+    return (
+      <EmptyState inline kind="missing" title="该分类暂无检验数据"
+        detail="接口未接入或尚未回报，不按正常处理" />
+    );
   }
   return (
     <div className="overflow-x-auto">
@@ -170,12 +174,12 @@ export function LabTable({
 export function ExamList({ exams, ctx }: { exams: ExamResult[]; ctx: TimeCtx }) {
   const fmtHour = hourFormatter(ctx);
   if (!exams.length) {
-    return (
-      <p className="px-4 py-4 text-[13px] text-host-muted">
-        {ctx.mode === "real"
-          ? "检查/培养接口未接入或暂无记录。"
-          : "暂无检查/培养记录（演示）。"}
-      </p>
+    return ctx.mode === "real" ? (
+      <EmptyState inline kind="unavailable" title="暂无检查/培养记录"
+        detail="接口未接入或尚未回报，不按无异常处理" />
+    ) : (
+      <EmptyState inline kind="empty" title="暂无检查/培养记录"
+        detail="演示数据中该患者无此类记录" />
     );
   }
   return (
@@ -210,7 +214,10 @@ export function MedTable({
 }: { medications: Medication[]; ctx: TimeCtx; latestHour: number }) {
   const fmtHour = hourFormatter(ctx);
   if (!medications.length) {
-    return <p className="px-4 py-4 text-[13px] text-host-muted">无用药记录（接口未接入或未记录）</p>;
+    return (
+      <EmptyState inline kind="missing" title="暂无用药记录"
+        detail="接口未接入或尚未记录，不按未用药处理" />
+    );
   }
   return (
     <div className="overflow-x-auto">
@@ -274,7 +281,7 @@ export function FluidPanel({
       <div className="overflow-x-auto px-4 py-3">
         <table className="data-table">
           <thead>
-            <tr><th>时段（4h）</th><th>入量</th><th>尿量</th><th>其他出量</th><th>出量合计</th><th>平衡</th><th>累计平衡</th><th className="w-[180px]">平衡图</th></tr>
+            <tr><th>时段（4h）</th><th>入量</th><th>尿量</th><th>其他出量</th><th>出量合计</th><th>平衡</th><th>累计平衡</th><th className="w-[110px] lg:w-[180px]">平衡图</th></tr>
           </thead>
           <tbody>
             {workspace.fluids.map((bucket: FluidBucket) => (
@@ -324,7 +331,7 @@ const ORGAN_SOURCE: Record<SubScore["organ"], string> = {
 
 export function OrganCards({ subScores }: { subScores: SubScore[] }) {
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
       {subScores.map((sub) => (
         <div
           key={sub.organ}
@@ -372,7 +379,10 @@ export function InterventionTimeline({
     .filter((i) => !types || types.includes(i.type))
     .sort((a, b) => a.startHour - b.startHour);
   if (!list.length) {
-    return <p className="px-4 py-4 text-[13px] text-host-muted">窗内无事件</p>;
+    return (
+      <EmptyState inline kind="empty" title="该时段暂无记录事件"
+        detail="未接入的数据源事件不会出现在此" />
+    );
   }
   return (
     <ol className="relative ml-4 border-l-2 border-[#c9dbfa] py-1">

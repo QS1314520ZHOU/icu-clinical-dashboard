@@ -9,6 +9,7 @@ import { useState } from "react";
 import type { Point } from "@/lib/workspace-data";
 import { isAbnormal } from "@/lib/workspace-data";
 import { formatChartTooltip } from "@/lib/chart-tooltip";
+import type { ChartEvent } from "@/lib/chart-events";
 
 export interface SeriesChartProps {
   label: string;
@@ -17,15 +18,17 @@ export interface SeriesChartProps {
   refRange: [number, number] | null;
   points: Point[];
   height?: number;
-  /** 异常事件时刻（小时），画橙色竖线 */
+  /** 异常事件时刻（小时），画橙色竖线（监护页异常事件用） */
   eventHours?: number[];
+  /** 用药/处置时点（数据层干预记录），画蓝灰虚线 + 顶部标记，悬停显名称 */
+  events?: ChartEvent[];
   formatHour?: (hour: number) => string;
   source?: string;
 }
 
 export default function SeriesChart({
   label, unit, decimals, refRange, points, height = 120,
-  eventHours = [], formatHour, source,
+  eventHours = [], events = [], formatHour, source,
 }: SeriesChartProps) {
   const [active, setActive] = useState<number | null>(null);
   // 非有限点剔除、按小时排序，防 NaN 整图空白与首尾取错
@@ -74,6 +77,10 @@ export default function SeriesChart({
   }
   const latest = points[points.length - 1];
   const latestAbnormal = isAbnormal(latest.value, refRange);
+  const visibleEvents = events.filter(
+    (e) => Number.isFinite(e.hour) && e.hour >= hourMin && e.hour <= hourMax && e.label,
+  );
+  const visibleEventHours = eventHours.filter((h) => h >= hourMin && h <= hourMax);
   const activePoint = active !== null ? points[active] : null;
   const tooltip = activePoint
     ? formatChartTooltip({
@@ -105,14 +112,30 @@ export default function SeriesChart({
             <span className="ml-1 text-[12px]">{latest.value > refRange[1] ? "↑" : "↓"}</span>
           )}
         </span>
-        <span className="ml-auto text-[12px] text-host-muted">
-          {refRange ? `参考 ${refRange[0]}–${refRange[1]}` : "无参考范围"}
-
+        <span className="ml-auto flex items-center gap-2 text-[12px] text-host-muted">
+          {refRange ? (
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2.5 w-3.5 border border-[#b9cde8] bg-[#e8f1fd]" />
+              参考 {refRange[0]}–{refRange[1]}
+            </span>
+          ) : "无参考范围（待确认）"}
+          {visibleEvents.length > 0 && (
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-3 border-l border-dashed border-[#5b7fa6]" />
+              用药/处置
+            </span>
+          )}
+          {visibleEventHours.length > 0 && (
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-3 border-l border-dashed border-[#d97706]" />
+              异常事件
+            </span>
+          )}
         </span>
       </figcaption>
       <div
         className="chart-wrap" tabIndex={0} role="img"
-        aria-label={`${label}趋势图，共 ${points.length} 个数据点，左右方向键逐点查看`}
+        aria-label={`${label}趋势图，共 ${points.length} 个数据点${visibleEvents.length ? `，含 ${visibleEvents.length} 个用药/处置标记` : ""}，左右方向键逐点查看`}
         onKeyDown={onKeyDown}
         onFocus={() => setActive((cur) => cur ?? points.length - 1)}
         onBlur={() => setActive(null)}
@@ -133,12 +156,20 @@ export default function SeriesChart({
         </div>
       )}
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" aria-hidden="true">
-        {refRange && (
-          <rect
-            x={padL} y={y(refRange[1])} width={innerW}
-            height={Math.max(0, y(refRange[0]) - y(refRange[1]))}
-            fill="#e8f1fd"
-          />
+        {refRange && refRange[1] > refRange[0] && (
+          <g>
+            <rect
+              x={padL} y={y(refRange[1])} width={innerW}
+              height={Math.max(0, y(refRange[0]) - y(refRange[1]))}
+              fill="#e8f1fd"
+            />
+            <line x1={padL} x2={width - padR} y1={y(refRange[1])} y2={y(refRange[1])} stroke="#b9cde8" strokeWidth="1" />
+            <line x1={padL} x2={width - padR} y1={y(refRange[0])} y2={y(refRange[0])} stroke="#b9cde8" strokeWidth="1" />
+          </g>
+        )}
+        {refRange && refRange[1] === refRange[0] && (
+          <line x1={padL} x2={width - padR} y1={y(refRange[0])} y2={y(refRange[0])}
+            stroke="#7fb2e8" strokeWidth="1" strokeDasharray="4 3" />
         )}
         {[min, (min + max) / 2, max].map((tick, i) => (
           <g key={i}>
@@ -157,11 +188,30 @@ export default function SeriesChart({
             {fmtHour(tick)}
           </text>
         ))}
-        {eventHours.filter((h) => h >= hourMin && h <= hourMax).map((h, i) => (
+        {visibleEventHours.map((h, i) => (
           <line
             key={`ev-${i}`} x1={x(h)} x2={x(h)} y1={padT} y2={height - padB}
             stroke="#d97706" strokeWidth="1" strokeDasharray="3 3"
           />
+        ))}
+        {visibleEvents.map((event, i) => (
+          <g key={`cev-${i}`}>
+            <line
+              x1={x(event.hour)} x2={x(event.hour)} y1={padT} y2={height - padB}
+              stroke="#5b7fa6" strokeWidth="1" strokeDasharray="4 3"
+            />
+            <line
+              x1={x(event.hour)} x2={x(event.hour)} y1={padT} y2={height - padB}
+              stroke="transparent" strokeWidth="9"
+            >
+              <title>{`${fmtHour(event.hour)} ${event.kind}：${event.label}`}</title>
+            </line>
+            <rect
+              x={x(event.hour) - 3} y={padT} width="6" height="6"
+              fill="#5b7fa6" transform={`rotate(45 ${x(event.hour)} ${padT + 3})`}
+              pointerEvents="none"
+            />
+          </g>
         ))}
         {segments.map((segment, i) => (
           <polyline

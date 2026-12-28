@@ -31,25 +31,44 @@ import { findInfectionEpisodes } from "@/lib/infection";
 import {
   ALERT_STATUS_LABEL, METRICS, type MetricCode,
 } from "@/lib/types";
+import { interventionEventsForMetric } from "@/lib/chart-events";
+import { formatDurationMinutes, pendingTimeout } from "@/lib/alert-lifecycle";
 
-const TABS = [
-  { id: "overview", label: "病情概览" },
-  { id: "vitals", label: "生命体征" },
-  { id: "monitor", label: "监护参数" },
-  { id: "labs", label: "检验结果" },
-  { id: "exams", label: "检查结果" },
-  { id: "fluids", label: "出入量" },
-  { id: "meds", label: "用药" },
-  { id: "vaso", label: "血管活性药" },
-  { id: "vent", label: "呼吸支持" },
-  { id: "organ", label: "器官评估" },
-  { id: "sepsis", label: "脓毒症评估" },
-  { id: "risk", label: "风险预测" },
-  { id: "alerts", label: "预警事件" },
-  { id: "timeline", label: "临床时间轴" },
+/**
+ * 14 页签按临床使用频率分两层：常用置前常显，其余折叠到「更多」。
+ * id 不变，深链 tab 参数仍可达折叠页签（进入时自动展开）。
+ */
+export const WORKSPACE_TABS = [
+  { id: "overview", label: "病情概览", primary: true },
+  { id: "vitals", label: "生命体征", primary: true },
+  { id: "monitor", label: "监护参数", primary: true },
+  { id: "labs", label: "检验结果", primary: true },
+  { id: "exams", label: "检查结果", primary: true },
+  { id: "alerts", label: "预警事件", primary: true },
+  { id: "meds", label: "用药", primary: true },
+  { id: "fluids", label: "出入量", primary: false },
+  { id: "vaso", label: "血管活性药", primary: false },
+  { id: "vent", label: "呼吸支持", primary: false },
+  { id: "organ", label: "器官评估", primary: false },
+  { id: "sepsis", label: "脓毒症评估", primary: false },
+  { id: "risk", label: "风险预测", primary: false },
+  { id: "timeline", label: "临床时间轴", primary: false },
 ] as const;
 
+const TABS = WORKSPACE_TABS;
 type TabId = (typeof TABS)[number]["id"];
+
+export const PRIMARY_TAB_IDS = TABS.filter((t) => t.primary).map((t) => t.id);
+export const SECONDARY_TAB_IDS = TABS.filter((t) => !t.primary).map((t) => t.id);
+export function isSecondaryTab(id: string): boolean {
+  return TABS.some((t) => t.id === id && !t.primary);
+}
+/** 折叠且当前页签在折叠区时，「更多」按钮带当前页签名并高亮，不藏当前页。 */
+export function moreTabsLabel(tab: string, expanded: boolean): string {
+  const current = TABS.find((t) => t.id === tab && !t.primary);
+  if (!expanded && current) return `更多 · ${current.label} ▸`;
+  return expanded ? "更多 ▾" : "更多 ▸";
+}
 
 const VITAL_CODES: MetricCode[] = ["hr", "sbp", "dbp", "map", "rr", "spo2", "temp", "gcs", "urine", "fio2"];
 
@@ -66,6 +85,10 @@ export default function PatientWorkspace({
   const [jointCode, setJointCode] = useState<string>("lactate");
   const [examFilter, setExamFilter] = useState<string>("全部");
   const [aiPanel, setAiPanel] = useState<"handover" | "rounds" | null>(null);
+  // 深链落在折叠页签时自动展开，当前页签可见高亮
+  const [moreOpen, setMoreOpen] = useState<boolean>(
+    () => initialTab !== undefined && isSecondaryTab(initialTab),
+  );
 
   const ctx: TimeCtx = { mode, snapshotHour: snapshot.hour, snapshotTime: snapshot.time };
   const fmtHour = hourFormatter(ctx);
@@ -102,6 +125,7 @@ export default function PatientWorkspace({
       label={METRICS[code].label} unit={METRICS[code].unit}
       decimals={METRICS[code].decimals} refRange={METRICS[code].ref}
       points={detail.series[code] ?? []} height={height}
+      events={interventionEventsForMetric(code, detail.interventions)}
       formatHour={fmtHour}
       source={demo ? "种子观测（演示）" : "适配层观测"}
     />
@@ -235,28 +259,70 @@ export default function PatientWorkspace({
       )}
 
       <div className="flex items-start gap-3">
-        <nav className="panel sticky top-3 w-36 shrink-0 py-2 max-md:hidden">
-          {TABS.map((item) => (
+        <nav className="panel sticky top-3 w-36 shrink-0 py-2 max-md:hidden" aria-label="患者工作台页签">
+          {TABS.filter((item) => item.primary).map((item) => (
             <button
               key={item.id} type="button"
               className={`tab-btn ${tab === item.id ? "active" : ""}`}
+              aria-current={tab === item.id ? "page" : undefined}
               onClick={() => selectTab(item.id)}
             >
               {item.label}
             </button>
           ))}
-        </nav>
-        <div className="min-w-0 flex-1 space-y-3">
-          <div className="panel flex gap-1 overflow-x-auto px-2 py-2 md:hidden">
-            {TABS.map((item) => (
+          <button
+            type="button"
+            className={`tab-btn ${!moreOpen && isSecondaryTab(tab) ? "active" : ""}`}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            {moreTabsLabel(tab, moreOpen)}
+          </button>
+          <div hidden={!moreOpen}>
+            {TABS.filter((item) => !item.primary).map((item) => (
               <button
                 key={item.id} type="button"
-                className={`chip-btn whitespace-nowrap ${tab === item.id ? "active" : ""}`}
+                className={`tab-btn ${tab === item.id ? "active" : ""}`}
+                aria-current={tab === item.id ? "page" : undefined}
                 onClick={() => selectTab(item.id)}
               >
                 {item.label}
               </button>
             ))}
+          </div>
+        </nav>
+        <div className="min-w-0 flex-1 space-y-3">
+          <div className="panel flex gap-1 overflow-x-auto px-2 py-2 md:hidden" aria-label="患者工作台页签">
+            {TABS.filter((item) => item.primary).map((item) => (
+              <button
+                key={item.id} type="button"
+                className={`chip-btn whitespace-nowrap ${tab === item.id ? "active" : ""}`}
+                aria-current={tab === item.id ? "page" : undefined}
+                onClick={() => selectTab(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`chip-btn whitespace-nowrap ${!moreOpen && isSecondaryTab(tab) ? "active" : ""}`}
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              {moreTabsLabel(tab, moreOpen)}
+            </button>
+            <span hidden={!moreOpen} className={moreOpen ? "contents" : "hidden"}>
+              {TABS.filter((item) => !item.primary).map((item) => (
+                <button
+                  key={item.id} type="button"
+                  className={`chip-btn whitespace-nowrap ${tab === item.id ? "active" : ""}`}
+                  aria-current={tab === item.id ? "page" : undefined}
+                  onClick={() => selectTab(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </span>
           </div>
           {renderTab()}
         </div>
@@ -625,15 +691,18 @@ export default function PatientWorkspace({
             {(["hr", "sbp", "map", "rr", "spo2", "temp"] as MetricCode[]).map((code) => metricChart(code))}
             {m.ibp && (
               <SeriesChart label="IBP 平均压" unit="mmHg" decimals={0} refRange={[65, 105]}
-                points={m.ibp.map} formatHour={fmtHour} source={m.source} />
+                points={m.ibp.map} formatHour={fmtHour} source={m.source}
+                events={interventionEventsForMetric("map", detail.interventions)} />
             )}
             {m.cvp && (
               <SeriesChart label="CVP" unit="mmHg" decimals={1} refRange={[2, 6]}
-                points={m.cvp} formatHour={fmtHour} source={m.source} />
+                points={m.cvp} formatHour={fmtHour} source={m.source}
+                events={interventionEventsForMetric("map", detail.interventions)} />
             )}
             {m.etco2 && (
               <SeriesChart label="EtCO₂" unit="mmHg" decimals={0} refRange={[35, 45]}
-                points={m.etco2} formatHour={fmtHour} source={m.source} />
+                points={m.etco2} formatHour={fmtHour} source={m.source}
+                events={interventionEventsForMetric("spo2", detail.interventions)} />
             )}
           </div>
           {m.unavailable.length > 0 && (
@@ -756,7 +825,8 @@ export default function PatientWorkspace({
             {workspace.monitor.etco2 && (
               <SeriesChart label="EtCO₂" unit="mmHg" decimals={0} refRange={[35, 45]}
                 points={workspace.monitor.etco2} formatHour={fmtHour}
-                source={workspace.monitor.source} />
+                source={workspace.monitor.source}
+                events={interventionEventsForMetric("spo2", detail.interventions)} />
             )}
           </div>
         </section>
@@ -961,11 +1031,18 @@ export default function PatientWorkspace({
           ? <p className="px-4 py-4 text-[13px] text-host-muted">未触发预警</p>
           : (
             <div className="divide-y divide-[#e3ecf8]">
-              {detail.alerts.map((alert) => (
+              {detail.alerts.map((alert) => {
+                const timeout = pendingTimeout(alert, new Date(snapshot.asOf ?? snapshot.time));
+                return (
                 <div key={alert.id} className="px-4 py-3 text-[13px]">
                   <div className="flex flex-wrap items-center gap-3">
                     <RiskBadge level={alert.level} />
                     <span className="font-semibold">{alert.title}</span>
+                    {alert.status === "pending" && (
+                      <span className={timeout.level === "critical" ? "font-semibold text-risk-high" : timeout.level === "warn" ? "text-risk-warn" : "text-host-muted"}>
+                        {timeout.level === "unknown" ? "未处理时长不可统计" : `未处理 ${formatDurationMinutes(timeout.waitedMinutes)}${timeout.level === "critical" ? " · 超时未处理" : timeout.level === "warn" ? " · 待升级" : ""}`}
+                      </span>
+                    )}
                     <span className="ml-auto tabular-nums text-host-muted">
                       {alert.time ? `${formatDateTime(alert.time)} 触发` : "触发时间未知"}
                       {" · "}{ALERT_STATUS_LABEL[alert.status]}
@@ -994,7 +1071,8 @@ export default function PatientWorkspace({
                     )}
                   </details>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
       </section>

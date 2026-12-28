@@ -1,10 +1,13 @@
 import Link from "next/link";
+import EmptyState from "@/components/EmptyState";
 
 export default function NotFound() {
   return (
-    <div className="panel px-4 py-10 text-center">
-      <p className="font-semibold">页面或患者不存在</p>
-      <Link href="/" className="btn mt-4 inline-block">返回总览</Link>
-    </div>
+    <EmptyState
+      kind="not-found"
+      title="页面或患者不存在"
+      detail="该页面不存在，或患者已不在当前科室范围，请返回总览重新选择。"
+      action={<Link href="/" className="btn btn-ghost">返回总览</Link>}
+    />
   );
 }

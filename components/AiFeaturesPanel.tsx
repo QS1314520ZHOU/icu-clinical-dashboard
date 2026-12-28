@@ -15,6 +15,8 @@ import { useEffect, useRef, useState } from "react";
 import { useHostAuthorization } from "./HostBridge";
 import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import { ALERT_STATUS_LABEL, RISK_LABEL } from "@/lib/types";
+import EmptyState from "./EmptyState";
+import { humanizeErrorText } from "@/lib/empty-state";
 
 export interface AiFeatureAlert {
   id: string;
@@ -113,9 +115,9 @@ async function fetchFeature(
     return {
       ok: false,
       unconfigured: body?.code === "ai_unconfigured",
-      error: typeof body?.error === "string" && body.error
-        ? body.error
-        : `AI 服务请求失败（${res.status}）`,
+      error: humanizeErrorText(
+        typeof body?.error === "string" ? body.error : null,
+        "AI 服务请求失败"),
     };
   }
   return { ok: true, result: parseResult(body ?? {}) };
@@ -182,7 +184,7 @@ function useFeatureRun(feature: FeatureCode, patientId: string): FeatureRun {
         setStatus("done");
       } catch (err) {
         if (seq !== seqRef.current) return;
-        setError(err instanceof Error ? err.message : "AI 调用失败");
+        setError(humanizeErrorText(err instanceof Error ? err.message : null, "AI 调用失败"));
         setStatus("error");
       } finally {
         if (seq === seqRef.current) loadingRef.current = false;
@@ -230,13 +232,15 @@ function RunFeedback({ runState }: { runState: FeatureRun }) {
     return (
       <div className="mt-3 border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]">
         <strong>AI 未开通</strong>
+        <span> · 本院尚未开通 AI 服务，暂无草稿可生成，请手工填写。</span>
       </div>
     );
   }
   if (runState.status === "error") {
     return (
-      <div className="mt-3 border border-[#f3c2c2] bg-[#fdecec] px-3 py-2 text-[13px] font-semibold leading-6 text-risk-high">
-        生成失败：{runState.error ?? "AI 调用失败"}
+      <div className="mt-3 border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]" role="alert">
+        <strong>生成失败</strong>
+        <span> · {humanizeErrorText(runState.error, "AI 调用失败")}，未生成草稿，可再次点击生成重试。</span>
       </div>
     );
   }
@@ -450,7 +454,7 @@ export function NlQuerySearch() {
                     </table>
                   </div>
                 ) : (
-                  <p className="pt-2 text-[13px] text-host-muted">无匹配记录。</p>
+                  <EmptyState inline kind="empty" title="无匹配记录" detail="换个问法再查，只查不改" />
                 )
               )}
               <ResultMeta result={runState.result} />
@@ -523,7 +527,7 @@ export function DeptHandoverList({
         ...prev,
         [patientId]: {
           status: "error", draft: "", result: null,
-          error: err instanceof Error ? err.message : "AI 调用失败", confirmed: false,
+          error: humanizeErrorText(err instanceof Error ? err.message : null, "AI 调用失败"), confirmed: false,
         },
       }));
     } finally {
@@ -578,7 +582,7 @@ export function DeptHandoverList({
       </h2>
       {open && (
         patients.length === 0
-          ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无在院患者</p>
+          ? <EmptyState inline kind="empty" title="暂无在院患者" detail="当前没有可生成交班草稿的患者" />
           : (
             <div className="divide-y divide-[#e3ecf8]">
               {patients.map((patient) => {
@@ -605,13 +609,15 @@ export function DeptHandoverList({
                       </button>
                     </div>
                     {entry?.status === "unconfigured" && (
-                      <div className="mt-2 border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] text-[#92580a]">
+                      <div className="mt-2 border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]">
                         <strong>AI 未开通</strong>
+                        <span> · 本院尚未开通 AI 服务，请手工填写交班。</span>
                       </div>
                     )}
                     {entry?.status === "error" && (
-                      <div className="mt-2 border border-[#f3c2c2] bg-[#fdecec] px-3 py-2 text-[13px] font-semibold text-risk-high">
-                        生成失败：{entry.error}
+                      <div className="mt-2 border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]" role="alert">
+                        <strong>生成失败</strong>
+                        <span> · {humanizeErrorText(entry.error, "AI 调用失败")}，可点击右侧按钮重试。</span>
                       </div>
                     )}
                     {entry?.status === "done" && entry.result && (
@@ -703,7 +709,7 @@ export default function AiFeaturesPanel({
         <h2 className="panel-title">预警解释</h2>
         <div className="px-4 pb-3">
           {alerts.length === 0 ? (
-            <p className="pt-2 text-[13px] text-host-muted">暂无预警</p>
+            <EmptyState inline kind="empty" title="暂无预警" detail="该患者当前没有可解释的预警" />
           ) : (
             <div className="flex flex-wrap items-center gap-2 pt-3">
               <select

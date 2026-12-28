@@ -6,6 +6,7 @@
  * 真实模式正式判定只认 Java 后端，本地规则仅作参考并明示。
  */
 import Link from "next/link";
+import EmptyState, { PatientEmptyState } from "./EmptyState";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import { useState } from "react";
 import SeriesChart from "./SeriesChart";
@@ -29,7 +30,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode } = bundle;
   const [statusFilter, setStatusFilter] = useState<SepsisStatus | "all">("all");
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
+    return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
   const { patient, snapshot } = detail;
   const demo = mode === "demo";
@@ -132,7 +133,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
                     <Link href={`/sepsis?patient=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-host-blue hover:underline">
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
-                    <span className="ml-2 text-host-muted">{item.patient.medicalGroup ?? "医疗组未知"}</span>
+                    <span className="block text-host-muted lg:ml-2 lg:inline">{item.patient.medicalGroup ?? "医疗组未知"}</span>
                   </td>
                   <td><SepsisStatusBadge status={status.status} /></td>
                   <td><RiskCell level={item.snapshot.risk} /></td>
@@ -159,14 +160,15 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
                         </Link>
                       : 0}
                   </td>
-                  <td className="max-w-[320px] text-host-muted">{status.reason}</td>
+                  <td className="min-w-[180px] max-w-[320px] text-host-muted">{status.reason}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         {visibleRows.length === 0 && (
-          <p className="px-4 py-4 text-[13px] text-host-muted">该状态下暂无患者</p>
+          <EmptyState inline kind="empty" title="该状态下暂无患者"
+            detail="切换上方状态筛选查看其他患者" />
         )}
       </section>
 
@@ -255,7 +257,8 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
         <section className="panel">
           <h2 className="panel-title">待复核项</h2>
           {reviewItems.length === 0
-            ? <p className="px-4 py-3 text-[13px] text-host-muted">暂无待复核项</p>
+            ? <EmptyState inline kind="empty" title="暂无待复核项"
+                detail="按当前已返回数据核查，缺失项补齐后可能新增" />
             : (
               <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">
                 {reviewItems.map((item) => <li key={item}>{item}</li>)}

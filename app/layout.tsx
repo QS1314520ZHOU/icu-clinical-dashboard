@@ -13,6 +13,7 @@ import {
   DEMO_HOST_COOKIE, DEMO_HOST_DEFAULT_PRESET, demoHostPreset, modeFooterText,
 } from "@/lib/host-bridge";
 import { allowedHostOrigins } from "@/lib/host-session";
+import { humanizeErrorText } from "@/lib/empty-state";
 
 export const metadata: Metadata = {
   title: "ICU 临床监护仪表盘",
@@ -28,7 +29,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     ? "border-[#d8dde5] bg-[#f2f4f7] text-host-muted"
     : ds.state === "connected"
       ? "border-[#c4e2d0] bg-[#e9f5ee] text-risk-stable"
-      : "border-[#f3c2c2] bg-[#fdecec] text-risk-high";
+      : "border-[#f0dcbb] bg-[#fdf3e3] text-[#92580a]";
   const cookieStore = await cookies();
   const demoPresetId = demoHostPreset(cookieStore.get(DEMO_HOST_COOKIE)?.value)?.id
     ?? DEMO_HOST_DEFAULT_PRESET;
@@ -41,13 +42,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           demoPresetId={demoPresetId}
         >
           <header className="border-b border-[#d9e4f2] bg-white shadow-[0_1px_3px_rgba(30,60,110,0.06)]">
-            <div className="mx-auto flex h-[52px] max-w-[1440px] items-stretch px-4">
-              <div className="flex shrink-0 items-center gap-2 pr-2">
+            {/* 窄屏（宿主 iframe ≤1024）顶栏两行：标题+状态一行、导航整行，
+                导航不被挤压截断；xl 起恢复单行 */}
+            <div className="mx-auto flex max-w-[1440px] flex-wrap items-stretch px-3 sm:px-4 xl:h-[52px] xl:flex-nowrap">
+              <div className="flex min-h-[48px] shrink-0 items-center gap-2 pr-2 xl:min-h-0">
                 <span className="text-[16px] font-semibold text-host-blue">
                   ICU 临床监护
                 </span>
                 <span
-                  title={`${ds.detail}；${db.detail}`}
+                  title={`${humanizeErrorText(ds.detail, ds.label)}；${humanizeErrorText(db.detail, "数据库状态未知")}`}
                   className={`rounded border px-1.5 text-[12px] leading-5 ${badgeClass}`}
                 >
                   {ds.label}
@@ -62,8 +65,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </div>
           </header>
           <HostAccessBanner mode={mode} />
-          <main className="mx-auto max-w-[1440px] px-4 py-3">{children}</main>
-          <footer className="mx-auto max-w-[1440px] px-4 pb-6 text-[12px] text-host-muted">
+          <main className="mx-auto max-w-[1440px] px-3 py-3 sm:px-4">{children}</main>
+          <footer className="mx-auto max-w-[1440px] px-3 pb-6 text-[12px] text-host-muted sm:px-4">
             {modeFooterText(mode)}
           </footer>
         </HostBridgeProvider>

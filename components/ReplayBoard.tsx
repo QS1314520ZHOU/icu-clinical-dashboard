@@ -9,6 +9,8 @@ import {
   authFingerprint, canLoadHostData, hostDataDeniedReason,
 } from "@/lib/host-data";
 import type { RiskLevel } from "@/lib/types";
+import EmptyState from "./EmptyState";
+import { humanizeErrorText } from "@/lib/empty-state";
 
 interface ReplayItem {
   patientId: string; bed: string; name: string; risk: RiskLevel;
@@ -52,10 +54,10 @@ export default function ReplayBoard() {
       if (seq !== requestSeq.current) return; // 旧响应不覆盖新截面
       if (res.ok) { setData(body); setError(null); }
       else {
-        setError(body?.error ?? `数据不可用（${res.status}）`);
+        setError(humanizeErrorText(body?.error, "回放数据暂不可用"));
       }
     } catch {
-      if (seq === requestSeq.current) setError("回放请求失败（保留上一截面）");
+      if (seq === requestSeq.current) setError("回放请求失败");
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
@@ -89,21 +91,32 @@ export default function ReplayBoard() {
 
   if (!authorized) {
     return (
-      <div className="panel px-4 py-10 text-center text-host-muted">
-        {hostDataDeniedReason(context, "page:read")}
-      </div>
+      <EmptyState
+        kind="unavailable"
+        title="等待宿主授权"
+        detail={humanizeErrorText(
+          hostDataDeniedReason(context, "page:read"),
+          "未授权不加载患者数据，请在宿主重新进入。")}
+      />
     );
   }
 
   if (error && !data) {
     return (
-      <div className="panel px-4 py-10 text-center">
-        <p className="font-semibold text-risk-high">{error}</p>
-        <label className="mt-3 inline-block text-[13px] text-host-muted">
-          绝对截面
-          <input type="datetime-local" className="ml-2" value={asOf}
-            onChange={(e) => setAsOf(e.target.value)} />
-        </label>
+      <div>
+        <EmptyState
+          kind="error"
+          title="回放数据加载失败"
+          detail={`${error}，暂无截面数据可显示，不按正常处理。`}
+          onRetry={() => void load(hour, asOf || undefined)}
+        />
+        <div className="panel mt-3 px-4 py-3 text-center">
+          <label className="text-[13px] text-host-muted">
+            换一个绝对截面
+            <input type="datetime-local" className="ml-2" value={asOf}
+              onChange={(e) => setAsOf(e.target.value)} />
+          </label>
+        </div>
       </div>
     );
   }
@@ -179,16 +192,21 @@ export default function ReplayBoard() {
       </section>
 
       {error && data && (
-        <div className="panel mb-3 border-[#f3c2c2] bg-[#fdecec] px-4 py-2 text-[13px] font-semibold text-risk-high">
-          {error}（上一截面）
+        <div className="panel mb-3 flex flex-wrap items-center gap-3 border-[#f0dcbb] bg-[#fdf3e3] px-4 py-2 text-[13px] text-[#92580a]" role="alert">
+          <span><strong>{error}</strong>，下方仍为上一截面数据，请勿当作当前截面。</span>
+          <button type="button" className="btn btn-ghost ml-auto"
+            onClick={() => void load(hour, asOf || undefined)}>
+            重新加载
+          </button>
         </div>
       )}
       {!data ? (
-        <div className="panel px-4 py-10 text-center text-host-muted">加载中…</div>
+        <EmptyState kind="loading" title="加载回放截面中…" detail="正在加载该截面患者数据。" />
       ) : data.items.length === 0 ? (
-        <div className="panel px-4 py-10 text-center text-host-muted">该截面暂无在院患者数据</div>
+        <EmptyState kind="empty" title="该截面暂无在院患者"
+          detail="换一个回放时刻或绝对截面再看。" />
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {data.items.map((item) => (
             <article key={item.patientId} className="panel border-l-4 px-3 py-2.5" style={{ borderLeftColor: RISK_BAR[item.risk] }}>
               <div className="flex items-center justify-between">

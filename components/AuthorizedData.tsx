@@ -6,8 +6,10 @@
  * 授权过期/撤销/上下文变化时旧数据立即不可见（key 不匹配即骨架）、
  * 旧请求 AbortController 取消 + 代次守卫防回写；未授权不发起患者请求。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useHostAuthorization } from "./HostBridge";
+import EmptyState from "./EmptyState";
+import { classifyLoadError, humanizeErrorText } from "@/lib/empty-state";
 import type { HostPermission } from "@/lib/host-bridge";
 import {
   HostDataError, LoadGuard, authFingerprint, canLoadHostData,
@@ -23,11 +25,16 @@ export function useAuthorizedData<T>(
   permission: HostPermission,
   depsKey: string,
   loader: (signal: AbortSignal, grantToken: string | null) => Promise<T>,
-): AuthorizedDataState<T> & { fingerprint: string; deniedReason: string } {
+): AuthorizedDataState<T> & {
+  fingerprint: string; deniedReason: string; retry: () => void;
+} {
   const { context, grantToken } = useHostAuthorization();
   const fingerprint = authFingerprint(context, grantToken);
   const authorized = canLoadHostData(context, permission);
-  const currentKey = `${permission}|${depsKey}|${fingerprint}`;
+  // 失败重试：递增代次重跑 loader，授权指纹不变、旧数据仍不残留
+  const [retryNonce, setRetryNonce] = useState(0);
+  const retry = useCallback(() => setRetryNonce((n) => n + 1), []);
+  const currentKey = `${permission}|${depsKey}|${fingerprint}|${retryNonce}`;
   const [state, setState] = useState<{
     key: string; value: AuthorizedDataState<T>;
   }>({ key: "", value: { status: "waiting", data: null, error: null } });
@@ -82,33 +89,51 @@ export function useAuthorizedData<T>(
     ? state.value
     : { status: authorized ? "loading" : "waiting", data: null, error: null };
   return {
-    ...value, fingerprint,
+    ...value, fingerprint, retry,
     deniedReason: hostDataDeniedReason(context, permission),
   };
 }
 
-/** 未授权/加载/失败骨架：不含患者数据，文案区分等待授权与加载失败 */
+/**
+ * 未授权/加载/失败骨架：不含患者数据。
+ * 等待授权、加载中、无权限、未接通、接口失败分开说；失败给重新加载入口，
+ * 原始报错转人话（英文/字段名/状态码不直出）。
+ */
 export function AuthorizedDataPlaceholder({
-  status, deniedReason, error,
+  status, deniedReason, error, onRetry,
 }: {
   status: "waiting" | "loading" | "error";
   deniedReason: string;
   error?: HostDataError | null;
+  onRetry?: () => void;
 }) {
   if (status === "error") {
+    const classified = classifyLoadError(error?.status ?? 0);
+    const detail = humanizeErrorText(error?.message, classified.detail);
     return (
-      <div className="panel px-4 py-10 text-center">
-        <p className="font-semibold text-risk-high">
-          {error?.message ?? "数据加载失败"}
-        </p>
-        <p className="pt-2 text-[13px] text-host-muted">请刷新重试</p>
-      </div>
+      <EmptyState
+        kind={classified.kind}
+        title={classified.title}
+        detail={detail === classified.title ? classified.detail : detail}
+        onRetry={onRetry}
+      />
+    );
+  }
+  if (status === "loading") {
+    return (
+      <EmptyState
+        kind="loading"
+        title="加载数据中…"
+        detail="授权已确认，正在加载页面数据。"
+      />
     );
   }
   return (
-    <div className="panel px-4 py-10 text-center text-host-muted" aria-busy="true">
-      {status === "loading" ? "授权已确认，加载数据中…" : deniedReason}
-    </div>
+    <EmptyState
+      kind="unavailable"
+      title="等待宿主授权"
+      detail={humanizeErrorText(deniedReason, "未授权不加载患者数据，请在宿主重新进入。")}
+    />
   );
 }
 
@@ -116,7 +141,9 @@ export function AuthorizedDataPlaceholder({
 export function AuthorizedGate<T>({
   state, children,
 }: {
-  state: AuthorizedDataState<T> & { fingerprint: string; deniedReason: string };
+  state: AuthorizedDataState<T> & {
+    fingerprint: string; deniedReason: string; retry?: () => void;
+  };
   children: (data: T) => ReactNode;
 }) {
   if (state.status !== "ready") {
@@ -125,6 +152,7 @@ export function AuthorizedGate<T>({
         status={state.status}
         deniedReason={state.deniedReason}
         error={state.status === "error" ? state.error : null}
+        onRetry={state.retry}
       />
     );
   }

@@ -11,6 +11,8 @@ import { useState } from "react";
 import { K01_CONFLICT_NOTICE, type QualitySummary } from "@/lib/quality-adapter";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import { numText as displayNum } from "@/lib/display-text";
+import EmptyState from "./EmptyState";
+import { humanizeErrorText } from "@/lib/empty-state";
 
 const CANDIDATE_LABEL: Record<string, string> = {
   confirmed: "已确认纳入",
@@ -22,11 +24,12 @@ const CANDIDATE_LABEL: Record<string, string> = {
 };
 
 export default function QualityBoard({
-  mode, summary, unavailableReason,
+  mode, summary, unavailableReason, onRetry,
 }: {
   mode: "demo" | "real";
   summary: QualitySummary | null;
   unavailableReason: string | null;
+  onRetry?: () => void;
 }) {
   const [candidateFilter, setCandidateFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -67,7 +70,7 @@ export default function QualityBoard({
           {demo && <span className="tag-demo">演示数据，非正式统计</span>}
           {summary && (
             <span className="ml-auto text-[12px] text-host-muted">
-              规则版本：{summary.ruleVersion ?? "未知"} · 周期：{summary.periodLabel}
+              规则版本：{summary.ruleVersion?.replace(/DEMO/g, "演示") ?? "未知"} · 周期：{summary.periodLabel}
             </span>
           )}
         </div>
@@ -77,12 +80,12 @@ export default function QualityBoard({
       </div>
 
       {!summary ? (
-        <section className="panel px-4 py-10 text-center">
-          <div className="text-[16px] font-semibold text-risk-high">质控规则源未接通</div>
-          <p className="pt-2 text-[13px] leading-6 text-host-muted">
-            {unavailableReason ?? "ICU-05 正式统计未接通。"}不回退演示数据。
-          </p>
-        </section>
+        <EmptyState
+          kind="unavailable"
+          title="质控规则源未接通"
+          detail={`${humanizeErrorText(unavailableReason, "正式统计服务尚未接通")} 暂无正式统计可显示，不回退演示数据。`}
+          onRetry={onRetry}
+        />
       ) : (
         <>
           <section className="panel">
@@ -110,7 +113,7 @@ export default function QualityBoard({
                   完成 {numText(summary.completed)} / 分母 {numText(summary.denominator)}
                 </div>
               </div>
-              <div className="grid min-w-[320px] flex-1 grid-cols-2 gap-2 md:grid-cols-4">
+              <div className="grid min-w-[min(320px,100%)] flex-1 grid-cols-2 gap-2 md:grid-cols-4">
                 {stat(demo ? "演示分母" : "正式分母", numText(summary.denominator))}
                 {stat("正式完成", numText(summary.completed))}
                 {stat("正式未完成", numText(summary.incomplete))}
@@ -134,7 +137,7 @@ export default function QualityBoard({
             )}
             {summary.missingFields.length > 0 && (
               <p className="px-4 pb-3 text-[13px] text-risk-warn">
-                规则源未返回字段：{summary.missingFields.join("；")}
+                规则源未返回字段 {summary.missingFields.length} 项，相关指标按未知处理，不按正常或 0 计算。
               </p>
             )}
           </section>
@@ -177,7 +180,7 @@ export default function QualityBoard({
                   </table>
                 </div>
               ) : (
-                <p className="px-4 py-4 text-[13px] text-host-muted">Bundle 分项未返回</p>
+                <EmptyState inline kind="missing" title="分项数据未返回" detail="规则源未返回分项完成情况，不按已完成处理" />
               )}
             </section>
 
@@ -204,7 +207,7 @@ export default function QualityBoard({
                   ))}
                 </div>
               ) : (
-                <p className="px-4 py-4 text-[13px] text-host-muted">时间趋势未返回</p>
+                <EmptyState inline kind="missing" title="时间趋势未返回" detail="规则源未返回趋势数据，暂不可评估变化" />
               )}
             </section>
           </div>
@@ -235,7 +238,7 @@ export default function QualityBoard({
                   </table>
                 </div>
               ) : (
-                <p className="px-4 py-4 text-[13px] text-host-muted">医疗组对比未返回</p>
+                <EmptyState inline kind="missing" title="医疗组对比未返回" detail="规则源未返回分组数据，暂不可比较" />
               )}
             </section>
 
@@ -246,9 +249,8 @@ export default function QualityBoard({
                   {summary.issues.map((issue) => <li key={issue}>{clean(issue)}</li>)}
                 </ul>
               ) : (
-                <p className="px-4 py-4 text-[13px] text-host-muted">
-                  暂无问题记录（不等于无问题）
-                </p>
+                <EmptyState inline kind="empty" title="暂无问题记录"
+                  detail="不等于无问题，未返回或未审核的问题不在此列" />
               )}
             </section>
           </div>
@@ -266,7 +268,7 @@ export default function QualityBoard({
               ))}
               <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索床位/姓名/医疗组" aria-label="搜索患者明细"
-                className="ml-auto" />
+                className="ml-auto w-44 max-w-full" />
             </div>
             <div className="overflow-x-auto py-3">
               <table className="data-table">
@@ -309,7 +311,8 @@ export default function QualityBoard({
                 </tbody>
               </table>
               {patients.length === 0 && (
-                <p className="px-4 py-4 text-[13px] text-host-muted">该筛选下暂无患者明细</p>
+                <EmptyState inline kind="empty" title="该筛选下暂无患者明细"
+                  detail="切换候选状态或清除检索后再看" />
               )}
             </div>
           </section>

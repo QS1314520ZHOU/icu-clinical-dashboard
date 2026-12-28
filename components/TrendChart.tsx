@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { METRICS, type MetricCode } from "@/lib/types";
 import { formatChartTooltip, type ChartPointLike } from "@/lib/chart-tooltip";
+import type { ChartEvent } from "@/lib/chart-events";
 
 interface Props {
   code: MetricCode;
@@ -11,11 +12,13 @@ interface Props {
   height?: number;
   formatHour?: (hour: number) => string;
   source?: string;
+  /** 用药/处置时点（数据层干预记录），画蓝灰虚线 + 顶部标记 */
+  events?: ChartEvent[];
 }
 
 /** 轻量 SVG 趋势图：坐标轴、单位、参考范围带、异常点标记、缺失断线。 */
 export default function TrendChart({
-  code, points: rawPoints, maxHour, height = 120, formatHour, source,
+  code, points: rawPoints, maxHour, height = 120, formatHour, source, events = [],
 }: Props) {
   const [active, setActive] = useState<number | null>(null);
   // 非有限点剔除、排序；缺失断线不绘 0
@@ -64,6 +67,10 @@ export default function TrendChart({
   const xTicks = [0, Math.round(maxHour / 2), maxHour];
   const isAbnormal = (v: number) => meta.ref !== null && (v < meta.ref[0] || v > meta.ref[1]);
   const latest = points[points.length - 1];
+  const visibleEvents = events.filter(
+    (e) => Number.isFinite(e.hour) && e.hour >= 0 && e.hour <= maxHour && e.label,
+  );
+  const fmtHour = formatHour ?? ((h: number) => `${h}h`);
   const activePoint = active !== null ? points[active] : null;
   const tooltip = activePoint
     ? formatChartTooltip({
@@ -90,6 +97,20 @@ export default function TrendChart({
           {meta.label}
           <span className="ml-1 font-normal text-host-muted">{meta.unit}</span>
         </span>
+        <span className="ml-auto flex items-center gap-2 text-[12px] font-normal text-host-muted">
+          {meta.ref ? (
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2.5 w-3.5 border border-[#b9cde8] bg-[#e8f1fd]" />
+              参考 {meta.ref[0]}–{meta.ref[1]}
+            </span>
+          ) : "无参考范围（待确认）"}
+          {visibleEvents.length > 0 && (
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-3 border-l border-dashed border-[#5b7fa6]" />
+              用药/处置
+            </span>
+          )}
+        </span>
         <span className={`text-[15px] font-semibold tabular-nums ${isAbnormal(latest.value) ? "text-risk-warn" : "text-host-text"}`}>
           {fmt(latest.value)}
           {isAbnormal(latest.value) && <span className="ml-1 text-[12px]">{latest.value > (meta.ref?.[1] ?? 0) ? "↑" : "↓"}</span>}
@@ -97,7 +118,7 @@ export default function TrendChart({
       </figcaption>
       <div
         className="chart-wrap" tabIndex={0} role="img"
-        aria-label={`${meta.label}趋势图，共 ${points.length} 个数据点，左右方向键逐点查看`}
+        aria-label={`${meta.label}趋势图，共 ${points.length} 个数据点${visibleEvents.length ? `，含 ${visibleEvents.length} 个用药/处置标记` : ""}，左右方向键逐点查看`}
         onKeyDown={onKeyDown}
         onFocus={() => setActive((cur) => cur ?? points.length - 1)}
         onBlur={() => setActive(null)}
@@ -118,13 +139,33 @@ export default function TrendChart({
         </div>
       )}
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" aria-hidden="true">
-        {meta.ref && (
-          <rect
-            x={padL} y={y(meta.ref[1])} width={innerW}
-            height={Math.max(0, y(meta.ref[0]) - y(meta.ref[1]))}
-            fill="#e8f1fd"
-          />
+        {meta.ref && meta.ref[1] > meta.ref[0] && (
+          <g>
+            <rect
+              x={padL} y={y(meta.ref[1])} width={innerW}
+              height={Math.max(0, y(meta.ref[0]) - y(meta.ref[1]))}
+              fill="#e8f1fd"
+            />
+            <line x1={padL} x2={width - padR} y1={y(meta.ref[1])} y2={y(meta.ref[1])} stroke="#b9cde8" strokeWidth="1" />
+            <line x1={padL} x2={width - padR} y1={y(meta.ref[0])} y2={y(meta.ref[0])} stroke="#b9cde8" strokeWidth="1" />
+          </g>
         )}
+        {meta.ref && meta.ref[1] === meta.ref[0] && (
+          <line x1={padL} x2={width - padR} y1={y(meta.ref[0])} y2={y(meta.ref[0])}
+            stroke="#7fb2e8" strokeWidth="1" strokeDasharray="4 3" />
+        )}
+        {visibleEvents.map((event, i) => (
+          <g key={`cev-${i}`}>
+            <line x1={x(event.hour)} x2={x(event.hour)} y1={padT} y2={height - padB}
+              stroke="#5b7fa6" strokeWidth="1" strokeDasharray="4 3" />
+            <line x1={x(event.hour)} x2={x(event.hour)} y1={padT} y2={height - padB}
+              stroke="transparent" strokeWidth="9">
+              <title>{`${fmtHour(event.hour)} ${event.kind}：${event.label}`}</title>
+            </line>
+            <rect x={x(event.hour) - 3} y={padT} width="6" height="6" fill="#5b7fa6"
+              transform={`rotate(45 ${x(event.hour)} ${padT + 3})`} pointerEvents="none" />
+          </g>
+        ))}
         {yTicks.map((tick, i) => (
           <g key={i}>
             <line x1={padL} x2={width - padR} y1={y(tick)} y2={y(tick)} stroke="#d3e0f0" strokeWidth="1" />

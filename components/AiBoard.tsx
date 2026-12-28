@@ -9,13 +9,14 @@
 import {
   PatientPicker, formatDateTime,
 } from "./clinical-panels";
+import { PatientEmptyState } from "./EmptyState";
 import type { SelectedBundle } from "@/lib/platform-data";
 import AiFeaturesPanel from "./AiFeaturesPanel";
 
 export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode, agent } = bundle;
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
+    return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
   const demo = mode === "demo";
   const { patient } = detail;

@@ -2,6 +2,7 @@
 
 /** 多器官评估：全科六系统一览 + 单患者构成/来源/完整性/历史/趋势。 */
 import Link from "next/link";
+import { PatientEmptyState } from "./EmptyState";
 import SeriesChart from "./SeriesChart";
 import {
   LabTable, OrganCards, PatientPicker, RiskCell, formatDateTime,
@@ -29,7 +30,7 @@ function scoreCell(score: number | null, partial: boolean) {
 export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode } = bundle;
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
+    return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
   const { patient, snapshot } = detail;
   const demo = mode === "demo";
@@ -80,7 +81,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
                     <Link href={`/organ?patient=${encodeURIComponent(item.patient.id)}`} className="font-semibold text-host-blue hover:underline">
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
-                    <span className="ml-2 text-host-muted">{item.patient.medicalGroup ?? "医疗组未知"}</span>
+                    <span className="block text-host-muted lg:ml-2 lg:inline">{item.patient.medicalGroup ?? "医疗组未知"}</span>
                   </td>
                   <td><RiskCell level={item.snapshot.risk} /></td>
                   <td className="font-semibold tabular-nums">

@@ -6,6 +6,7 @@
  * 不用固定分数冒充；等级来自 lib/risk-view.ts 可解释规则与证据链。
  */
 import Link from "next/link";
+import EmptyState, { PatientEmptyState } from "./EmptyState";
 import { useState } from "react";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
 import {
@@ -49,7 +50,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
   const [taskFilter, setTaskFilter] = useState<RiskTaskCode | "all">("all");
   const [selectedTask, setSelectedTask] = useState<RiskTaskCode>("sepsis");
   if (!detail) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
+    return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
   const demo = mode === "demo";
   const { patient, snapshot } = detail;
@@ -101,7 +102,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
         }`}>
           {modelAvailable
             ? <>模型：{modelStatus?.label}{modelStatus?.version ? `（${modelStatus.version}）` : ""} · 单患者预测未接入</>
-            : <><strong>模型未启用</strong> · 下方为规则信号</>}
+            : <><strong>模型未启用，暂无有效预测</strong> · 下方为趋势规则信号，不输出预测概率</>}
         </div>
         <div className="pt-3">
           <PatientPicker
@@ -152,7 +153,7 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
                       className="font-semibold text-host-blue hover:underline">
                       {item.stay.bed ?? "床位未知"} {item.patient.name ?? "姓名未知"}
                     </Link>
-                    <span className="ml-2 text-host-muted">{item.patient.medicalGroup ?? "医疗组未知"}</span>
+                    <span className="block text-host-muted lg:ml-2 lg:inline">{item.patient.medicalGroup ?? "医疗组未知"}</span>
                   </td>
                   {tasks.map((task) => (
                     <td key={task.code}>
@@ -175,7 +176,8 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
             </tbody>
           </table>
           {visibleRows.length === 0 && (
-            <p className="px-4 py-4 text-[13px] text-host-muted">该任务下暂无关注以上患者</p>
+            <EmptyState inline kind="empty" title="该任务下暂无关注以上患者"
+              detail="资料不足的患者不在此列，不按低风险处理" />
           )}
         </div>
       </section>

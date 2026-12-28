@@ -2,6 +2,7 @@
 
 /** 多参数监护：选患者、参数同屏趋势、异常标识/事件、时间范围、缺失与来源。 */
 import Link from "next/link";
+import EmptyState, { PatientEmptyState } from "./EmptyState";
 import { useMemo, useState } from "react";
 import SeriesChart from "./SeriesChart";
 import {
@@ -39,7 +40,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
     return abnormalEvents(defs);
   }, [detail, workspace, range]);
   if (!detail || !workspace) {
-    return <div className="panel px-4 py-10 text-center text-host-muted">{bundle.patientNotFound ? `患者不存在或已出科（${bundle.patientNotFound}），请从总览重新选择` : "暂无在院患者数据"}</div>;
+    return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
   const { patient, snapshot } = detail;
   const demo = mode === "demo";
@@ -161,7 +162,8 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
         <section className="panel">
           <h2 className="panel-title">异常事件（近 {range}h）</h2>
           {events.length === 0
-            ? <p className="px-4 py-3 text-[13px] text-host-muted">无异常事件</p>
+            ? <EmptyState inline kind="empty" title="该时段未发现异常事件"
+                detail="观测缺失的参数不计入，缺失不算正常" />
             : (
               <ul className="divide-y divide-[#e3ecf8]">
                 {events.length > 30 && (

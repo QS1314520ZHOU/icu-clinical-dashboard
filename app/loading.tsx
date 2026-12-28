@@ -1,3 +1,5 @@
+import EmptyState from "@/components/EmptyState";
+
 export default function Loading() {
-  return <div className="panel px-4 py-10 text-center text-host-muted">加载中…</div>;
+  return <EmptyState kind="loading" title="加载中…" detail="正在加载页面数据。" />;
 }

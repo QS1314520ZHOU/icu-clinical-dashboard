@@ -18,9 +18,11 @@ import { formatDateTime } from "./clinical-panels";
 import { useHostAuthorization } from "./HostBridge";
 import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import {
-  LIFECYCLE_FILTERS, STATUS_TO_LIFECYCLE,
-  alertSourceLabel, dispositionReason, escalationHint,
-  lifecycleCounts, matchesLifecycle, type LifecycleFilter,
+  ALERT_SORT_MODES, LIFECYCLE_FILTERS, STATUS_TO_LIFECYCLE,
+  alertSourceLabel, alertStageTimes, alertTimeliness, dispositionReason,
+  escalationHint, formatDurationMinutes, lifecycleCounts, matchesLifecycle,
+  pendingTimeout, sortAlerts,
+  type AlertSortMode, type DurationSegmentStats, type LifecycleFilter,
 } from "@/lib/alert-lifecycle";
 
 const ACTIONS: { status: AlertStatus; label: string }[] = [
@@ -46,6 +48,7 @@ export default function AlertsBoard({
   const [source, setSource] = useState<string>("all");
   const [patientId, setPatientId] = useState<string>(initialPatientId ?? "all");
   const [search, setSearch] = useState("");
+  const [sortMode, setSortMode] = useState<AlertSortMode>("pending-longest");
   const [expandedId, setExpandedId] = useState<string | null>(initialAlertId ?? null);
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -57,6 +60,15 @@ export default function AlertsBoard({
     [asOfTime],
   );
   const counts = useMemo(() => lifecycleCounts(alerts, now), [alerts, now]);
+  const timeliness = useMemo(() => alertTimeliness(alerts), [alerts]);
+  const timeoutCounts = useMemo(() => {
+    const result = { warn: 0, critical: 0, unknown: 0 };
+    for (const alert of alerts) {
+      const level = pendingTimeout(alert, now).level;
+      if (level !== "none") result[level] += 1;
+    }
+    return result;
+  }, [alerts, now]);
   const patients = useMemo(() => {
     const map = new Map<string, { id: string; bed: string | null; name: string | null }>();
     for (const alert of alerts) {
@@ -144,7 +156,7 @@ export default function AlertsBoard({
     }
   }
 
-  const visible = alerts.filter((alert) => {
+  const visible = sortAlerts(alerts.filter((alert) => {
     if (!matchesLifecycle(alert, lifecycle, now)) return false;
     if (level !== "all" && alert.level !== level) return false;
     if (source !== "all" && alertSourceLabel(alert) !== source) return false;
@@ -154,7 +166,7 @@ export default function AlertsBoard({
       if (!hay.includes(search.trim())) return false;
     }
     return true;
-  });
+  }), sortMode, now);
 
   return (
     <div>
@@ -195,6 +207,15 @@ export default function AlertsBoard({
               ))}
             </select>
           </label>
+          <label className="text-[13px] text-host-muted">
+            排序
+            <select className="ml-2" value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as AlertSortMode)}>
+              {ALERT_SORT_MODES.map((m) => (
+                <option key={m.value} value={m.value}>{m.label}</option>
+              ))}
+            </select>
+          </label>
           <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
             placeholder="检索床位/姓名/预警/证据" aria-label="检索预警" />
           {(patientId !== "all" || lifecycle !== "all" || level !== "all" || source !== "all" || search) && (
@@ -221,6 +242,29 @@ export default function AlertsBoard({
         )}
       </div>
 
+      <div className="panel mb-3 px-4 py-2.5 text-[13px] leading-6">
+        <div className="flex flex-wrap gap-x-8 gap-y-1">
+          <SegmentStat label="触发→确认/处理" seg={timeliness.triggerToHandling}
+            notReachedLabel="未处理" />
+          <SegmentStat label="确认→解除" seg={timeliness.handlingToResolved}
+            notReachedLabel="未解除" />
+          <span>
+            未处理超时：
+            <span className="text-risk-warn">橙档 {timeoutCounts.warn} 条</span>
+            {" · "}
+            <span className="font-semibold text-risk-high">红档 {timeoutCounts.critical} 条</span>
+            {timeoutCounts.unknown > 0 && (
+              <span className="text-host-muted">
+                {" · "}触发时间未知 {timeoutCounts.unknown} 条（时长不可统计）
+              </span>
+            )}
+          </span>
+        </div>
+        <p className="text-[12px] text-host-muted">
+          时效按当前加载的全部 {timeliness.total} 条预警统计；超时阈值：高风险超 1 小时橙、2 小时红，警告超 4 小时橙、8 小时红（待临床确认）
+        </p>
+      </div>
+
       <section className="panel">
         <div className="overflow-x-auto">
           <table className="data-table">
@@ -233,6 +277,7 @@ export default function AlertsBoard({
             <tbody>
               {visible.map((alert) => {
                 const hint = escalationHint(alert, now);
+                const timeout = pendingTimeout(alert, now);
                 const highlighted = alert.id === initialAlertId;
                 const expanded = expandedId === alert.id;
                 return [
@@ -241,11 +286,15 @@ export default function AlertsBoard({
                     className={highlighted ? "bg-[#e8f1fd]" : ""}>
                     <td className="w-[76px]">
                       <RiskBadge level={alert.level} />
-                      {hint.hinted && (
+                      {timeout.level === "critical" ? (
+                        <span className="mt-1 block whitespace-nowrap text-[12px] font-semibold text-risk-high">
+                          超时未处理
+                        </span>
+                      ) : timeout.level === "warn" ? (
                         <span className="mt-1 block whitespace-nowrap text-[12px] text-risk-warn">
                           待升级
                         </span>
-                      )}
+                      ) : null}
                     </td>
                     <td className="whitespace-nowrap">
                       <span className="font-semibold tabular-nums">{alert.bed || "床位未知"}</span>
@@ -269,10 +318,22 @@ export default function AlertsBoard({
                           已升级（第 {Math.round(alert.escalatedHour)}h）
                         </span>
                       )}
-                      {hint.waitedHours !== null && alert.status === "pending" && (
-                        <span className="block text-[12px] text-host-muted">
-                          未签收 {hint.waitedHours} 小时
-                        </span>
+                      {alert.status === "pending" && (
+                        timeout.waitedMinutes !== null ? (
+                          <span className={`block text-[12px] ${
+                            timeout.level === "critical"
+                              ? "font-semibold text-risk-high"
+                              : timeout.level === "warn"
+                                ? "text-risk-warn" : "text-host-muted"}`}>
+                            未处理 {formatDurationMinutes(timeout.waitedMinutes)}
+                            {timeout.level !== "none" && timeout.thresholdHours !== null
+                              ? `（阈值 ${timeout.thresholdHours} 小时）` : ""}
+                          </span>
+                        ) : (
+                          <span className="block text-[12px] text-risk-warn">
+                            未处理时长不可统计
+                          </span>
+                        )
                       )}
                     </td>
                     <td className="max-w-[400px]">
@@ -347,6 +408,9 @@ export default function AlertsBoard({
                         <div>
                           <strong>待升级：</strong>{hint.reason}
                         </div>
+                        <div>
+                          <strong>时效：</strong>{stageDurationText(alert)}
+                        </div>
                         <AlertExplainInline
                           patientId={alert.patientId}
                           stayId={alert.stayId ?? undefined}
@@ -392,4 +456,42 @@ export default function AlertsBoard({
       </section>
     </div>
   );
+}
+
+function SegmentStat({ label, seg, notReachedLabel }: {
+  label: string; seg: DurationSegmentStats; notReachedLabel: string;
+}) {
+  const excluded = [
+    seg.missingTimestampCount > 0
+      ? `${seg.missingTimestampCount} 条无可用时间戳不可统计` : null,
+    seg.notReachedCount > 0 ? `${seg.notReachedCount} 条${notReachedLabel}` : null,
+  ].filter(Boolean).join("，");
+  if (seg.sampleCount === 0) {
+    return (
+      <span>
+        {label}：<span className="text-host-muted">无可用时间戳样本，不可统计</span>
+        {excluded && <span className="text-host-muted">（{excluded}）</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="tabular-nums">
+      {label}：平均 {formatDurationMinutes(seg.meanMinutes)}
+      {" · "}中位 {formatDurationMinutes(seg.medianMinutes)}
+      {" · "}最长 {formatDurationMinutes(seg.maxMinutes)}
+      <span className="text-host-muted">
+        （样本 {seg.sampleCount} 条{excluded ? `；${excluded}` : ""}）
+      </span>
+    </span>
+  );
+}
+
+/** 单条预警阶段时长；任一端时刻缺失明示不可统计，不推算 */
+function stageDurationText(alert: Alert): string {
+  const t = alertStageTimes(alert);
+  const seg = (from: number | null, to: number | null) =>
+    from !== null && to !== null && to >= from
+      ? formatDurationMinutes((to - from) / 60_000)
+      : "不可统计";
+  return `触发→确认/处理 ${seg(t.triggeredAt, t.firstHandledAt)}；确认→解除 ${seg(t.acknowledgedAt, t.resolvedAt)}`;
 }
