@@ -7,7 +7,7 @@
   },
   "description": "ICU 多患者临床监护仪表盘（演示项目：多床位风险总览 + SOFA/qSOFA + 脓毒症预警 + 时间回放）",
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "autoprefixer": "^10.4.20",
