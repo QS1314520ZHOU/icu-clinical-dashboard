@@ -17,6 +17,7 @@ import {
 } from "@/lib/ai-workspace";
 import { useHostAuthorization } from "./HostBridge";
 import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
+import AiFeaturesPanel from "./AiFeaturesPanel";
 
 const PRESET_QUESTIONS = [
   "请结合当前数据概述该患者主要风险与待复核事项",
@@ -194,13 +195,22 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
         ))}
       </div>
 
+      <AiFeaturesPanel
+        patientId={patient.id}
+        stayId={detail.stay.id}
+        alerts={detail.alerts.map((a) => ({
+          id: a.id, title: a.title, level: a.level, status: a.status,
+        }))}
+        demo={demo}
+      />
+
       <section className="panel">
         <h2 className="panel-title">LLM 问答</h2>
         <div className="px-4 py-3">
           {!agent.configured ? (
             <div className="border border-[#f0dcbb] bg-[#fdf3e3] px-3 py-2 text-[13px] leading-6 text-[#92580a]">
-              <strong>临床 AI Agent 未配置</strong>（AGENT_API_BASE_URL 未设置），LLM 问答不可用。
-              上方规则摘要可用。
+              <strong>AI 未开通</strong>（{agent.label}），LLM 问答不可用。
+              上方规则摘要可用，AI 功能各块以其提示为准。
             </div>
           ) : (
             <p className="text-[13px] text-host-muted">
@@ -222,7 +232,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
               rows={3}
               disabled={!agent.configured}
               className="min-w-[min(320px,100%)] flex-1 border border-[#b9cde8] bg-white px-2 py-1.5 text-[13px] leading-6 disabled:bg-[#f2f6fb]"
-              aria-label="向临床 AI Agent 提问"
+              aria-label="向 AI 提问"
               placeholder="输入问题"
             />
             <button type="button" className="btn" disabled={!agent.configured || ask.status === "loading" || !question.trim()}

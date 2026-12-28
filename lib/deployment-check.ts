@@ -123,11 +123,24 @@ export function deploymentCheck(env: Env = process.env): DeploymentCheck {
         : "未配置（质控页明示未接通）",
     },
     {
-      key: "AGENT_API_BASE_URL", label: "AI Agent 服务", required: false,
+      key: "AI_ENABLED", label: "AI LLM（OpenAI 兼容）", required: false,
+      configured: ["true", "1"].includes(
+        (env.AI_ENABLED ?? "").trim().toLowerCase())
+        && validHttpUrl(env.AI_BASE_URL)
+        && present(env, "AI_MODEL") && present(env, "AI_API_KEY"),
+      detail: !["true", "1"].includes((env.AI_ENABLED ?? "").trim().toLowerCase())
+        ? "未开通（默认关；真实模式 AI 五项 503 不生成）"
+        : validHttpUrl(env.AI_BASE_URL)
+          && present(env, "AI_MODEL") && present(env, "AI_API_KEY")
+          ? "已开通配置齐全（未探活；公网地址另须院方批准）"
+          : "已启用但配置不完整（缺 AI_BASE_URL/AI_MODEL/AI_API_KEY 之一）",
+    },
+    {
+      key: "AGENT_API_BASE_URL", label: "AI Agent 服务（旧路径）", required: false,
       configured: validHttpUrl(env.AGENT_API_BASE_URL),
       detail: present(env, "AGENT_API_BASE_URL")
         ? (validHttpUrl(env.AGENT_API_BASE_URL) ? "已配置" : "不是合法 http(s) 地址")
-        : "未配置（AI 禁用，不生成假结果）",
+        : "未配置（AI 未启用时无旧路径可用）",
     },
     {
       key: "MONGODB_URI", label: "本系统 MongoDB 持久化", required: false,

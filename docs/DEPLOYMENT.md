@@ -16,7 +16,10 @@ dashboard 服务端转发上游，浏览器不直连 quality/Java：
 
 - 本系统 MongoDB（可选）：预警处置审计镜像；demo/real 必须分库
   （`MONGODB_DEMO_DB` / `MONGODB_REAL_DB`），禁止同库混用。
-- AI Agent（可选）：未配置时禁用，不生成假结果。
+- AI LLM（可选）：`AI_ENABLED=true` + `AI_BASE_URL/AI_MODEL/AI_API_KEY`
+  走 OpenAI 兼容接口（院内部署优先），默认关；未开通时真实模式
+  AI 五项返回 503 不生成，DEMO 用模板并标识。旧 `AGENT_*` 路径
+  在 AI 未启用时兼容。
 
 ## 账号与权限
 
@@ -28,6 +31,10 @@ dashboard 服务端转发上游，浏览器不直连 quality/Java：
   服务端校验；未配置时真实模式拒绝宿主授权与写操作。
 - `CLINICAL_DEPT_CODE` 必须是干净科室编码，占位/脏科室串启动自检
   与运行时均拒绝（不作为科室范围查询）。
+- AI key 只走环境变量 `AI_API_KEY`，不进仓库/日志/前端；公网
+  `AI_BASE_URL` 默认拒绝（患者事实不得默认出院），确需外部服务须
+  院方批准后设置 `AI_ALLOW_EXTERNAL_ENDPOINT=true`，内网/回环放行。
+  喂模型只喂脱敏事实，输出数字校验失败回退模板、草稿待人工审核。
 
 ## 启动自检与健康检查
 

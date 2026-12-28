@@ -1,0 +1,1187 @@
+/**
+ * AI 五项功能后端：患者摘要 / 预警解释 / 科室日报周报 / 自然语言查询 /
+ * 质控归因。统一契约见 app/api/ai/features/route.ts。
+ *
+ * 口径（硬边界）：
+ * - 事实由服务端从适配层/platform-services 组装，不信前端 context；
+ * - 喂模型只喂脱敏必要字段：无姓名/住院号/诊疗号/电话/身份证/床号，
+ *   患者称「该患者」，科室/质控只喂聚合（NL 查询 rows 不喂模型）；
+ * - 数字以系统为准：模型输出数字必须能在事实文本中找到（归一化
+ *   逗号/百分号/小数），编造数字、用药剂量指令、确诊表述 → 校验失败
+ *   回退模板并写 fallbackReason；LLM 调用失败/超时同样回退模板；
+ * - DEMO 未配置 LLM 用模板并明确标识；真实模式未配置抛 503
+ *   ai_unconfigured，不生成；质控源未接通 503 如实；
+ * - 质控严格分母口径不变（pending_review 不进分母、rate 可抑制为
+ *   null），归因不得把不可评估写成完成率变化；
+ * - 全部草稿 requiresReview=true，AI 只整理、待人工审核、不下医嘱。
+ */
+import { getAdapter, type ClinicalDataAdapter } from "./adapters";
+import {
+  AI_SYSTEM_PROMPT, AiProviderError, AiTimeoutError, getLlmProvider,
+  resolveLlmConfig, type LlmChatMessage, type LlmChatResult,
+} from "./ai-provider";
+import { dataMode, DatasourceUnavailableError, datasourceStatus } from "./datasource";
+import { loadDepartment, loadQuality, type DepartmentLoadResult, type QualityLoadResult } from "./platform-services";
+import type { QualitySummary } from "./quality-adapter";
+import { METRICS, RISK_LABEL, type Alert, type MetricCode } from "./types";
+
+export const AI_FEATURES = [
+  "patient-summary", "alert-explain", "dept-report", "nl-query",
+  "quality-attribution",
+] as const;
+export type AiFeature = (typeof AI_FEATURES)[number];
+
+export interface AiFeatureRequest {
+  feature: AiFeature;
+  patientId?: string | null;
+  stayId?: string | null;
+  alertId?: string | null;
+  reportType?: "daily" | "weekly" | null;
+  question?: string | null;
+  period?: string | null;
+}
+
+export interface AiFeatureRow {
+  bed: string | null;
+  name: string | null;
+  detail: string;
+}
+
+export interface AiFeatureIntent {
+  code: string;
+  label: string;
+  params: Record<string, unknown>;
+}
+
+export interface AiFeatureResult {
+  feature: AiFeature;
+  mode: "llm" | "template";
+  model: string | null;
+  label: string;
+  draft: string;
+  citations: string[];
+  missing: string[];
+  requiresReview: true;
+  demo: boolean;
+  fallbackReason: string | null;
+  intent: AiFeatureIntent | null;
+  rows: AiFeatureRow[] | null;
+}
+
+/** 功能层错误：路由按 status/code 透传（404 不存在、503 未开通/未接通） */
+export class AiFeatureError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = "AiFeatureError";
+  }
+}
+
+export interface LlmChatClient {
+  readonly model: string;
+  chat(
+    messages: LlmChatMessage[],
+    opts?: { temperature?: number; maxTokens?: number },
+  ): Promise<LlmChatResult>;
+}
+
+export interface AiFeatureDeps {
+  adapter?: Pick<ClinicalDataAdapter, "getOverview" | "getPatientDetail" | "getAlerts">;
+  loadQualityFn?: (period?: string) => Promise<QualityLoadResult>;
+  loadDepartmentFn?: () => Promise<DepartmentLoadResult>;
+  /** undefined=按 AI_* 环境解析；null=明确未配置（测试注入） */
+  llm?: LlmChatClient | null;
+  dataModeOverride?: "demo" | "real";
+}
+
+type Overview = Awaited<ReturnType<ClinicalDataAdapter["getOverview"]>>;
+type PatientDetail = NonNullable<
+  Awaited<ReturnType<ClinicalDataAdapter["getPatientDetail"]>>>;
+
+interface AssembledFacts {
+  /** 脱敏事实文本：喂模型 + 数字校验基准 */
+  factsText: string;
+  templateDraft: string;
+  citations: string[];
+  missing: string[];
+  intent: AiFeatureIntent | null;
+  rows: AiFeatureRow[] | null;
+  /** 给模型的任务说明（结构要求） */
+  instruction: string;
+  /** 模型输出不得出现的标识（姓名/床号/住院号等，出现即校验失败） */
+  forbiddenStrings: string[];
+  /** 写操作拒绝等确定性答复：不经 LLM、真实未配置也不 503 */
+  deterministic?: boolean;
+}
+
+// ---------------------------------------------------------------- 工具
+
+const fmt = (value: number, decimals = 0): string =>
+  value.toFixed(decimals).replace(/\.?0+$/, "") || "0";
+
+function humanTime(iso: string | null | undefined): string {
+  if (!iso) return "时间未知";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "时间未知";
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", month: "numeric", day: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(date);
+}
+
+const unique = (items: string[]): string[] => [...new Set(items.filter(Boolean))];
+
+/**
+ * 提取文本数字并归一化：去千分位逗号、小数尾零；百分号同时登记
+ * 原值与 /100 两种形态（如 40% 登记 40 与 0.4），使 0.4 与 40% 互认。
+ */
+export function extractNumbers(text: string): Set<string> {
+  const out = new Set<string>();
+  const pattern = /-?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|-?\d+(?:\.\d+)?%?/g;
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[0];
+    const percent = raw.endsWith("%");
+    const value = Number(raw.replace(/,/g, "").replace(/%$/, ""));
+    if (!Number.isFinite(value)) continue;
+    out.add(String(value));
+    if (percent) out.add(String(value / 100));
+  }
+  return out;
+}
+
+const FORBIDDEN_PATTERNS: { pattern: RegExp; reason: string }[] = [
+  {
+    pattern: /(建议|推荐|应|应当|须|立即|给予|予以|加用|停用|换用|调整)[^。；\n]{0,16}\d+(?:\.\d+)?\s*(mg|μg|µg|mcg|单位|U\b)/i,
+    reason: "出现用药剂量指令",
+  },
+  {
+    pattern: /\d+(?:\.\d+)?\s*(mg|μg|µg|mcg)\s*(\/|每|q\d|次|静滴|静推|口服)/i,
+    reason: "出现用药剂量指令",
+  },
+  {
+    pattern: /(建议|推荐|应当|应立即|须立即)(立即|马上)?(使用|给予|加用|停用|换用|输注|注射|口服|应用)/,
+    reason: "出现治疗处置指令",
+  },
+  {
+    pattern: /确诊|明确诊断|诊断成立|肯定是|无疑是|开具医嘱|下达医嘱|医嘱[:：]/,
+    reason: "出现确诊表述或医嘱表述",
+  },
+];
+
+/**
+ * 模型输出校验：非空/长度、数字全部能在事实中找到、无剂量指令与
+ * 确诊表述、不含患者标识。失败返回原因（调用方回退模板）。
+ */
+export function validateLlmDraft(
+  draft: string, factsText: string, forbiddenStrings: string[] = [],
+): { ok: true } | { ok: false; reason: string } {
+  const text = draft.trim();
+  if (!text) return { ok: false, reason: "AI 输出为空" };
+  if (text.length > 8000) return { ok: false, reason: "AI 输出过长" };
+  for (const { pattern, reason } of FORBIDDEN_PATTERNS) {
+    if (pattern.test(text)) return { ok: false, reason: `AI 输出校验未通过：${reason}` };
+  }
+  for (const forbidden of forbiddenStrings) {
+    if (forbidden && forbidden.length >= 2 && text.includes(forbidden)) {
+      return { ok: false, reason: "AI 输出校验未通过：出现患者标识" };
+    }
+  }
+  const factNumbers = extractNumbers(factsText);
+  // 逐个数字出现位置校验：百分号的原值与 /100 任一形态命中事实即通过
+  const pattern = /-?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|-?\d+(?:\.\d+)?%?/g;
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[0];
+    const value = Number(raw.replace(/,/g, "").replace(/%$/, ""));
+    if (!Number.isFinite(value)) continue;
+    const variants = raw.endsWith("%")
+      ? [String(value), String(value / 100)] : [String(value)];
+    if (!variants.some((v) => factNumbers.has(v))) {
+      return {
+        ok: false,
+        reason: `AI 输出校验未通过：数字 ${raw} 在系统事实中不存在`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+function metricText(
+  latest: Partial<Record<MetricCode, number | null>>, code: MetricCode,
+): string {
+  const meta = METRICS[code];
+  const value = latest[code];
+  return value === null || value === undefined
+    ? `${meta.label}缺失`
+    : `${meta.label} ${value.toFixed(meta.decimals)} ${meta.unit}`.trim();
+}
+
+const REVIEW_LINE = "以上为待人工审核草稿，医疗判断由医护负责；缺失项不得按正常处理。";
+
+// ---------------------------------------------------------------- 患者摘要
+
+const INTERVENTION_LABEL: Record<string, string> = {
+  ventilation: "有创机械通气", norepinephrine: "血管活性药",
+  epinephrine: "血管活性药", dopamine: "血管活性药",
+  dobutamine: "血管活性药", antibiotic: "抗生素", culture: "血培养",
+  fluid: "液体复苏", rrt: "连续肾脏替代治疗",
+};
+
+function trendLines(detail: PatientDetail): { lines: string[]; missing: string[] } {
+  const hour = detail.snapshot.hour;
+  const codes: MetricCode[] = [
+    "hr", "map", "rr", "spo2", "temp", "lactate", "creatinine", "urine",
+  ];
+  const lines: string[] = [];
+  const missing: string[] = [];
+  for (const code of codes) {
+    const points = (detail.series[code] ?? [])
+      .filter((p) => p.hour <= hour)
+      .sort((a, b) => a.hour - b.hour);
+    const now = points[points.length - 1];
+    const before = [...points].reverse().find((p) => p.hour <= hour - 24);
+    const meta = METRICS[code];
+    if (!now || !before || before.hour === now.hour) {
+      missing.push(`${meta.label} 24 小时对比数据不足`);
+      continue;
+    }
+    const delta = now.value - before.value;
+    lines.push(
+      `${meta.label} ${before.value.toFixed(meta.decimals)} → `
+      + `${now.value.toFixed(meta.decimals)} ${meta.unit}`
+      + `（24 小时对比，变化 ${delta > 0 ? "+" : ""}${delta.toFixed(meta.decimals)}）`,
+    );
+  }
+  const sofaBefore = [...detail.scoreHistory]
+    .reverse().find((s) => s.hour <= hour - 24);
+  if (sofaBefore) {
+    lines.push(
+      `SOFA ${sofaBefore.sofa} → ${detail.snapshot.sofa.total}（24 小时对比）`,
+    );
+  } else {
+    missing.push("SOFA 24 小时对比数据不足");
+  }
+  return { lines, missing };
+}
+
+async function assemblePatientSummary(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  if (!req.patientId) {
+    throw new AiFeatureError("patient-summary 须提供 patientId", 400, "bad_request");
+  }
+  const detail = await deps.adapter.getPatientDetail(
+    req.patientId, req.stayId ? { stayId: req.stayId } : undefined);
+  if (!detail || detail.patient.id !== req.patientId
+    || (req.stayId && detail.stay.id !== req.stayId)) {
+    throw new AiFeatureError("患者不存在或住院记录不对应", 404, "patient_not_found");
+  }
+  const { patient, stay, snapshot } = detail;
+  const trend = trendLines(detail);
+  const pending = detail.alerts.filter((a) => a.status === "pending");
+  const activeInterventions = unique(detail.interventions
+    .filter((i) => i.startHour <= snapshot.hour
+      && (i.endHour === null || i.endHour >= snapshot.hour))
+    .map((i) => INTERVENTION_LABEL[i.type] ?? "其他干预"));
+  const missing = unique([
+    ...(patient.age === null ? ["年龄未知"] : []),
+    ...(patient.sex === "未知" ? ["性别未知"] : []),
+    ...(!patient.diagnosis ? ["记录诊断未知"] : []),
+    ...snapshot.sofa.missingOrgans.map((o) => `SOFA ${o}项缺失未计分`),
+    ...snapshot.sofa.partialOrgans.map((o) => `SOFA ${o}项不完整，得分为下限`),
+    ...snapshot.sepsis.missing.map((m) => `脓毒症筛查缺失：${m}`),
+    ...snapshot.staleMetrics.map((c) => `${METRICS[c].label}观测已过期按缺失`),
+    ...trend.missing,
+  ]);
+  const sofaLines = snapshot.sofa.subScores.map((s) =>
+    `${s.label}系统 ${s.score === null ? "缺失未计分（不算正常）" : `${s.partial ? "≥" : ""}${s.score}/4`}：${s.basis}`);
+  const factLines = [
+    `该患者，${patient.age === null ? "年龄未知" : `${patient.age} 岁`}，${patient.sex}，`
+      + `记录诊断：${patient.diagnosis || "未知"}。`,
+    `当前综合风险${RISK_LABEL[snapshot.risk]}`
+      + `${snapshot.riskDetail.uncertain ? "（数据不完整，等级可能被低估）" : ""}`
+      + `，依据：${snapshot.riskDetail.reasons.join("；") || "无额外依据"}。`,
+    `SOFA 总分 ${snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}（不完整，为下限）`} / 24；`
+      + `qSOFA ${snapshot.qsofa.total} / 3。`,
+    ...sofaLines,
+    snapshot.sepsis.triggered
+      ? `脓毒症规则筛查已触发（筛查非诊断），依据：${snapshot.sepsis.reasons.join("；")}。`
+      : `脓毒症规则筛查未触发（不排除感染），依据：${snapshot.sepsis.reasons.join("；") || "无"}。`,
+    ...(snapshot.baselineSofa !== null
+      ? [`SOFA 基线 ${snapshot.baselineSofa}${snapshot.baselineComplete ? "" : "（基线不完整）"}，`
+        + `当前 ${snapshot.sofa.total}，窗内峰值 ${snapshot.peakSofa ?? "未知"}。`]
+      : ["SOFA 基线未取得，无法判定升高幅度。"]),
+    `当前指标：${(["hr", "map", "rr", "spo2", "temp", "gcs", "lactate", "urine"] as MetricCode[])
+      .map((c) => metricText(snapshot.latest, c)).join("；")}。`,
+    ...(trend.lines.length
+      ? [`24 小时趋势：${trend.lines.join("；")}。`]
+      : ["24 小时趋势对比数据不足，不编造趋势。"]),
+    ...(snapshot.earlyWarning.signals.length
+      ? [`趋势信号：${snapshot.earlyWarning.signals.map((s) => `${s.label}——${s.evidence}`).join("；")}。`]
+      : ["无趋势早期预警信号（规则评估，非机器学习模型）。"]),
+    `预警共 ${detail.alerts.length} 条，待处理 ${pending.length} 条`
+      + `${pending.length ? `，待处理包括：${pending.slice(0, 5).map((a) => a.title).join("、")}` : ""}。`,
+    activeInterventions.length
+      ? `当前干预类别：${activeInterventions.join("、")}（不含剂量）。`
+      : "当前无在用干预记录（记录缺失不等于未治疗）。",
+    ...(missing.length ? [`缺失项：${missing.join("；")}。`] : []),
+  ];
+  const header = `${stay.bed ?? "床位未知"} ${patient.name ?? "姓名未知"}病情摘要草稿`;
+  const templateDraft = [
+    `【${header}】`,
+    ...factLines.map((line) => line.replace(/^该患者，/, "")),
+    REVIEW_LINE,
+  ].join("\n");
+  return {
+    // 喂模型事实剔除药物剂量（SOFA 依据含升压药剂量），只留类别与得分
+    factsText: factLines.join("\n").replace(
+      /[\d.]+\s*(?:µg|μg|mcg|mg)\s*\/[^\s，。；、）)]*/gi, "剂量略"),
+    templateDraft,
+    citations: unique([
+      demo ? "演示种子数据（DEMO）" : "真实适配层截面数据",
+      "SOFA/qSOFA 与脓毒症规则筛查（非诊断）",
+      `截面时间 ${humanTime(snapshot.time)}`,
+    ]),
+    missing,
+    intent: null,
+    rows: null,
+    instruction: "把事实整理成病情摘要草稿，分段写现状、器官功能、24 小时趋势、"
+      + "筛查与预警、缺失项；称「该患者」，不要编号列表，不要出现床号姓名。",
+    forbiddenStrings: unique([
+      patient.name ?? "", stay.bed ?? "", patient.mrn ?? "",
+      patient.admissionNo ?? "",
+    ]),
+  };
+}
+
+// ---------------------------------------------------------------- 预警解释
+
+function alertChecklist(alert: Alert): string[] {
+  const base = alert.type === "sepsis"
+    ? [
+        "核对血培养与抗生素的时间及配对关系",
+        "复核 SOFA 基线、当前总分与各器官子分依据",
+        "核对乳酸、MAP、尿量的最新值与采集时间",
+        "确认预警签收状态与责任医护",
+      ]
+    : [
+        "核对呼吸频率、收缩压、GCS 的最新值与采集时间",
+        "核对意识状态记录与近期变化",
+        "确认预警签收状态与责任医护",
+      ];
+  return unique([
+    ...base,
+    ...alert.evidence.missing.map((m) => `补核缺失项：${m}`),
+  ]);
+}
+
+async function assembleAlertExplain(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  if (!req.alertId) {
+    throw new AiFeatureError("alert-explain 须提供 alertId", 400, "bad_request");
+  }
+  const alerts = await deps.adapter.getAlerts({});
+  const alert = alerts.find((a) => a.id === req.alertId);
+  if (!alert
+    || (req.patientId && alert.patientId !== req.patientId)
+    || (req.stayId && alert.stayId !== req.stayId)) {
+    throw new AiFeatureError("预警不存在", 404, "alert_not_found");
+  }
+  const detail = await deps.adapter.getPatientDetail(
+    alert.patientId, { stayId: alert.stayId }).catch(() => null);
+  const ev = alert.evidence;
+  const checklist = alertChecklist(alert);
+  const missing = unique([
+    ...ev.missing.map((m) => `触发证据缺失：${m}`),
+    ...(detail ? [] : ["当前患者截面未取得，仅依据预警证据解释"]),
+    ...(ev.baselineSofa === null ? ["SOFA 基线未取得"] : []),
+  ]);
+  const factLines = [
+    `预警：${alert.title}，等级${RISK_LABEL[alert.level]}，`
+      + `状态${{ pending: "未处理", acknowledged: "已确认", ignored: "已忽略", resolved: "已处置" }[alert.status]}，`
+      + `触发时间 ${humanTime(alert.time)}。`,
+    `触发依据：${ev.reason || "证据缺失"}。`,
+    `SOFA 基线 ${ev.baselineSofa ?? "未知"}，触发时 ${ev.currentSofa ?? "未知"}`
+      + `${ev.sofaDelta !== null ? `，变化 ${ev.sofaDelta > 0 ? "+" : ""}${ev.sofaDelta}` : ""}`
+      + `${ev.baselineComplete === false ? "（基线不完整）" : ""}；`
+      + `qSOFA ${ev.qsofa ?? "未知"} / 3。`,
+    `触发时乳酸 ${ev.lactate ?? "缺失"} mmol/L，MAP ${ev.map ?? "缺失"} mmHg，`
+      + `尿量 ${ev.urine ?? "缺失"} mL/h。`,
+    ev.infectionPaired === undefined
+      ? "疑似感染配对情况未记录。"
+      : ev.infectionPaired
+        ? "疑似感染已配对（培养与抗生素）。"
+        : "感染为弱信号（培养与抗生素未配对），不作为脓毒症触发依据。",
+    `评估窗：${ev.window}。`,
+    ...(detail
+      ? [`当前截面：综合风险${RISK_LABEL[detail.snapshot.risk]}，`
+        + `SOFA ${detail.snapshot.sofa.complete ? detail.snapshot.sofa.total : `≥${detail.snapshot.sofa.total}（不完整）`} / 24，`
+        + `${metricText(detail.snapshot.latest, "lactate")}，`
+        + `${metricText(detail.snapshot.latest, "map")}，`
+        + `脓毒症筛查${detail.snapshot.sepsis.triggered ? "已触发" : "未触发"}。`]
+      : []),
+    `建议核查项：${checklist.join("；")}。`,
+    ...(missing.length ? [`缺失项：${missing.join("；")}。`] : []),
+  ];
+  const templateDraft = [
+    `【预警解释草稿】${alert.bed ?? "床位未知"} ${alert.patientName ?? "姓名未知"}`,
+    ...factLines,
+    "本解释只说明触发依据与核查项，不给处置医嘱；处置由责任医护决定。",
+    REVIEW_LINE,
+  ].join("\n");
+  return {
+    factsText: factLines.join("\n"),
+    templateDraft,
+    citations: unique([
+      demo ? "演示预警（DEMO）" : "预警证据链（适配层）",
+      alert.origin === "backend" ? "后端权威预警"
+        : alert.origin === "local-rule" ? "本地规则生成预警（真实模式降级标注）"
+        : "规则生成预警",
+      `触发时间 ${humanTime(alert.time)}`,
+    ]),
+    missing,
+    intent: null,
+    rows: null,
+    instruction: "把事实整理成预警解释草稿，分段写触发依据、当前截面、"
+      + "建议核查项；只给核查项，不给处置或用药建议；不要编号列表，"
+      + "不要出现床号姓名，称「该患者」。",
+    forbiddenStrings: unique([alert.patientName ?? "", alert.bed ?? ""]),
+  };
+}
+
+// ---------------------------------------------------------------- 科室报告
+
+async function assembleDeptReport(
+  req: AiFeatureRequest,
+  deps: {
+    adapter: Required<Pick<AiFeatureDeps, "adapter">>["adapter"];
+    loadDepartmentFn: () => Promise<DepartmentLoadResult>;
+  },
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const reportType = req.reportType ?? "daily";
+  const [department, overview, alerts] = await Promise.all([
+    deps.loadDepartmentFn(),
+    deps.adapter.getOverview(),
+    deps.adapter.getAlerts({}),
+  ]);
+  const stats = department.stats;
+  const riskCounts = { high: 0, warn: 0, watch: 0, stable: 0 };
+  let sofaIncomplete = 0;
+  for (const item of overview.items) {
+    riskCounts[item.snapshot.risk] += 1;
+    if (!item.snapshot.sofa.complete) sofaIncomplete += 1;
+  }
+  const pendingByLevel = alerts
+    .filter((a) => a.status === "pending")
+    .reduce<Record<string, number>>((acc, a) => {
+      acc[a.level] = (acc[a.level] ?? 0) + 1;
+      return acc;
+    }, {});
+  const trend = department.qualityTrend;
+  const trendLines = trend.slice(-3).map((point) =>
+    `${point.label}：${point.rate === null
+      ? "完成率暂不展示（严格口径分项不足或未接通）"
+      : `完成率 ${fmt(point.rate, 1)}%`}`
+    + `${point.denominator !== null ? `，分母 ${point.denominator}` : ""}`
+    + `${point.completed !== null ? `，完成 ${point.completed}` : ""}`);
+  const missing = unique([
+    ...(stats.admissionsToday === null
+      ? ["收治/转入/转出/出院流量未接通（ADT 未接入）"] : []),
+    ...(stats.losMissing > 0 ? [`住院天数缺失 ${stats.losMissing} 人`] : []),
+    ...(stats.unknownGroupPatients > 0
+      ? [`医疗组未知 ${stats.unknownGroupPatients} 人`] : []),
+    ...(sofaIncomplete > 0 ? [`SOFA 不完整 ${sofaIncomplete} 人`] : []),
+    ...(reportType === "weekly" && !demo
+      ? ["无真实周流量数据，周报以当前截面与质控趋势汇总，数据窗受限"] : []),
+    ...stats.operations
+      .filter((o) => o.count === null).map((o) => `${o.label}数据未接入`),
+  ]);
+  const title = reportType === "weekly" ? "科室周报" : "科室日报";
+  const factLines = [
+    `${title}汇总（${demo ? "DEMO 演示数据" : "真实截面聚合"}）：`
+      + `总床位 ${stats.totalBeds}，在科 ${stats.occupied} 人，空床 ${stats.emptyBeds}，`
+      + `床位使用率 ${stats.usageRate === null ? "未知" : `${stats.usageRate}%`}。`,
+    stats.admissionsToday === null
+      ? `流量：${stats.flowNote}。`
+      : `流量（${demo ? "DEMO 派生" : "系统统计"}）：今日收治 ${stats.admissionsToday}，`
+        + `转入 ${stats.transfersIn}，转出 ${stats.transfersOut}，出院 ${stats.dischargesToday}。`
+        + `${demo ? stats.flowNote + "。" : ""}`,
+    reportType === "weekly" && !demo
+      ? "周报说明：无真实周流量数据，不编造周收治/出院数；以下为当前截面与质控趋势汇总，数据窗受限。"
+      : reportType === "weekly"
+        ? "周报说明：演示模式无真实周流量事件，流量为 DEMO 派生口径，非运营数据。"
+        : "",
+    `风险分布：高风险 ${riskCounts.high} 人，警告 ${riskCounts.warn} 人，`
+      + `关注 ${riskCounts.watch} 人，稳定 ${riskCounts.stable} 人；`
+      + `脓毒症筛查触发 ${stats.sepsisCount} 人，SOFA 不完整 ${sofaIncomplete} 人。`,
+    `平均住院日 ${stats.avgLosDays === null ? "未知" : `${fmt(stats.avgLosDays, 1)} 天`}`
+      + `（缺失 ${stats.losMissing} 人不计入）。`,
+    `预警：待处理 ${stats.pendingAlerts} 条`
+      + `（高风险 ${pendingByLevel.high ?? 0}，警告 ${pendingByLevel.warn ?? 0}，`
+      + `关注 ${pendingByLevel.watch ?? 0}，稳定 ${pendingByLevel.stable ?? 0}）；`
+      + `全部预警按状态：${Object.entries(stats.alertsByStatus)
+        .map(([k, v]) => `${{ pending: "未处理", acknowledged: "已确认", ignored: "已忽略", resolved: "已处置" }[k as Alert["status"]] ?? k} ${v}`)
+        .join("，") || "无"}。`,
+    `当前治疗：${stats.operations.map((o) =>
+      `${o.label} ${o.count === null ? "未知（未接入）" : `${o.count} 人`}（${o.note}）`).join("；")}。`,
+    ...(stats.groups.length
+      ? [`医疗组：在科人数/高风险/脓毒症筛查/待处理预警——${stats.groups.map((g) =>
+          `${g.group} ${g.patients}/${g.highRisk}/${g.sepsis}/${g.pendingAlerts}`).join("；")}。`]
+      : []),
+    `质控：${stats.qualityNote}`,
+    ...(trendLines.length
+      ? [`质控趋势（${department.qualityTrendLabel}）：${trendLines.join("；")}。`]
+      : [`质控趋势无数据（${department.qualityTrendLabel}）。`]),
+    ...(missing.length ? [`缺失与限制：${missing.join("；")}。`] : []),
+  ].filter(Boolean);
+  return {
+    factsText: factLines.join("\n"),
+    templateDraft: [`【${title}草稿】`, ...factLines, REVIEW_LINE].join("\n"),
+    citations: unique([
+      demo ? "演示种子聚合（DEMO）" : "真实截面聚合（适配层）",
+      "ICU-05 严格口径（pending_review 不进分母）",
+      department.qualityTrendLabel,
+    ]),
+    missing,
+    intent: null,
+    rows: null,
+    instruction: `把事实整理成${title}草稿，分段写床位与流量、风险与预警、`
+      + "医疗组、质控趋势、缺失与限制；只用聚合数字，不要编号列表，"
+      + "不要出现患者姓名床号；流量未接通或周数据受限必须明说。",
+    forbiddenStrings: [],
+  };
+}
+
+// ---------------------------------------------------------------- 质控归因
+
+function qualityFacts(summary: QualitySummary): {
+  lines: string[]; missing: string[];
+} {
+  const trendWithRate = summary.trend.filter((p) => p.rate !== null);
+  const first = trendWithRate[0];
+  const last = trendWithRate[trendWithRate.length - 1];
+  const bundleSorted = [...summary.bundleItems].sort((a, b) => {
+    const ratio = (x: typeof a) =>
+      x.completed !== null && x.applicable ? x.completed / x.applicable : 2;
+    return ratio(a) - ratio(b);
+  });
+  const lowItems = bundleSorted.filter((item) =>
+    item.completed !== null && item.applicable !== null && item.applicable > 0
+    && item.completed < item.applicable);
+  const missing = unique([
+    ...summary.missingFields,
+    ...(summary.rate === null
+      ? ["完成率不可评估或被抑制，不可归因完成率变化"] : []),
+    ...(summary.pendingReview === null ? ["待复核数未返回"] : []),
+    ...(summary.notEvaluable === null ? ["不可评估数未返回"] : []),
+    ...(summary.missingData === null ? ["数据缺失数未返回"] : []),
+  ]);
+  const count = (label: string, value: number | null) =>
+    `${label} ${value === null ? "未返回" : value}`;
+  const lines = [
+    `ICU-05 质控汇总（${summary.source === "demo" ? "DEMO 派生，非正式统计" : "规则源正式统计"}），`
+      + `周期 ${summary.periodLabel}，规则版本 ${summary.ruleVersion ?? "未知"}。`,
+    `严格口径：pending_review 不进正式分母、单独统计。${summary.denominatorBasis}。`,
+    `${count("正式分母", summary.denominator)}，${count("完成", summary.completed)}，`
+      + `${count("未完成", summary.incomplete)}，完成率 `
+      + `${summary.rate === null ? "暂不展示/不可评估" : `${fmt(summary.rate, 1)}%`}。${summary.rateNote}。`,
+    first && last && first !== last
+      ? `趋势对比：${first.label} 完成率 ${fmt(first.rate!, 1)}% → ${last.label} `
+        + `${fmt(last.rate!, 1)}%（变化 ${fmt(last.rate! - first.rate!, 1)} 个百分点）。`
+      : summary.rate === null
+        ? "趋势归因限制：完成率被抑制或不可评估，不可归因完成率升降，只分析分项与计数。"
+        : "趋势对比数据不足（可展示完成率的周期不足），不编造趋势归因。",
+    ...(summary.trend.length
+      ? [`趋势计数：${summary.trend.slice(-6).map((p) =>
+          `${p.label} 分母 ${p.denominator ?? "未返回"} 完成 ${p.completed ?? "未返回"}`
+          + ` 完成率 ${p.rate === null ? "暂不展示" : `${fmt(p.rate, 1)}%`}`).join("；")}。`]
+      : ["趋势数据未返回。"]),
+    lowItems.length
+      ? `Bundle 分项完成较低项：${lowItems.map((item) =>
+          `${item.label} 完成 ${item.completed}/${item.applicable}`
+          + `（${fmt((item.completed! / item.applicable!) * 100, 1)}%）`).join("；")}。`
+      : summary.bundleItems.length
+        ? "Bundle 分项均已完成或无可评估分项。"
+        : "Bundle 分项未返回，无法定位低完成项。",
+    `${count("待复核 pending_review（不进分母）", summary.pendingReview)}，`
+      + `${count("不可评估", summary.notEvaluable)}，`
+      + `${count("数据缺失", summary.missingData)}，`
+      + `${count("完成状态未知", summary.unknownCompletion)}，`
+      + `${count("不纳入", summary.excluded)}。`,
+    ...(summary.groups.length
+      ? [`医疗组聚合（分母/完成/待复核）：${summary.groups.map((g) =>
+          `${g.group} ${g.denominator ?? "未返回"}/${g.completed ?? "未返回"}/${g.pendingReview ?? "未返回"}`).join("；")}。`]
+      : []),
+    ...(summary.dataQualityIssues.length
+      ? [`源表数据质量问题：${summary.dataQualityIssues.join("；")}。`] : []),
+    `问题条目共 ${summary.issues.length} 条（明细含患者标识，不在此展开）。`,
+    ...(missing.length ? [`缺失与限制：${missing.join("；")}。`] : []),
+  ];
+  return { lines, missing };
+}
+
+async function assembleQualityAttribution(
+  req: AiFeatureRequest,
+  deps: { loadQualityFn: (period?: string) => Promise<QualityLoadResult> },
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const result = await deps.loadQualityFn(req.period ?? undefined);
+  if (!result.summary) {
+    throw new AiFeatureError(
+      result.unavailableReason ?? "质控规则源未接通",
+      result.unavailableStatus ?? 503,
+      "quality_unavailable",
+    );
+  }
+  const { lines, missing } = qualityFacts(result.summary);
+  return {
+    factsText: lines.join("\n"),
+    templateDraft: [
+      "【ICU-05 质控归因草稿】",
+      ...lines,
+      "归因提示（待人工核实，非因果结论）：优先核查 Bundle 低完成分项、"
+        + "待复核积压与数据缺失对分母区隔的影响；完成率被抑制时只看分项计数。",
+      REVIEW_LINE,
+    ].join("\n"),
+    citations: unique([
+      result.summary.source === "demo"
+        ? "演示质控派生（DEMO，非正式统计）" : "icu-quality-dashboard 规则源",
+      "严格口径：pending_review 不进正式分母、单独统计",
+      `规则版本 ${result.summary.ruleVersion ?? "未知"}`,
+    ]),
+    missing,
+    intent: null,
+    rows: null,
+    instruction: "把事实整理成质控归因草稿，分段写完成率与趋势、Bundle "
+      + "低完成分项、待复核/不可评估/缺失、可能相关因素（待人工核实）；"
+      + "完成率被抑制时明说不可归因完成率、只分析分项；不要编号列表，"
+      + "不要出现患者姓名床号。",
+    forbiddenStrings: [],
+  };
+}
+
+// ---------------------------------------------------------------- 自然语言查询
+
+export const NL_INTENT_DEFS: { code: string; label: string }[] = [
+  { code: "sofa_increased", label: "SOFA 较基线升高" },
+  { code: "bundle_incomplete", label: "Bundle 未完成" },
+  { code: "high_risk", label: "高风险患者" },
+  { code: "pending_alerts", label: "待处理预警" },
+  { code: "sepsis_triggered", label: "脓毒症筛查触发" },
+  { code: "sofa_above", label: "SOFA 达到阈值" },
+  { code: "lactate_above", label: "乳酸达到阈值" },
+  { code: "quality_rate", label: "ICU-05 质控完成率" },
+];
+
+const NL_SUPPORTED_TEXT =
+  "支持的查询：今天谁 SOFA 涨了、Bundle 未完成有哪些、高风险有哪些、"
+  + "待处理预警、脓毒症筛查触发、SOFA≥某分、乳酸>某值、质控完成率。";
+
+const WRITE_PATTERN =
+  /删除|删掉|修改|改成|更新|新增|添加|下医嘱|开医嘱|医嘱|处置掉|忽略预警|(?<!待)确认预警|(?<!待)签收|标记为|设置为|调整剂量|停药|给药|发药|写入|保存到|导出全部|清空/;
+
+export function isWriteQuestion(question: string): boolean {
+  return WRITE_PATTERN.test(question);
+}
+
+interface ParsedIntent {
+  code: string;
+  params: { threshold?: number; op?: ">=" | ">" };
+}
+
+function intentLabel(parsed: ParsedIntent): string {
+  const def = NL_INTENT_DEFS.find((d) => d.code === parsed.code);
+  const base = def?.label ?? parsed.code;
+  if (parsed.params.threshold !== undefined) {
+    const unit = parsed.code === "lactate_above" ? " mmol/L" : " 分";
+    return `${base}（${parsed.params.op ?? ">="} ${parsed.params.threshold}${unit}）`;
+  }
+  return base;
+}
+
+function thresholdFrom(
+  question: string, keyword: RegExp,
+): { threshold: number; op: ">=" | ">" } | null {
+  const match = question.match(keyword);
+  if (!match) return null;
+  const rest = question.slice((match.index ?? 0) + match[0].length)
+    .replace(/\s+/g, "");
+  const num = rest.match(/(>=|≥|>|大于等于|不低于|至少|超过|大于|高于)?(\d+(?:\.\d+)?)(分|mmol\/l)?/i);
+  if (!num) return null;
+  const threshold = Number(num[2] ?? num[1]);
+  if (!Number.isFinite(threshold)) return null;
+  const opText = num[1] ?? "";
+  const op = /^(>|超过|大于|高于)$/.test(opText.trim()) ? ">" : ">=";
+  return { threshold, op };
+}
+
+/** 规则解析意图（白名单）；无法识别返回 null，写操作由调用方先行拒绝 */
+export function parseNlIntentByRules(question: string): ParsedIntent | null {
+  const q = question.trim();
+  if (/bundle/i.test(q) && /未完成|没完成|未达标| incomplete/i.test(q)) {
+    return { code: "bundle_incomplete", params: {} };
+  }
+  if (/质控|完成率|icu-?05/i.test(q)) return { code: "quality_rate", params: {} };
+  if (/待处理|未处理|待签收/.test(q) && /预警|报警/.test(q)) {
+    return { code: "pending_alerts", params: {} };
+  }
+  if (/脓毒症/.test(q) && /触发|阳性|筛查/.test(q)) {
+    return { code: "sepsis_triggered", params: {} };
+  }
+  if (/高风险|风险高|最危险|危重/.test(q)) return { code: "high_risk", params: {} };
+  if (/sofa/i.test(q) && /涨|升|增加|变差|恶化|↑/.test(q)) {
+    return { code: "sofa_increased", params: {} };
+  }
+  if (/乳酸|lactate/i.test(q)) {
+    const found = thresholdFrom(q, /乳酸|lactate/i);
+    if (found && found.threshold >= 0.5 && found.threshold <= 20) {
+      return { code: "lactate_above", params: found };
+    }
+    if (/高|升高|异常/.test(q)) {
+      // 阈值取既有乳酸参考上限 2 mmol/L（lib/types.ts METRICS），明示口径
+      return { code: "lactate_above", params: { threshold: 2, op: ">" } };
+    }
+    return null;
+  }
+  if (/sofa/i.test(q)) {
+    const found = thresholdFrom(q, /sofa/i);
+    if (found && Number.isInteger(found.threshold)
+      && found.threshold >= 0 && found.threshold <= 24) {
+      return { code: "sofa_above", params: found };
+    }
+    return null;
+  }
+  if (/预警|报警/.test(q)) return { code: "pending_alerts", params: {} };
+  return null;
+}
+
+/** 校验模型分类 JSON：只认白名单意图与有界阈值，其余一律拒绝 */
+export function validateClassifiedIntent(raw: unknown): ParsedIntent | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const code = typeof record.code === "string" ? record.code : "";
+  if (!NL_INTENT_DEFS.some((d) => d.code === code)) return null;
+  const paramsRaw = record.params && typeof record.params === "object"
+    && !Array.isArray(record.params)
+    ? record.params as Record<string, unknown> : {};
+  if (code === "sofa_above" || code === "lactate_above") {
+    const threshold = Number(paramsRaw.threshold);
+    const op = paramsRaw.op === ">" ? ">" : ">=";
+    if (code === "sofa_above"
+      && (!Number.isInteger(threshold) || threshold < 0 || threshold > 24)) {
+      return null;
+    }
+    if (code === "lactate_above"
+      && (!Number.isFinite(threshold) || threshold < 0.5 || threshold > 20)) {
+      return null;
+    }
+    return { code, params: { threshold, op } };
+  }
+  return { code, params: {} };
+}
+
+async function classifyWithLlm(
+  llm: LlmChatClient, question: string,
+): Promise<ParsedIntent | null> {
+  const result = await llm.chat([
+    {
+      role: "system",
+      content: "你是查询意图分类器。只输出严格 JSON，不要解释。"
+        + `意图白名单：${NL_INTENT_DEFS.map((d) => d.code).join("、")}。`
+        + "sofa_above/lactate_above 须带 params.threshold（SOFA 为 0-24 整数，"
+        + "乳酸为 0.5-20）与 params.op（\">=\" 或 \">\"）。"
+        + "无法归入白名单时输出 {\"code\":null}。",
+    },
+    { role: "user", content: question },
+  ], { temperature: 0, maxTokens: 200 });
+  const text = result.content.trim()
+    .replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try {
+    return validateClassifiedIntent(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+const ROW_CAP = 100;
+
+async function executeNlIntent(
+  parsed: ParsedIntent,
+  deps: {
+    adapter: Required<Pick<AiFeatureDeps, "adapter">>["adapter"];
+    loadQualityFn: (period?: string) => Promise<QualityLoadResult>;
+  },
+  period?: string | null,
+): Promise<{ rows: AiFeatureRow[]; total: number; notes: string[]; missing: string[] }> {
+  const label = intentLabel(parsed);
+  if (parsed.code === "bundle_incomplete" || parsed.code === "quality_rate") {
+    const result = await deps.loadQualityFn(period ?? undefined);
+    if (!result.summary) {
+      throw new AiFeatureError(
+        result.unavailableReason ?? "质控规则源未接通",
+        result.unavailableStatus ?? 503,
+        "quality_unavailable",
+      );
+    }
+    const summary = result.summary;
+    if (parsed.code === "quality_rate") {
+      const rows = summary.bundleItems.map((item) => ({
+        bed: null,
+        name: item.label,
+        detail: item.completed === null || item.applicable === null
+          ? "完成数/适用数未返回"
+          : `完成 ${item.completed}/${item.applicable}`,
+      }));
+      return {
+        rows: rows.slice(0, ROW_CAP),
+        total: rows.length,
+        notes: [
+          summary.rate === null
+            ? `ICU-05 完成率暂不展示/不可评估。${summary.rateNote}`
+            : `ICU-05 完成率 ${fmt(summary.rate, 1)}%（严格口径，pending_review 不进分母）。`,
+          `正式分母 ${summary.denominator ?? "未返回"}，完成 ${summary.completed ?? "未返回"}，`
+            + `待复核 ${summary.pendingReview ?? "未返回"}（单独统计）。`,
+        ],
+        missing: summary.missingFields,
+      };
+    }
+    const incomplete = summary.patients.filter((p) =>
+      p.candidateStatus === "confirmed"
+      && ((p.completedItems !== null && p.totalItems !== null
+        && p.completedItems < p.totalItems)
+        || /未完成/.test(p.bundleSummary)));
+    const rows = incomplete.map((p) => ({
+      bed: p.bed,
+      name: p.name,
+      detail: `${p.bundleSummary}${p.issue ? `；${p.issue}` : ""}`,
+    }));
+    return {
+      rows: rows.slice(0, ROW_CAP),
+      total: rows.length,
+      notes: [
+        `已确认纳入且 Bundle 未完成 ${rows.length} 人；`
+          + `待复核 ${summary.pendingReview ?? "未返回"} 人不进正式分母、未计入未完成。`,
+      ],
+      missing: summary.missingFields,
+    };
+  }
+
+  const overview: Overview = await deps.adapter.getOverview();
+  const items = overview.items;
+  const rowOf = (
+    item: Overview["items"][number], detail: string,
+  ): AiFeatureRow => ({ bed: item.stay.bed, name: item.patient.name, detail });
+  const sofaText = (item: Overview["items"][number]) =>
+    `SOFA ${item.snapshot.sofa.complete ? item.snapshot.sofa.total : `≥${item.snapshot.sofa.total}（不完整）`}`;
+  let rows: AiFeatureRow[] = [];
+  const notes: string[] = [];
+  const missing: string[] = [];
+
+  switch (parsed.code) {
+    case "sofa_increased": {
+      const comparable = items.filter((i) => i.snapshot.baselineSofa !== null);
+      rows = comparable
+        .filter((i) => i.snapshot.sofa.total > (i.snapshot.baselineSofa ?? 0))
+        .sort((a, b) =>
+          (b.snapshot.sofa.total - (b.snapshot.baselineSofa ?? 0))
+          - (a.snapshot.sofa.total - (a.snapshot.baselineSofa ?? 0)))
+        .map((i) => rowOf(i,
+          `SOFA 基线 ${i.snapshot.baselineSofa} → 当前 ${i.snapshot.sofa.total}`
+          + `（Δ+${i.snapshot.sofa.total - (i.snapshot.baselineSofa ?? 0)}）`
+          + `${i.snapshot.baselineComplete ? "" : "，基线不完整"}`));
+      const noBaseline = items.length - comparable.length;
+      if (noBaseline > 0) {
+        missing.push(`${noBaseline} 人无 SOFA 基线，无法对比升高`);
+        notes.push(`${noBaseline} 人无基线未计入（缺失不等于未升高）。`);
+      }
+      break;
+    }
+    case "high_risk":
+      rows = items.filter((i) => i.snapshot.risk === "high")
+        .map((i) => rowOf(i,
+          `${sofaText(i)}，脓毒症筛查${i.snapshot.sepsis.triggered ? "已触发" : "未触发"}，`
+          + `待处理预警 ${i.pendingAlertCount} 条`));
+      notes.push(`警告等级另有 ${items.filter((i) => i.snapshot.risk === "warn").length} 人，未计入高风险。`);
+      break;
+    case "sepsis_triggered":
+      rows = items.filter((i) => i.snapshot.sepsis.triggered)
+        .map((i) => rowOf(i,
+          `${sofaText(i)}，${i.snapshot.sepsis.reasons.join("；")}`));
+      notes.push("规则筛查触发非诊断，须床旁复核。");
+      break;
+    case "sofa_above": {
+      const { threshold = 0, op = ">=" } = parsed.params;
+      rows = items
+        .filter((i) => op === ">"
+          ? i.snapshot.sofa.total > threshold
+          : i.snapshot.sofa.total >= threshold)
+        .sort((a, b) => b.snapshot.sofa.total - a.snapshot.sofa.total)
+        .map((i) => rowOf(i,
+          `${sofaText(i)} / 24，风险${RISK_LABEL[i.snapshot.risk]}`));
+      const incomplete = items.filter((i) => !i.snapshot.sofa.complete).length;
+      if (incomplete > 0) {
+        notes.push(`${incomplete} 人 SOFA 不完整，总分为下限，可能低估。`);
+      }
+      break;
+    }
+    case "lactate_above": {
+      const { threshold = 2, op = ">" } = parsed.params;
+      rows = items
+        .filter((i) => {
+          const value = i.snapshot.latest.lactate;
+          return value !== null && value !== undefined
+            && (op === ">" ? value > threshold : value >= threshold);
+        })
+        .sort((a, b) =>
+          (b.snapshot.latest.lactate ?? 0) - (a.snapshot.latest.lactate ?? 0))
+        .map((i) => rowOf(i,
+          `乳酸 ${i.snapshot.latest.lactate!.toFixed(1)} mmol/L，${sofaText(i)}`));
+      const noLactate = items.filter(
+        (i) => i.snapshot.latest.lactate === null
+          || i.snapshot.latest.lactate === undefined).length;
+      if (noLactate > 0) {
+        missing.push(`${noLactate} 人乳酸缺失或过期，未计入`);
+        notes.push(`${noLactate} 人乳酸缺失未计入（缺失不等于正常）。`);
+      }
+      break;
+    }
+    case "pending_alerts": {
+      const alerts = await deps.adapter.getAlerts({ status: "pending" });
+      const pending = alerts.filter((a) => a.status === "pending");
+      rows = pending.map((a) => ({
+        bed: a.bed,
+        name: a.patientName,
+        detail: `${a.title}（${RISK_LABEL[a.level]}，触发 ${humanTime(a.time)}）：${a.evidence.reason}`,
+      }));
+      break;
+    }
+    default:
+      throw new AiFeatureError(`不支持的查询意图：${label}`, 400, "bad_request");
+  }
+  return { rows: rows.slice(0, ROW_CAP), total: rows.length, notes, missing };
+}
+
+async function assembleNlQuery(
+  req: AiFeatureRequest,
+  deps: {
+    adapter: Required<Pick<AiFeatureDeps, "adapter">>["adapter"];
+    loadQualityFn: (period?: string) => Promise<QualityLoadResult>;
+  },
+  llm: LlmChatClient | null,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const question = (req.question ?? "").trim();
+  if (!question) {
+    throw new AiFeatureError("nl-query 须提供 question", 400, "bad_request");
+  }
+  if (isWriteQuestion(question)) {
+    const draft = "该问题属于写操作，已拒绝：自然语言查询只查不改，"
+      + "不能删除、修改数据或下医嘱。处置请在预警中心/宿主系统按权限操作。\n"
+      + NL_SUPPORTED_TEXT;
+    return {
+      factsText: draft,
+      templateDraft: draft,
+      citations: ["只读查询白名单（服务端确定性执行）"],
+      missing: [],
+      intent: { code: "write_refused", label: "写操作已拒绝（只查不改）", params: {} },
+      rows: null,
+      instruction: "",
+      forbiddenStrings: [],
+      deterministic: true,
+    };
+  }
+  // 规则优先（确定性、问题原文不出本机）；规则不识再让模型分类并白名单校验
+  let parsed = parseNlIntentByRules(question);
+  if (!parsed && llm) {
+    try {
+      parsed = await classifyWithLlm(llm, question);
+    } catch {
+      parsed = null; // 分类失败按未识别处理，不编造查询
+    }
+  }
+  if (!parsed) {
+    const draft = `未识别该查询，未执行任何检索。${NL_SUPPORTED_TEXT}`;
+    return {
+      factsText: draft,
+      templateDraft: draft,
+      citations: ["只读查询白名单（服务端确定性执行）"],
+      missing: [],
+      intent: null,
+      rows: null,
+      instruction: "",
+      forbiddenStrings: [],
+    };
+  }
+  const executed = await executeNlIntent(parsed, deps, req.period);
+  const label = intentLabel(parsed);
+  const listLines = executed.rows.slice(0, 20).map((row) =>
+    `${row.bed ?? "床位未知"} ${row.name ?? "姓名未知"}：${row.detail}`);
+  const templateDraft = [
+    `【查询结果】${label}：共 ${executed.total} 条。`,
+    ...(listLines.length ? listLines : ["无符合条件的结果（缺失项见下，不等于全部正常）。"]),
+    ...(executed.total > listLines.length
+      ? [`其余 ${executed.total - listLines.length} 条见结果列表。`] : []),
+    ...executed.notes,
+    REVIEW_LINE,
+  ].join("\n");
+  // 润色事实只含聚合计数与口径，rows（床号/姓名/明细）不喂模型
+  const factsText = [
+    `查询意图：${label}。`,
+    `结果总数 ${executed.total} 条。`,
+    ...executed.notes,
+    ...(executed.missing.length ? [`缺失项：${executed.missing.join("；")}。`] : []),
+  ].join("\n");
+  return {
+    factsText,
+    templateDraft,
+    citations: unique([
+      demo ? "演示种子数据（DEMO）" : "真实适配层数据",
+      "服务端确定性查询（白名单意图）",
+    ]),
+    missing: executed.missing,
+    intent: { code: parsed.code, label, params: { ...parsed.params } },
+    rows: executed.rows,
+    instruction: "把查询聚合事实整理成一句到三句的结果摘要，说明总数与口径限制；"
+      + "不要列举患者，不要编号列表，不要出现床号姓名。",
+    forbiddenStrings: unique(executed.rows.flatMap((r) => [r.name ?? "", r.bed ?? ""])),
+  };
+}
+
+// ---------------------------------------------------------------- 编排
+
+/**
+ * 运行一项 AI 功能：组装事实 → LLM 整理（校验）或模板。
+ * 真实模式 LLM 未开通抛 503 ai_unconfigured；DEMO 未开通走模板并标识；
+ * LLM 失败/超时/校验未通过回退模板并写 fallbackReason。
+ */
+export async function runAiFeature(
+  req: AiFeatureRequest, deps: AiFeatureDeps = {},
+): Promise<AiFeatureResult> {
+  const mode = deps.dataModeOverride ?? dataMode();
+  if (mode === "invalid") {
+    throw new DatasourceUnavailableError(datasourceStatus());
+  }
+  const demo = mode === "demo";
+  const adapter = deps.adapter ?? getAdapter();
+  const loadQualityFn = deps.loadQualityFn ?? loadQuality;
+  const loadDepartmentFn = deps.loadDepartmentFn ?? loadDepartment;
+  const llm = deps.llm !== undefined ? deps.llm : getLlmProvider();
+
+  let assembled: AssembledFacts;
+  switch (req.feature) {
+    case "patient-summary":
+      assembled = await assemblePatientSummary(req, { adapter }, demo);
+      break;
+    case "alert-explain":
+      assembled = await assembleAlertExplain(req, { adapter }, demo);
+      break;
+    case "dept-report":
+      assembled = await assembleDeptReport(
+        req, { adapter, loadDepartmentFn }, demo);
+      break;
+    case "nl-query":
+      assembled = await assembleNlQuery(
+        req, { adapter, loadQualityFn }, llm, demo);
+      break;
+    case "quality-attribution":
+      assembled = await assembleQualityAttribution(req, { loadQualityFn }, demo);
+      break;
+    default:
+      throw new AiFeatureError("feature 不合法", 400, "bad_request");
+  }
+
+  const base = {
+    feature: req.feature,
+    citations: assembled.citations,
+    missing: assembled.missing,
+    requiresReview: true as const,
+    demo,
+    intent: assembled.intent,
+    rows: assembled.rows,
+  };
+  const templateResult = (fallbackReason: string | null): AiFeatureResult => ({
+    ...base,
+    mode: "template",
+    model: null,
+    label: demo
+      ? "模板生成草稿（DEMO）·待人工审核"
+      : "模板生成草稿·待人工审核",
+    draft: assembled.templateDraft,
+    fallbackReason,
+  });
+
+  if (assembled.deterministic) return templateResult(null);
+
+  if (!llm) {
+    if (!demo) {
+      const resolution = deps.llm === undefined
+        ? resolveLlmConfig({
+            AI_ENABLED: process.env.AI_ENABLED,
+            AI_BASE_URL: process.env.AI_BASE_URL,
+            AI_MODEL: process.env.AI_MODEL,
+            AI_API_KEY: process.env.AI_API_KEY,
+            AI_TIMEOUT_MS: process.env.AI_TIMEOUT_MS,
+            AI_ALLOW_EXTERNAL_ENDPOINT: process.env.AI_ALLOW_EXTERNAL_ENDPOINT,
+          })
+        : null;
+      const detail = resolution?.state === "unconfigured"
+        ? resolution.detail
+        : "AI 未开通（AI_ENABLED/AI_BASE_URL/AI_MODEL/AI_API_KEY 未配置）";
+      throw new AiFeatureError(
+        `${detail}，真实模式不生成模板冒充 AI 结果`, 503, "ai_unconfigured");
+    }
+    const resolution = deps.llm === undefined
+      ? resolveLlmConfig({
+          AI_ENABLED: process.env.AI_ENABLED,
+          AI_BASE_URL: process.env.AI_BASE_URL,
+          AI_MODEL: process.env.AI_MODEL,
+          AI_API_KEY: process.env.AI_API_KEY,
+          AI_TIMEOUT_MS: process.env.AI_TIMEOUT_MS,
+          AI_ALLOW_EXTERNAL_ENDPOINT: process.env.AI_ALLOW_EXTERNAL_ENDPOINT,
+        })
+      : null;
+    return templateResult(resolution?.state === "unconfigured"
+      ? `${resolution.detail}；DEMO 模式已回退模板生成`
+      : "AI 未开通，DEMO 模式使用模板生成");
+  }
+
+  try {
+    const result = await llm.chat([
+      { role: "system", content: AI_SYSTEM_PROMPT },
+      {
+        role: "user",
+        content: `${assembled.instruction}\n`
+          + "只能使用下列事实中的数字，不得补充事实外数字；"
+          + "不要使用编号列表。\n【事实】\n"
+          + assembled.factsText,
+      },
+    ]);
+    const validation = validateLlmDraft(
+      result.content, assembled.factsText, assembled.forbiddenStrings);
+    if (!validation.ok) {
+      return templateResult(`${validation.reason}，已回退模板生成`);
+    }
+    return {
+      ...base,
+      mode: "llm",
+      model: result.model,
+      label: `AI生成草稿（模型 ${result.model}）·待人工审核`
+        + (demo ? "·DEMO数据" : ""),
+      draft: result.content,
+      fallbackReason: null,
+    };
+  } catch (error) {
+    const reason = error instanceof AiTimeoutError
+      ? "AI 调用超时"
+      : error instanceof AiProviderError
+        ? `AI 调用失败（${error.message}）`
+        : "AI 调用失败";
+    return templateResult(`${reason}，已回退模板生成`);
+  }
+}

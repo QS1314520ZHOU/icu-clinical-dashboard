@@ -31,6 +31,34 @@
 标明、来源与人工审核、不自动医嘱）与风险模型状态（未启用/无法评估/
 正常、规则与 ML 分开）`tests/realtime-ai.test.ts`。
 
+### AI 五项功能后端（本轮新增，前端入口并行开发）
+
+`POST /api/ai/features` 五项：`patient-summary`（诊断/年龄性别/SOFA
+子分/24h 趋势/脓毒症筛查/预警/缺失）、`alert-explain`（触发依据 +
+按类型核查清单，不给处置医嘱）、`dept-report`（daily/weekly 聚合，
+周报无真实周流量明说数据窗限制）、`nl-query`（意图白名单：
+sofa_increased/bundle_incomplete/high_risk/pending_alerts/
+sepsis_triggered/sofa_above/lactate_above/quality_rate，服务端确定性
+执行、rows 返回床号姓名、写操作拒绝只查不改）、`quality-attribution`
+（严格分母不变，rate 抑制时不可归因完成率、只分析分项，
+pending_review/不可评估/缺失单列）。证据：`lib/ai-features.ts`、
+`app/api/ai/features/route.ts`、`tests/ai-features.test.ts`。
+
+口径：事实服务端组装不信前端 context；喂模型只喂脱敏必要字段
+（无姓名/住院号/诊疗号/电话/身份证/床号，科室质控只喂聚合，
+NL rows 不喂模型）；模型输出数字必须能在事实中找到（归一化
+逗号/百分号/小数），编造数字/用药剂量指令/确诊表述校验失败回退
+模板并写 `fallbackReason`，调用失败/超时同样回退；DEMO 未配置
+LLM 用模板并标识（label 含模板生成/DEMO），真实模式未配置
+503 `ai_unconfigured` 不生成，质控源未接通 503 如实；全部草稿
+`requiresReview=true`。LLM 接入 `AI_ENABLED/AI_BASE_URL/AI_MODEL/
+AI_API_KEY`（OpenAI 兼容、默认关、key 只走环境变量、公网地址
+默认拒绝须院方批准 + `AI_ALLOW_EXTERNAL_ENDPOINT=true`），
+优先于旧 `AGENT_*` 路径（保留兼容）。授权：`agent:use` +
+聚合类患者限定拒绝 + 患者/预警 scope 与 stay 对应校验 +
+`quality-attribution` 额外 `quality:read`。真实 LLM 服务未联调，
+以 mock chat completions 契约测试验证。
+
 ## 二、已实现但缺测试（1）
 
 | 模块 | 缺口 |

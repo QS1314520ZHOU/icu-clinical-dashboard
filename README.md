@@ -42,7 +42,9 @@ DATA_MODE=demo npm run db:seed-demo -- --confirm-demo  # 显式写演示种子�
 | `CLINICAL_DEPT_CODE` | 科室编码（patient-card 模式必填） |
 | `CLINICAL_API_KIND=sepsis-java` | 首选：icu-sepsis-intelligence Java 后端 `/api/v1`；`patient-card` 走 patient_card 卡片接口（无时序）；`clinical` 为本系统数据集契约（默认） |
 | `CLINICAL_API_TIMEOUT_MS` | 后端请求超时，默认 8000 |
-| `AGENT_API_BASE_URL` / `AGENT_API_TOKEN` | 临床 AI Agent，未配置时禁用、不生成假结果 |
+| `AI_ENABLED` / `AI_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | AI LLM（OpenAI 兼容，默认关）：`AI_ENABLED=true` 后三项必填，缺项明确未开通；key 只走环境变量。公网 `AI_BASE_URL` 默认拒绝，须院方批准后设 `AI_ALLOW_EXTERNAL_ENDPOINT=true`，内网/回环放行 |
+| `AI_TIMEOUT_MS` | AI 调用超时，默认 30000 |
+| `AGENT_API_BASE_URL` / `AGENT_API_TOKEN` | 旧临床 AI Agent 路径（AI 未启用时兼容），未配置时禁用、不生成假结果 |
 | `MONGODB_URI` | MongoDB 连接串；必填才启用，不回显到日志/API |
 | `MONGODB_DB` | 可选，覆盖当前模式库名 |
 | `MONGODB_DEMO_DB` / `MONGODB_REAL_DB` | 可选，分别覆盖演示/真实库名；两者相同直接报配置错误 |
@@ -62,7 +64,9 @@ DATA_MODE=demo npm run db:seed-demo -- --confirm-demo  # 显式写演示种子�
 API：`/api/patients?asOf&page&size`、`/api/patients/[id]?asOf`、
 `.../observations?code&from&to&fromTime&toTime&granularity=hour|2h|6h`、
 `.../scores?asOf`、`/api/alerts?asOf&page&size`、`PATCH /api/alerts/[id]`、
-`/api/replay`、`/api/datasource`、`/api/agent`。真实模式全科快照用统一
+`/api/replay`、`/api/datasource`、`/api/agent`、`/api/ai/features`
+（AI 五项：患者摘要/预警解释/科室日报周报/自然语言查询/质控归因，
+草稿待人工审核，数字以系统事实为准、校验失败回退模板）。真实模式全科快照用统一
 绝对时间 `asOf` 截面（未传用当前时刻），演示回放保留相对小时。
 参数非法返回 400，鉴权失败/冲突透传后端 401/403/409，
 真实数据源不可用返回 503 且禁止回退演示数据。

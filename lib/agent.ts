@@ -17,7 +17,7 @@ export interface AgentClient {
 
 export class AgentNotConfiguredError extends Error {
   constructor() {
-    super("临床 AI Agent 未配置（AGENT_API_BASE_URL），不生成假结果");
+    super("AI 未开通（AI_ENABLED/AI_BASE_URL/AI_MODEL/AI_API_KEY 或旧 AGENT_API_BASE_URL 未配置），不生成假结果");
     this.name = "AgentNotConfiguredError";
   }
 }

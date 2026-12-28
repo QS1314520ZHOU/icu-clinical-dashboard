@@ -1,0 +1,209 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  AI_FEATURES, AiFeatureError, runAiFeature,
+  type AiFeature, type AiFeatureRequest,
+} from "@/lib/ai-features";
+import { getAdapter } from "@/lib/adapters";
+import { handleAdapterError, scopeGuard, writeGuard } from "@/lib/api-helpers";
+import { hasHostPermission } from "@/lib/host-bridge";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * POST /api/ai/features — AI 五项功能（患者摘要/预警解释/科室报告/
+ * 自然语言查询/质控归因）。契约：
+ * body {feature, patientId?, stayId?, alertId?, reportType?, question?, period?}
+ * 200 {feature, mode:"llm"|"template", model, label, draft, citations,
+ *      missing, requiresReview:true, demo, fallbackReason, intent, rows}
+ * 错误：400 参数、403 范围/权限、404 患者/预警不存在、
+ * 503 ai_unconfigured（真实模式 AI 未开通）/ quality_unavailable。
+ *
+ * 授权：宿主 agent:use（writeGuard）；聚合类（dept-report/
+ * quality-attribution/nl-query）患者限定授权拒绝（aggregate 口径）；
+ * patient-summary/alert-explain 做 scopeGuard + stay 对应校验
+ * （参照 /api/agent）；quality-attribution 额外要求 quality:read。
+ * 事实服务端组装，不接受前端 context。
+ */
+
+const ALLOWED_FIELDS = [
+  "feature", "patientId", "stayId", "alertId", "reportType", "question",
+  "period",
+] as const;
+
+const AGGREGATE_FEATURES: AiFeature[] = [
+  "dept-report", "quality-attribution", "nl-query",
+];
+
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const ALERT_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,160}$/;
+const PERIOD_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function badRequest(message: string) {
+  return NextResponse.json(
+    { error: message, code: "bad_request" }, { status: 400 });
+}
+
+function parseBody(body: unknown): AiFeatureRequest | NextResponse {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return badRequest("请求体必须是 JSON 对象");
+  }
+  const record = body as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!(ALLOWED_FIELDS as readonly string[]).includes(key)) {
+      return badRequest(`未知字段：${key}`);
+    }
+  }
+  const feature = record.feature;
+  if (typeof feature !== "string"
+    || !(AI_FEATURES as readonly string[]).includes(feature)) {
+    return badRequest(`feature 须为 ${AI_FEATURES.join(" / ")} 之一`);
+  }
+  const aiFeature = feature as AiFeature;
+  // 契约外未知字段已拒绝；契约内与本功能无关的字段只做格式校验后忽略，
+  // 范围判定不依赖它们（聚合/患者范围按宿主授权与功能类型判定）。
+  const idField = (
+    key: "patientId" | "stayId" | "alertId",
+    pattern: RegExp,
+  ): string | null | NextResponse => {
+    const value = record[key];
+    if (value === undefined || value === null) return null;
+    if (typeof value !== "string" || !pattern.test(value)) {
+      return badRequest(`${key} 格式不合法`);
+    }
+    return value;
+  };
+  const patientId = idField("patientId", ID_PATTERN);
+  if (patientId instanceof NextResponse) return patientId;
+  const stayId = idField("stayId", ID_PATTERN);
+  if (stayId instanceof NextResponse) return stayId;
+  const alertId = idField("alertId", ALERT_ID_PATTERN);
+  if (alertId instanceof NextResponse) return alertId;
+
+  let reportType: "daily" | "weekly" | null = null;
+  if (record.reportType !== undefined && record.reportType !== null) {
+    if (record.reportType !== "daily" && record.reportType !== "weekly") {
+      return badRequest("reportType 须为 daily 或 weekly");
+    }
+    reportType = record.reportType;
+  }
+  let question: string | null = null;
+  if (record.question !== undefined && record.question !== null) {
+    if (typeof record.question !== "string"
+      || !record.question.trim() || record.question.length > 500) {
+      return badRequest("question 必填且不超过 500 字");
+    }
+    question = record.question.trim();
+  }
+  let period: string | null = null;
+  if (record.period !== undefined && record.period !== null) {
+    if (typeof record.period !== "string"
+      || !PERIOD_PATTERN.test(record.period)) {
+      return badRequest("period 须为 YYYY-MM 格式");
+    }
+    const year = Number(record.period.slice(0, 4));
+    if (year < 2000 || year > 2100) return badRequest("period 年份不合法");
+    period = record.period;
+  }
+  if (aiFeature === "patient-summary" && !patientId) {
+    return badRequest("patient-summary 须提供 patientId");
+  }
+  if (aiFeature === "alert-explain" && !alertId) {
+    return badRequest("alert-explain 须提供 alertId");
+  }
+  if (aiFeature === "nl-query" && !question) {
+    return badRequest("nl-query 须提供 question");
+  }
+  return { feature: aiFeature, patientId, stayId, alertId, reportType, question, period };
+}
+
+export async function POST(request: NextRequest) {
+  const guard = await writeGuard(request, "agent:use");
+  if (guard instanceof NextResponse) return guard;
+  const context = guard.context;
+
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return badRequest("请求体不是合法 JSON");
+  }
+  const parsed = parseBody(rawBody);
+  if (parsed instanceof NextResponse) return parsed;
+
+  // 聚合类：患者限定授权不得读取科室聚合（aggregate 口径）
+  if (AGGREGATE_FEATURES.includes(parsed.feature) && context.patientId) {
+    return NextResponse.json(
+      {
+        error: "宿主授权仅限指定患者，不能读取科室聚合数据",
+        code: "host_patient_scope_denied",
+      },
+      { status: 403 },
+    );
+  }
+  if (parsed.feature === "quality-attribution"
+    && !hasHostPermission(context, "quality:read")) {
+    return NextResponse.json(
+      { error: "宿主未授予「quality:read」权限", code: "host_permission_denied" },
+      { status: 403 },
+    );
+  }
+
+  try {
+    if (parsed.feature === "patient-summary") {
+      const scope = scopeGuard(context, parsed.patientId!, parsed.stayId);
+      if (scope) return scope;
+      const verifiedStayId = context.stayId ?? parsed.stayId;
+      if (verifiedStayId) {
+        const detail = await getAdapter().getPatientDetail(
+          parsed.patientId!, { stayId: verifiedStayId });
+        if (!detail || detail.patient.id !== parsed.patientId
+          || detail.stay.id !== verifiedStayId) {
+          return NextResponse.json(
+            {
+              error: "无法确认患者与住院记录的对应关系，拒绝 AI 请求",
+              code: "host_stay_scope_denied",
+            },
+            { status: 403 },
+          );
+        }
+      }
+    }
+    if (parsed.feature === "alert-explain") {
+      const alerts = await getAdapter().getAlerts({});
+      const alert = alerts.find((a) => a.id === parsed.alertId);
+      if (!alert
+        || (parsed.patientId && alert.patientId !== parsed.patientId)
+        || (parsed.stayId && alert.stayId !== parsed.stayId)) {
+        return NextResponse.json(
+          { error: "预警不存在", code: "alert_not_found" }, { status: 404 });
+      }
+      const scope = scopeGuard(context, alert.patientId, alert.stayId);
+      if (scope) return scope;
+      const verifiedStayId = context.stayId ?? parsed.stayId;
+      if (verifiedStayId) {
+        const detail = await getAdapter().getPatientDetail(
+          alert.patientId, { stayId: verifiedStayId });
+        if (!detail || detail.patient.id !== alert.patientId
+          || detail.stay.id !== verifiedStayId) {
+          return NextResponse.json(
+            {
+              error: "无法确认患者与住院记录的对应关系，拒绝 AI 请求",
+              code: "host_stay_scope_denied",
+            },
+            { status: 403 },
+          );
+        }
+      }
+    }
+    const result = await runAiFeature(parsed);
+    return NextResponse.json(result);
+  } catch (error) {
+    if (error instanceof AiFeatureError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code },
+        { status: error.status },
+      );
+    }
+    return handleAdapterError(error);
+  }
+}
