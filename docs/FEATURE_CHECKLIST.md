@@ -31,9 +31,9 @@
 标明、来源与人工审核、不自动医嘱）与风险模型状态（未启用/无法评估/
 正常、规则与 ML 分开）`tests/realtime-ai.test.ts`。
 
-### AI 五项功能后端（本轮新增，前端入口并行开发）
+### AI 功能（十一项，AI 工作台 + 患者工作台 AI 页签）
 
-`POST /api/ai/features` 五项：`patient-summary`（诊断/年龄性别/SOFA
+`POST /api/ai/features` 十一项（新增交班草稿 `handover-draft`、查房要点 `rounds-points`、医嘱核查提示 `order-check`（只提示不下医嘱）、检验异常解读 `lab-interpretation`、转科/出院小结 `transfer-summary`、家属沟通要点 `family-communication`）：`patient-summary`（诊断/年龄性别/SOFA
 子分/24h 趋势/脓毒症筛查/预警/缺失）、`alert-explain`（触发依据 +
 按类型核查清单，不给处置医嘱）、`dept-report`（daily/weekly 聚合，
 周报无真实周流量明说数据窗限制）、`nl-query`（意图白名单：

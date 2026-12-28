@@ -28,6 +28,8 @@ import { METRICS, RISK_LABEL, type Alert, type MetricCode } from "./types";
 export const AI_FEATURES = [
   "patient-summary", "alert-explain", "dept-report", "nl-query",
   "quality-attribution",
+  "handover-draft", "rounds-points", "order-check",
+  "lab-interpretation", "transfer-summary", "family-communication",
 ] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
@@ -1103,6 +1105,291 @@ async function assembleNlQuery(
   };
 }
 
+// ---------------------------------------------------------------- 患者文书六项
+
+async function loadPatientDetail(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+): Promise<PatientDetail> {
+  if (!req.patientId) {
+    throw new AiFeatureError("须提供患者标识", 400, "bad_request");
+  }
+  const detail = await deps.adapter.getPatientDetail(
+    req.patientId, req.stayId ? { stayId: req.stayId } : undefined);
+  if (!detail || detail.patient.id !== req.patientId
+    || (req.stayId && detail.stay.id !== req.stayId)) {
+    throw new AiFeatureError("患者不存在或住院记录不对应", 404, "patient_not_found");
+  }
+  return detail;
+}
+
+interface PatientContext {
+  detail: PatientDetail;
+  header: string;
+  statusLine: string;
+  organLine: string;
+  trend: { lines: string[]; missing: string[] };
+  activeInterventions: string[];
+  pendingTitles: string[];
+  missing: string[];
+  forbiddenStrings: string[];
+  citations: string[];
+}
+
+function patientContext(detail: PatientDetail, demo: boolean): PatientContext {
+  const { patient, stay, snapshot } = detail;
+  const trend = trendLines(detail);
+  const pending = detail.alerts.filter((a) => a.status === "pending");
+  const missing = unique([
+    ...(patient.age === null ? ["年龄未知"] : []),
+    ...(patient.sex === "未知" ? ["性别未知"] : []),
+    ...(!patient.diagnosis ? ["记录诊断未知"] : []),
+    ...snapshot.sofa.missingOrgans.map((o) => `SOFA ${o}项缺失未计分`),
+    ...snapshot.sofa.partialOrgans.map((o) => `SOFA ${o}项不完整，得分为下限`),
+    ...snapshot.sepsis.missing.map((m) => `脓毒症筛查缺失：${m}`),
+    ...snapshot.staleMetrics.map((c) => `${METRICS[c].label}观测已过期按缺失`),
+    ...trend.missing,
+  ]);
+  return {
+    detail,
+    header: `${stay.bed ?? "床位未知"} ${patient.name ?? "姓名未知"}`,
+    statusLine:
+      `该患者，${patient.age === null ? "年龄未知" : `${patient.age} 岁`}，${patient.sex}，`
+      + `记录诊断：${patient.diagnosis || "未知"}；综合风险${RISK_LABEL[snapshot.risk]}`
+      + `${snapshot.riskDetail.uncertain ? "（数据不完整，等级可能被低估）" : ""}，`
+      + `SOFA ${snapshot.sofa.complete ? snapshot.sofa.total : `≥${snapshot.sofa.total}（不完整，为下限）`} / 24，`
+      + `qSOFA ${snapshot.qsofa.total} / 3，脓毒症规则筛查${snapshot.sepsis.triggered ? "已触发（筛查非诊断）" : "未触发（不排除感染）"}。`,
+    organLine: snapshot.sofa.subScores.map((s) =>
+      `${s.label}系统 ${s.score === null ? "缺失未计分（不算正常）" : `${s.partial ? "≥" : ""}${s.score}/4`}`).join("；") + "。",
+    trend,
+    activeInterventions: unique(detail.interventions
+      .filter((i) => i.startHour <= snapshot.hour
+        && (i.endHour === null || i.endHour >= snapshot.hour))
+      .map((i) => INTERVENTION_LABEL[i.type] ?? "其他干预")),
+    pendingTitles: pending.map((a) => a.title),
+    missing,
+    forbiddenStrings: unique([
+      patient.name ?? "", stay.bed ?? "", patient.mrn ?? "",
+      patient.admissionNo ?? "",
+    ]),
+    citations: unique([
+      demo ? "演示种子数据（演示）" : "真实适配层截面数据",
+      `截面时间 ${humanTime(snapshot.time)}`,
+    ]),
+  };
+}
+
+function vitalsLine(detail: PatientDetail): string {
+  return `当前指标：${(["hr", "map", "rr", "spo2", "temp", "gcs", "lactate", "urine"] as MetricCode[])
+    .map((c) => metricText(detail.snapshot.latest, c)).join("；")}。`;
+}
+
+function finishPatientDraft(
+  ctx: PatientContext, title: string, factLines: string[],
+  instruction: string, extraMissing: string[] = [],
+): AssembledFacts {
+  const missing = unique([...ctx.missing, ...extraMissing]);
+  const lines = [
+    ...factLines,
+    ...(missing.length ? [`缺失项：${missing.join("；")}。`] : []),
+  ];
+  return {
+    factsText: lines.join("\n").replace(
+      /[\d.]+\s*(?:µg|μg|mcg|mg)\s*\/[^\s，。；、）)]*/gi, "剂量略"),
+    templateDraft: [
+      `【${ctx.header}${title}】`,
+      ...lines.map((line) => line.replace(/^该患者，/, "")),
+      REVIEW_LINE,
+    ].join("\n"),
+    citations: ctx.citations,
+    missing,
+    intent: null,
+    rows: null,
+    instruction: `${instruction}称「该患者」，不要编号列表，不要出现床号姓名。`,
+    forbiddenStrings: ctx.forbiddenStrings,
+  };
+}
+
+async function assembleHandover(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { snapshot } = ctx.detail;
+  return finishPatientDraft(ctx, "交班草稿", [
+    `现状：${ctx.statusLine}`,
+    vitalsLine(ctx.detail),
+    `背景：记录诊断${ctx.detail.patient.diagnosis || "未知"}，`
+      + `入科时间${ctx.detail.stay.admitTime ? humanTime(ctx.detail.stay.admitTime) : "未知"}，`
+      + `当前干预类别：${ctx.activeInterventions.join("、") || "无在用干预记录（记录缺失不等于未治疗）"}（不含剂量）。`,
+    `评估：${ctx.organLine}`
+      + `${ctx.trend.lines.length ? `24 小时趋势：${ctx.trend.lines.join("；")}。` : "24 小时趋势对比数据不足。"}`
+      + `待处理预警 ${ctx.pendingTitles.length} 条${ctx.pendingTitles.length ? `（${ctx.pendingTitles.slice(0, 5).join("、")}）` : ""}。`,
+    `建议核查：${unique([
+      ...(snapshot.sepsis.triggered ? ["复核脓毒症筛查依据与培养、抗生素配对"] : []),
+      ...(ctx.pendingTitles.length ? ["逐条确认待处理预警签收与责任人"] : []),
+      ...ctx.missing.slice(0, 4).map((m) => `补核${m}`),
+      "核对管路、通气与血管活性药在用状态",
+    ]).join("；")}。本项只列核查事项，不下医嘱。`,
+  ], "按现状、背景、评估、建议核查四段整理交班草稿；建议段只写核查事项，不写处置或用药指令；");
+}
+
+async function assembleRounds(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { snapshot } = ctx.detail;
+  const abnormalOrgans = snapshot.sofa.subScores
+    .filter((s) => (s.score ?? 0) >= 2)
+    .map((s) => `${s.label}系统 ${s.score}/4`);
+  return finishPatientDraft(ctx, "查房要点草稿", [
+    ctx.statusLine,
+    vitalsLine(ctx.detail),
+    `重点关注：${unique([
+      ...abnormalOrgans,
+      ...(snapshot.earlyWarning.signals.map((s) => `${s.label}（${s.evidence}）`)),
+      ...(snapshot.sepsis.triggered ? ["脓毒症筛查已触发，床旁复核"] : []),
+      ...(ctx.pendingTitles.length ? [`待处理预警 ${ctx.pendingTitles.length} 条`] : []),
+    ]).join("；") || "暂无突出信号（缺失项不算正常）"}。`,
+    ctx.trend.lines.length
+      ? `24 小时变化：${ctx.trend.lines.join("；")}。`
+      : "24 小时变化对比数据不足，不编造趋势。",
+    `查房核查：${unique([
+      "核对意识、呼吸支持与循环状态",
+      "核对出入量与尿量记录完整性",
+      ...ctx.missing.slice(0, 4).map((m) => `补核${m}`),
+    ]).join("；")}。`,
+  ], "整理成查房要点草稿，分段写现状、重点关注、24 小时变化、查房核查；只列核查事项，不给处置指令；");
+}
+
+async function assembleOrderCheck(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { detail } = ctx;
+  const hour = detail.snapshot.hour;
+  const active = detail.interventions.filter(
+    (i) => i.startHour <= hour && (i.endHour === null || i.endHour >= hour));
+  const recent = detail.interventions
+    .filter((i) => i.startHour <= hour && i.startHour > hour - 24);
+  const hasCulture = detail.interventions.some((i) => i.type === "culture");
+  const hasAntibiotic = detail.interventions.some((i) => i.type === "antibiotic");
+  const checks = unique([
+    ...(detail.snapshot.sepsis.triggered && !hasCulture
+      ? ["筛查已触发但无血培养记录，核对是否已送检或记录缺失"] : []),
+    ...(detail.snapshot.sepsis.triggered && !hasAntibiotic
+      ? ["筛查已触发但无抗生素记录，核对医嘱与执行记录"] : []),
+    ...(hasAntibiotic && !hasCulture
+      ? ["有抗生素记录但无血培养记录，核对培养送检与配对"] : []),
+    ...(active.some((i) => i.type === "ventilation")
+      ? ["核对通气参数记录与氧合指标是否同步更新"] : []),
+    ...(active.some((i) => ["norepinephrine", "epinephrine", "dopamine", "dobutamine"].includes(i.type))
+      ? ["核对血管活性药在用状态与血压、乳酸复查记录"] : []),
+    ...(ctx.pendingTitles.length ? ["核对待处理预警是否已有对应处置记录"] : []),
+    ...ctx.missing.slice(0, 3).map((m) => `数据缺失影响核查：${m}`),
+  ]);
+  return finishPatientDraft(ctx, "医嘱核查提示草稿", [
+    ctx.statusLine,
+    `当前在用干预类别：${ctx.activeInterventions.join("、") || "无记录（记录缺失不等于未治疗）"}；`
+      + `近 24 小时新增干预类别：${unique(recent.map((i) => INTERVENTION_LABEL[i.type] ?? "其他干预")).join("、") || "无"}（均不含剂量）。`,
+    `核查提示：${checks.join("；") || "未发现记录层面的不一致，仍须人工核对原始医嘱"}。`,
+    "核查范围限制：本系统仅有抗感染、血管活性药、通气、液体复苏、培养与肾脏替代类别记录，"
+      + "其他医嘱未接入，不能据此判断医嘱完整或合理；本提示只提示核对，不下医嘱、不调剂量。",
+  ], "整理成医嘱核查提示草稿，分段写在用类别、核查提示、范围限制；只提示核对，严禁给出用药、剂量或处置指令；",
+  ["其他医嘱未接入，核查范围受限"]);
+}
+
+const LAB_CODES: MetricCode[] = [
+  "lactate", "creatinine", "bilirubin", "platelets", "pfRatio",
+];
+
+async function assembleLabInterpretation(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { detail } = ctx;
+  const hour = detail.snapshot.hour;
+  const lines: string[] = [];
+  const labMissing: string[] = [];
+  for (const code of LAB_CODES) {
+    const meta = METRICS[code];
+    const value = detail.snapshot.latest[code];
+    if (value === null || value === undefined) {
+      labMissing.push(`${meta.label}缺失或过期，不解读`);
+      continue;
+    }
+    const [low, high] = meta.ref ?? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+    const flag = value < low ? "低于参考范围" : value > high ? "高于参考范围" : "在参考范围内";
+    const points = (detail.series[code] ?? [])
+      .filter((p) => p.hour <= hour).sort((a, b) => a.hour - b.hour);
+    const before = [...points].reverse().find((p) => p.hour <= hour - 24);
+    lines.push(
+      `${meta.label} ${value.toFixed(meta.decimals)} ${meta.unit}（参考 ${low}–${high}，${flag}）`
+      + `${before && before.hour !== points[points.length - 1]?.hour
+        ? `，24 小时前 ${before.value.toFixed(meta.decimals)} ${meta.unit}` : "，无 24 小时对比"}`);
+  }
+  return finishPatientDraft(ctx, "检验异常解读草稿", [
+    ctx.statusLine,
+    lines.length
+      ? `检验结果：${lines.join("；")}。`
+      : "可用检验指标全部缺失，不解读、不按正常处理。",
+    `器官关联：${ctx.organLine}`,
+    "解读限制：仅按参考范围与 24 小时变化整理，异常原因须结合临床判断；"
+      + "电解质、血常规全项、凝血全项等未接入指标不在解读范围。",
+  ], "整理成检验异常解读草稿，分段写异常项、24 小时变化、器官关联、解读限制；不确诊、不给治疗指令；",
+  labMissing);
+}
+
+async function assembleTransferSummary(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const { detail } = ctx;
+  const admit = detail.stay.admitTime ? new Date(detail.stay.admitTime).getTime() : NaN;
+  const snap = new Date(detail.snapshot.time).getTime();
+  const days = Number.isFinite(admit) && Number.isFinite(snap) && snap >= admit
+    ? Math.floor((snap - admit) / 86_400_000) : null;
+  return finishPatientDraft(ctx, "转科/出院小结草稿", [
+    `入科情况：${ctx.statusLine}`
+      + `入科时间${detail.stay.admitTime ? humanTime(detail.stay.admitTime) : "未知"}`
+      + `${days !== null ? `，至截面约 ${days} 天` : "，住院天数未知"}。`,
+    `诊疗经过：干预类别包括${unique(detail.interventions
+      .map((i) => INTERVENTION_LABEL[i.type] ?? "其他干预")).join("、") || "无记录"}（不含剂量）；`
+      + `SOFA 峰值 ${detail.snapshot.peakSofa ?? "未知"}，当前 ${detail.snapshot.sofa.total}。`,
+    `当前状态：${vitalsLine(detail)}${ctx.organLine}`
+      + `待处理预警 ${ctx.pendingTitles.length} 条。`,
+    "待人工填写：转科/出院诊断、转归、后续治疗与随访安排系统未记录，须医护填写，"
+      + "不得由草稿推断；小结须经医护审核签字后使用。",
+  ], "整理成转科或出院小结草稿，分段写入科情况、诊疗经过、当前状态、待人工填写；不推断转归与后续治疗；",
+  ["转归与随访安排未记录"]);
+}
+
+async function assembleFamilyCommunication(
+  req: AiFeatureRequest, deps: Required<Pick<AiFeatureDeps, "adapter">>,
+  demo: boolean,
+): Promise<AssembledFacts> {
+  const ctx = patientContext(await loadPatientDetail(req, deps), demo);
+  const riskPlain: Record<string, string> = {
+    high: "病情较重，团队正在密切监护",
+    warn: "病情需要重点关注",
+    watch: "病情相对平稳但仍需观察",
+    stable: "目前相对稳定",
+  };
+  return finishPatientDraft(ctx, "家属沟通要点草稿", [
+    `病情概况（通俗表述）：记录诊断为${ctx.detail.patient.diagnosis || "尚不明确"}，`
+      + `${riskPlain[ctx.detail.snapshot.risk]}；器官功能评分 SOFA ${ctx.detail.snapshot.sofa.total} 分`
+      + `${ctx.detail.snapshot.sofa.complete ? "" : "（数据不完整，实际可能更高）"}。`,
+    `正在进行的治疗类别：${ctx.activeInterventions.join("、") || "以监护观察为主（记录不完整时以医护说明为准）"}。`,
+    "沟通要点：说明当前主要问题与变化、正在采取的措施、接下来观察的重点；"
+      + "预后存在不确定性，不作确定性承诺；询问家属对病情与治疗目标的理解和意愿。",
+    `需向家属核实：既往病史、过敏史、长期用药与联系人信息`
+      + `${ctx.missing.length ? `；系统缺失项包括${ctx.missing.slice(0, 3).join("、")}，沟通时如实说明` : ""}。`,
+  ], "整理成家属沟通要点草稿，用通俗中文，分段写病情概况、治疗类别、沟通要点、需核实事项；不作预后确定性承诺；");
+}
+
 // ---------------------------------------------------------------- 编排
 
 /**
@@ -1141,6 +1428,24 @@ export async function runAiFeature(
       break;
     case "quality-attribution":
       assembled = await assembleQualityAttribution(req, { loadQualityFn }, demo);
+      break;
+    case "handover-draft":
+      assembled = await assembleHandover(req, { adapter }, demo);
+      break;
+    case "rounds-points":
+      assembled = await assembleRounds(req, { adapter }, demo);
+      break;
+    case "order-check":
+      assembled = await assembleOrderCheck(req, { adapter }, demo);
+      break;
+    case "lab-interpretation":
+      assembled = await assembleLabInterpretation(req, { adapter }, demo);
+      break;
+    case "transfer-summary":
+      assembled = await assembleTransferSummary(req, { adapter }, demo);
+      break;
+    case "family-communication":
+      assembled = await assembleFamilyCommunication(req, { adapter }, demo);
       break;
     default:
       throw new AiFeatureError("功能不合法", 400, "bad_request");

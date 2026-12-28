@@ -18,7 +18,7 @@ const ORGAN_LABEL: Record<string, string> = {
 function scoreCell(score: number | null, partial: boolean) {
   if (score === null) return <span className="font-semibold text-risk-warn">缺失</span>;
   return (
-    <span className={`font-bold tabular-nums ${
+    <span className={`font-semibold tabular-nums ${
       score >= 3 ? "text-risk-high" : score >= 1 ? "text-risk-warn" : "text-risk-stable"
     }`}>
       {partial ? "≥" : ""}{score}
@@ -42,7 +42,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">多器官评估{demo ? "（DEMO）" : ""}</h1>
+          <h1 className="text-[16px] font-semibold">多器官评估{demo ? "（演示）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             截面 {formatDateTime(overview.asOf ?? overview.time)}
             {" · "}缺失不算正常
@@ -83,7 +83,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
                     <span className="ml-2 text-host-muted">{item.patient.medicalGroup ?? "医疗组未知"}</span>
                   </td>
                   <td><RiskCell level={item.snapshot.risk} /></td>
-                  <td className="font-bold tabular-nums">
+                  <td className="font-semibold tabular-nums">
                     {item.snapshot.sofa.complete ? item.snapshot.sofa.total : `≥${item.snapshot.sofa.total}`}
                   </td>
                   {ORGAN_ORDER.map((organ) => {
@@ -127,7 +127,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
           <div className="px-4 py-3">
             <SeriesChart label="SOFA 总分" unit="分" decimals={0} refRange={[0, 2]}
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
-              formatHour={fmtHour} source={demo ? "规则计算（DEMO）" : "本地规则参考"} />
+              formatHour={fmtHour} source={demo ? "规则计算（演示）" : "本地规则参考"} />
           </div>
           <div className="overflow-x-auto px-4 pb-3">
             <table className="data-table">
@@ -144,7 +144,7 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
                   .map((h) => (
                     <tr key={h.hour}>
                       <td className="tabular-nums">{fmtHour(h.hour)}</td>
-                      <td className="font-bold tabular-nums">{h.sofaComplete ? h.sofa : `≥${h.sofa}`}</td>
+                      <td className="font-semibold tabular-nums">{h.sofaComplete ? h.sofa : `≥${h.sofa}`}</td>
                       {ORGAN_ORDER.map((organ) => (
                         <td key={organ} className="tabular-nums">
                           {h.organs[organ] === null || h.organs[organ] === undefined

@@ -2,7 +2,7 @@
 
 /**
  * 科室分析：复用总览截面/预警/质控适配层聚合。
- * 演示流量指标 DEMO 派生并注明口径；真实无接口明确未接通不回退。
+ * 演示流量指标 演示派生并注明口径；真实无接口明确未接通不回退。
  */
 import Link from "next/link";
 import type { DepartmentStats } from "@/lib/department-stats";
@@ -22,7 +22,7 @@ export default function DepartmentBoard({
   const stat = (label: string, value: string, note?: string, danger = false) => (
     <div className="border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2">
       <div className="text-[12px] text-host-muted">{label}</div>
-      <div className={`text-[20px] font-bold tabular-nums ${danger ? "text-risk-high" : ""}`}>
+      <div className={`text-[20px] font-semibold tabular-nums ${danger ? "text-risk-high" : ""}`}>
         {value}
       </div>
       {note && <div className="text-[12px] leading-5 text-host-muted">{note}</div>}
@@ -34,10 +34,10 @@ export default function DepartmentBoard({
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">科室分析{demo ? "（DEMO）" : ""}</h1>
+          <h1 className="text-[16px] font-semibold">科室分析{demo ? "（演示）" : ""}</h1>
           {demo && (
             <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-risk-warn">
-              流量 DEMO 派生
+              流量 演示派生
             </span>
           )}
           <Link href="/quality" className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
@@ -48,14 +48,14 @@ export default function DepartmentBoard({
       </div>
 
       <section className="panel">
-        <h2 className="panel-title">床位与流量{demo ? "（DEMO）" : ""}</h2>
+        <h2 className="panel-title">床位与流量</h2>
         <div className="grid grid-cols-2 gap-2 px-4 py-3 md:grid-cols-4 xl:grid-cols-8">
           {stat("总床位", String(stats.totalBeds))}
           {stat("在院", String(stats.occupied))}
           {stat("空床", String(stats.emptyBeds),
             "推算")}
           {stat("床位使用率", stats.usageRate === null ? "未知" : `${stats.usageRate}%`)}
-          {stat("今日收治", flowValue(stats.admissionsToday), demo ? "DEMO 派生" : "ADT 未接通")}
+          {stat("今日收治", flowValue(stats.admissionsToday), demo ? "演示派生" : "ADT 未接通")}
           {stat("转入", flowValue(stats.transfersIn), demo ? "DEMO 模拟" : "ADT 未接通")}
           {stat("转出", flowValue(stats.transfersOut), demo ? "DEMO 模拟" : "ADT 未接通")}
           {stat("今日出院", flowValue(stats.dischargesToday), demo ? "DEMO 模拟" : "ADT 未接通")}
@@ -88,11 +88,11 @@ export default function DepartmentBoard({
                   <tr key={group.group}>
                     <td className="font-semibold">{group.group}</td>
                     <td className="tabular-nums">{group.patients}</td>
-                    <td className={`tabular-nums ${group.highRisk ? "font-bold text-risk-high" : ""}`}>
+                    <td className={`tabular-nums ${group.highRisk ? "font-semibold text-risk-high" : ""}`}>
                       {group.highRisk}
                     </td>
                     <td className="tabular-nums">{group.sepsis}</td>
-                    <td className={`tabular-nums ${group.pendingAlerts ? "font-bold text-risk-warn" : ""}`}>
+                    <td className={`tabular-nums ${group.pendingAlerts ? "font-semibold text-risk-warn" : ""}`}>
                       {group.pendingAlerts}
                     </td>
                     <td className="tabular-nums">
@@ -111,7 +111,7 @@ export default function DepartmentBoard({
             {stats.operations.map((op) => (
               <div key={op.label} className="border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2 text-center">
                 <div className="text-[12px] text-host-muted">{op.label}</div>
-                <div className="text-[22px] font-bold tabular-nums">{op.count ?? "未知"}</div>
+                <div className="text-[22px] font-semibold tabular-nums">{op.count ?? "未知"}</div>
                 <div className="text-[12px] text-host-muted">{op.note}（人）</div>
               </div>
             ))}
@@ -168,7 +168,7 @@ export default function DepartmentBoard({
                       {point.completed === null || point.denominator === null
                         ? "未知"
                         : `完成 ${point.completed} / 分母 ${point.denominator}`}
-                      {point.rate !== null ? ` · ${point.rate}%（DEMO）` : ""}
+                      {point.rate !== null ? ` · ${point.rate}%（演示）` : ""}
                     </span>
                   </div>
                 ))}

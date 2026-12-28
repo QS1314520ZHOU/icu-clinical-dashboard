@@ -195,7 +195,7 @@ export function HostBridgeProvider({
   );
 }
 
-/** 顶栏宿主状态 + DEMO 模拟宿主面板（仅 DEMO） */
+/** 顶栏宿主状态 + DEMO 模拟宿主面板（仅 演示） */
 export function HostBridgeStatus({
   mode, demoPresetId,
 }: { mode: "demo" | "real" | "invalid"; demoPresetId: string }) {

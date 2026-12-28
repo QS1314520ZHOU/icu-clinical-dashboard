@@ -52,7 +52,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
     code, label: label ?? METRICS[code].label, unit: METRICS[code].unit,
     decimals: METRICS[code].decimals, ref: METRICS[code].ref,
     points: detail.series[code] ?? [],
-    source: demo ? "种子观测（DEMO）" : "适配层观测",
+    source: demo ? "种子观测（演示）" : "适配层观测",
   });
   const params: Param[] = [
     metricParam("hr", "HR 心率"),
@@ -87,7 +87,7 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">多参数监护{demo ? "（DEMO）" : ""}</h1>
+          <h1 className="text-[16px] font-semibold">多参数监护</h1>
           <span className="text-[13px] text-host-muted">
             {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 更新时间 {formatDateTime(snapshot.asOf ?? snapshot.time)}
             {demo ? "" : " · 设备未接入"}
@@ -122,11 +122,11 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
           return (
             <div key={param.code} className={`panel px-2.5 py-2 ${abnormal ? "border-[#f0dcbb] bg-[#fdfaf3]" : ""}`}>
               <div className="text-[12px] text-host-muted">{param.label}</div>
-              <div className={`text-[20px] font-bold tabular-nums ${abnormal ? "text-risk-warn" : ""}`}>
+              <div className={`text-[20px] font-semibold tabular-nums ${abnormal ? "text-risk-warn" : ""}`}>
                 {latest ? latest.value.toFixed(param.decimals) : "缺失"}
-                <span className="ml-1 text-[11px] font-normal text-host-muted">{param.unit}</span>
+                <span className="ml-1 text-[12px] font-normal text-host-muted">{param.unit}</span>
               </div>
-              <div className="text-[11.5px] leading-4 text-host-muted">
+              <div className="text-[12px] leading-4 text-host-muted">
                 {!latest ? "无观测"
                   : abnormal ? <span className="font-semibold text-risk-warn">异常 · </span> : ""}
                 {latest ? `${fmtHour(latest.hour)} 更新${stale ? "（已过期）" : ""}` : ""}

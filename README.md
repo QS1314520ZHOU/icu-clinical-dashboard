@@ -65,7 +65,7 @@ API：`/api/patients?asOf&page&size`、`/api/patients/[id]?asOf`、
 `.../observations?code&from&to&fromTime&toTime&granularity=hour|2h|6h`、
 `.../scores?asOf`、`/api/alerts?asOf&page&size`、`PATCH /api/alerts/[id]`、
 `/api/replay`、`/api/datasource`、`/api/agent`、`/api/ai/features`
-（AI 五项：患者摘要/预警解释/科室日报周报/自然语言查询/质控归因，
+（AI 十一项：患者摘要/交班/查房/医嘱核查/检验解读/转科小结/家属沟通/预警解释/科室日报周报/自然语言查询/质控归因，
 草稿待人工审核，数字以系统事实为准、校验失败回退模板）。真实模式全科快照用统一
 绝对时间 `asOf` 截面（未传用当前时刻），演示回放保留相对小时。
 参数非法返回 400，鉴权失败/冲突透传后端 401/403/409，

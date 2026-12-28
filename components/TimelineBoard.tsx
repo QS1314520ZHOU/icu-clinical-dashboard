@@ -152,7 +152,7 @@ export default function TimelineBoard({
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">时间轴回放{demo ? "（DEMO）" : ""}</h1>
+          <h1 className="text-[16px] font-semibold">时间轴回放{demo ? "（演示）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
@@ -263,7 +263,7 @@ export default function TimelineBoard({
               <option value={4}>4×</option>
             </select>
           </label>
-          <span className="text-[15px] font-bold tabular-nums">
+          <span className="text-[15px] font-semibold tabular-nums">
             游标 {fmtHour(cursor)}
           </span>
           <span className="text-[13px] text-host-muted">
@@ -293,7 +293,7 @@ export default function TimelineBoard({
           ].map((cell) => (
             <div key={cell.label} className="border border-[#d3e0f0] bg-[#f7fafd] px-2 py-2">
               <dt className="text-[12px] text-host-muted">{cell.label}</dt>
-              <dd className={`text-[16px] font-bold tabular-nums ${cell.danger ? "text-risk-high" : ""}`}>
+              <dd className={`text-[16px] font-semibold tabular-nums ${cell.danger ? "text-risk-high" : ""}`}>
                 {cell.value}
               </dd>
             </div>

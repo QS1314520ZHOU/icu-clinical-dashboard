@@ -10,8 +10,8 @@ import { hasHostPermission } from "@/lib/host-bridge";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/ai/features — AI 五项功能（患者摘要/预警解释/科室报告/
- * 自然语言查询/质控归因）。契约：
+ * POST /api/ai/features — AI 功能（患者摘要/预警解释/科室报告/自然语言查询/质控归因/
+ * 交班/查房/医嘱核查/检验解读/转科小结/家属沟通）。契约：
  * body {feature, patientId?, stayId?, alertId?, reportType?, question?, period?}
  * 200 {feature, mode:"llm"|"template", model, label, draft, citations,
  *      missing, requiresReview:true, demo, fallbackReason, intent, rows}
@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
  *
  * 授权：宿主 agent:use（writeGuard）；聚合类（dept-report/
  * quality-attribution/nl-query）患者限定授权拒绝（aggregate 口径）；
- * patient-summary/alert-explain 做 scopeGuard + stay 对应校验
+ * 患者类功能/alert-explain 做 scopeGuard + stay 对应校验
  * （参照 /api/agent）；quality-attribution 额外要求 quality:read。
  * 事实服务端组装，不接受前端 context。
  */
@@ -32,6 +32,11 @@ const ALLOWED_FIELDS = [
 
 const AGGREGATE_FEATURES: AiFeature[] = [
   "dept-report", "quality-attribution", "nl-query",
+];
+
+const PATIENT_FEATURES: AiFeature[] = [
+  "patient-summary", "handover-draft", "rounds-points", "order-check",
+  "lab-interpretation", "transfer-summary", "family-communication",
 ];
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -104,8 +109,8 @@ function parseBody(body: unknown): AiFeatureRequest | NextResponse {
     if (year < 2000 || year > 2100) return badRequest("period 年份不合法");
     period = record.period;
   }
-  if (aiFeature === "patient-summary" && !patientId) {
-    return badRequest("patient-summary 须提供 patientId");
+  if (PATIENT_FEATURES.includes(aiFeature) && !patientId) {
+    return badRequest(`${aiFeature} 须提供 patientId`);
   }
   if (aiFeature === "alert-explain" && !alertId) {
     return badRequest("alert-explain 须提供 alertId");
@@ -149,7 +154,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    if (parsed.feature === "patient-summary") {
+    if (PATIENT_FEATURES.includes(parsed.feature)) {
       const scope = scopeGuard(context, parsed.patientId!, parsed.stayId);
       if (scope) return scope;
       const verifiedStayId = context.stayId ?? parsed.stayId;

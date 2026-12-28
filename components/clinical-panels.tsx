@@ -138,7 +138,7 @@ export function LabTable({
                 }`}
               >
                 <td className="font-semibold">{item.label}</td>
-                <td className={`tabular-nums ${abnormal ? "font-bold text-risk-warn" : ""}`}>
+                <td className={`tabular-nums ${abnormal ? "font-semibold text-risk-warn" : ""}`}>
                   {latest ? `${latest.value.toFixed(item.decimals)} ${item.unit} ${trend}` : "缺失"}
                 </td>
                 <td className="tabular-nums text-host-muted">
@@ -174,7 +174,7 @@ export function ExamList({ exams, ctx }: { exams: ExamResult[]; ctx: TimeCtx }) 
       <p className="px-4 py-4 text-[13px] text-host-muted">
         {ctx.mode === "real"
           ? "检查/培养接口未接入或暂无记录。"
-          : "暂无检查/培养记录（DEMO）。"}
+          : "暂无检查/培养记录（演示）。"}
       </p>
     );
   }
@@ -258,7 +258,7 @@ export function FluidPanel({
   const stat = (label: string, value: number | null) => (
     <div className="border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2">
       <div className="text-[12px] text-host-muted">{label}</div>
-      <div className="text-[18px] font-bold tabular-nums">
+      <div className="text-[16px] font-semibold tabular-nums">
         {value === null ? "未接入" : `${value > 0 && label.includes("平衡") ? "+" : ""}${Math.round(value)} mL`}
       </div>
     </div>
@@ -340,7 +340,7 @@ export function OrganCards({ subScores }: { subScores: SubScore[] }) {
         >
           <div className="flex items-baseline justify-between">
             <span className="text-[14px] font-semibold">{sub.label}系统</span>
-            <span className={`text-[22px] font-bold tabular-nums ${
+            <span className={`text-[22px] font-semibold tabular-nums ${
               sub.score === null ? "text-host-muted"
                 : sub.score >= 3 ? "text-risk-high"
                   : sub.score >= 1 ? "text-risk-warn" : "text-risk-stable"

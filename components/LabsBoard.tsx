@@ -53,7 +53,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">检验检查{demo ? "（DEMO）" : ""}</h1>
+          <h1 className="text-[16px] font-semibold">检验检查{demo ? "（演示）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 异常指标 {abnormalCount} 项
             {" · "}截面 {formatDateTime(snapshot.asOf ?? snapshot.time)}

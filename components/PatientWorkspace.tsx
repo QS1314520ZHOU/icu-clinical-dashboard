@@ -9,6 +9,7 @@ import Link from "next/link";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import { useMemo, useState } from "react";
 import RiskBadge from "./RiskBadge";
+import AiFeaturesPanel from "./AiFeaturesPanel";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
 import {
   ExamList, FluidPanel, InterventionTimeline, LabTable, MedTable,
@@ -97,7 +98,7 @@ export default function PatientWorkspace({
       decimals={METRICS[code].decimals} refRange={METRICS[code].ref}
       points={detail.series[code] ?? []} height={height}
       formatHour={fmtHour}
-      source={demo ? "种子观测（DEMO）" : "适配层观测"}
+      source={demo ? "种子观测（演示）" : "适配层观测"}
     />
   );
 
@@ -144,7 +145,7 @@ export default function PatientWorkspace({
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <Link href="/" className="text-[13px] font-semibold text-host-blue hover:underline">← 总览</Link>
-          <span className="text-[18px] font-bold tabular-nums">{stay.bed || "床位未知"}</span>
+          <span className="text-[16px] font-semibold tabular-nums">{stay.bed || "床位未知"}</span>
           <span className="text-[17px] font-semibold">{patient.name || "未命名"}</span>
           <span className="text-host-muted tabular-nums">
             {patient.age === null ? "年龄未知" : `${patient.age}岁`} · {patient.sex || "未知"}
@@ -154,7 +155,7 @@ export default function PatientWorkspace({
           <SepsisStatusBadge status={sepsisStatus.status} />
           {demo && (
             <span className="border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 text-[12px] font-semibold leading-5 text-risk-warn">
-              DEMO 演示数据
+              演示数据
             </span>
           )}
           {detail.isHistorical && (
@@ -288,7 +289,7 @@ export default function PatientWorkspace({
       case "overview": return overviewTab();
       case "vitals": return (
         <section className="panel">
-          <h2 className="panel-title">生命体征趋势{demo ? "（DEMO）" : ""}</h2>
+          <h2 className="panel-title">生命体征趋势</h2>
           <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
             {VITAL_CODES.map((code) => metricChart(code))}
           </div>
@@ -303,7 +304,7 @@ export default function PatientWorkspace({
       case "labs": return labsTab();
       case "exams": return (
         <section className="panel">
-          <h2 className="panel-title">检查结果{demo ? "（DEMO）" : ""}</h2>
+          <h2 className="panel-title">检查结果</h2>
           <div className="flex flex-wrap gap-1.5 px-4 pt-3">
             {["全部", "培养", "影像", "心电", "超声"].map((f) => (
               <button key={f} type="button" className={`chip-btn ${examFilter === f ? "active" : ""}`}
@@ -322,13 +323,13 @@ export default function PatientWorkspace({
       );
       case "fluids": return (
         <section className="panel">
-          <h2 className="panel-title">出入量{demo ? "（DEMO）" : "（仅尿量接入）"}</h2>
+          <h2 className="panel-title">出入量{!demo ? "（仅尿量接入）" : ""}</h2>
           <FluidPanel workspace={workspace} ctx={ctx} />
         </section>
       );
       case "meds": return (
         <section className="panel">
-          <h2 className="panel-title">用药{demo ? "（DEMO）" : "（抗感染/血管活性药）"}</h2>
+          <h2 className="panel-title">用药{!demo ? "（抗感染/血管活性药）" : ""}</h2>
           <MedTable medications={workspace.medications} ctx={ctx} latestHour={snapshot.hour} />
           {!demo && <div className="px-4 pb-3"><UnavailableNote items={["非抗感染/血管活性药医嘱接口未接入"]} /></div>}
         </section>
@@ -382,13 +383,16 @@ export default function PatientWorkspace({
               {VITAL_CODES.concat(["lactate"]).map((code) => {
                 const value = snapshot.latest[code];
                 const abnormal = isAbnormal(value ?? null, METRICS[code].ref);
+                const critical = value !== null && value !== undefined && (
+                  (code === "map" && value < 65) || (code === "spo2" && value < 90)
+                  || (code === "lactate" && value >= 4));
                 return (
-                  <div key={code} className={`border px-2.5 py-2 ${abnormal ? "border-[#f0dcbb] bg-[#fdfaf3]" : "border-[#d3e0f0]"}`}>
+                  <div key={code} className={`border px-2.5 py-2 ${critical ? "border-[#f3c2c2] bg-[#fdecec]" : "border-[#d3e0f0]"}`}>
                     <div className="text-[12px] text-host-muted">{METRICS[code].label}</div>
-                    <div className={`text-[18px] font-bold tabular-nums ${abnormal ? "text-risk-warn" : ""}`}>
+                    <div className={`text-[16px] font-semibold tabular-nums ${critical ? "text-risk-high" : abnormal ? "text-risk-warn" : ""}`}>
                       {value === null || value === undefined
                         ? "缺失" : value.toFixed(METRICS[code].decimals)}
-                      <span className="ml-1 text-[11px] font-normal text-host-muted">{METRICS[code].unit}</span>
+                      <span className="ml-1 text-[12px] font-normal text-host-muted">{METRICS[code].unit}</span>
                     </div>
                   </div>
                 );
@@ -448,7 +452,7 @@ export default function PatientWorkspace({
       <div className="space-y-3">
         <section className="panel">
           <h2 className="panel-title">
-            多参数监护{demo ? "（DEMO）" : ""}
+            多参数监护
             <Link href={`/monitor?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
               监护页 →
             </Link>
@@ -482,7 +486,7 @@ export default function PatientWorkspace({
     return (
       <section className="panel">
         <h2 className="panel-title">
-          检验结果{demo ? "（DEMO）" : "（适配层）"}
+          检验结果{!demo ? "（适配层）" : ""}
           <Link href={`/labs?patient=${encodeURIComponent(patient.id)}`} className="ml-auto text-[13px] font-semibold text-host-blue hover:underline">
             检验检查页 →
           </Link>
@@ -545,7 +549,7 @@ export default function PatientWorkspace({
           <MedTable medications={vasoMeds} ctx={ctx} latestHour={snapshot.hour} />
           {vasoMeds.length === 0 && (
             <p className="px-4 pb-3 text-[13px] text-host-muted">
-              {demo ? "当前未使用血管活性药（DEMO）" : "适配层无记录，用药状态未知"}
+              {demo ? "当前未使用血管活性药（演示）" : "适配层无记录，用药状态未知"}
             </p>
           )}
         </section>
@@ -568,7 +572,7 @@ export default function PatientWorkspace({
             {workspace.vent.params.map((param) => (
               <div key={param.label} className="border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2">
                 <div className="text-[12px] text-host-muted">{param.label}</div>
-                <div className="text-[17px] font-bold tabular-nums">{param.value}</div>
+                <div className="text-[17px] font-semibold tabular-nums">{param.value}</div>
               </div>
             ))}
           </div>
@@ -620,7 +624,7 @@ export default function PatientWorkspace({
           <div className="px-4 py-3">
             <SeriesChart label="SOFA 总分" unit="分" decimals={0} refRange={[0, 2]}
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
-              formatHour={fmtHour} source={demo ? "规则计算（DEMO）" : "本地规则参考"} />
+              formatHour={fmtHour} source={demo ? "规则计算（演示）" : "本地规则参考"} />
           </div>
           <div className="overflow-x-auto px-4 pb-3">
             <table className="data-table">
@@ -635,7 +639,7 @@ export default function PatientWorkspace({
                 {detail.scoreHistory.filter((_, i) => i % 4 === 0 || i === detail.scoreHistory.length - 1).map((h) => (
                   <tr key={h.hour}>
                     <td className="tabular-nums">{fmtHour(h.hour)}</td>
-                    <td className="font-bold tabular-nums">{h.sofaComplete ? h.sofa : `≥${h.sofa}`}</td>
+                    <td className="font-semibold tabular-nums">{h.sofaComplete ? h.sofa : `≥${h.sofa}`}</td>
                     {Object.keys(organLabels).map((organ) => (
                       <td key={organ} className="tabular-nums">
                         {h.organs[organ] === null || h.organs[organ] === undefined ? "缺失" : h.organs[organ]}
@@ -859,7 +863,7 @@ export default function PatientWorkspace({
                     event.kind === "预警" ? "bg-risk-high" : "bg-host-blue"
                   }`} />
                   <span className="tabular-nums text-host-muted">{fmtHour(event.hour)}</span>
-                  <span className="ml-2 border border-[#b9dcf6] bg-[#e5f2fc] px-1 text-[11px] font-semibold text-[#1558b0]">
+                  <span className="ml-2 border border-[#b9dcf6] bg-[#e5f2fc] px-1 text-[12px] font-semibold text-[#1558b0]">
                     {event.kind}
                   </span>
                   <span className="ml-2 font-semibold">{event.title}</span>
@@ -887,6 +891,15 @@ export default function PatientWorkspace({
               <span className="ml-2 text-host-muted">{agent.label}</span></div>
           </div>
         </section>
+        <AiFeaturesPanel
+          patientId={patient.id}
+          stayId={stay.id}
+          alerts={detail.alerts.map((a) => ({
+            id: a.id, title: a.title, level: a.level, status: a.status,
+          }))}
+          demo={demo}
+          scope="patient"
+        />
         <section className="panel">
           <h2 className="panel-title">规则摘要（非 AI 生成）</h2>
           <ul className="list-disc px-4 py-3 pl-9 text-[13px] leading-6">

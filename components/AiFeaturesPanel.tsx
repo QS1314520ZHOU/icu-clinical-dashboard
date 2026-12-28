@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * AI 五项功能：患者病情摘要 / 预警解释 / 科室日报周报 / 自然语言查询 / 质控归因。
+ * AI 功能：病情摘要 / 交班 / 查房 / 医嘱核查 / 检验解读 / 转科小结 / 家属沟通 /
+ * 预警解释 / 科室日报周报 / 自然语言查询 / 质控归因。
  * 统一走 POST /api/ai/features；返回一律是草稿（requiresReview），可编辑、待人工审核，
  * 不自动保存、不进病历、不自动医嘱。真实模式 AI 未开通（503 ai_unconfigured）
  * 显示「AI 未开通」提示而非报错；其余错误如实显示，不编造内容。
@@ -24,7 +25,13 @@ type FeatureCode =
   | "alert-explain"
   | "dept-report"
   | "nl-query"
-  | "quality-attribution";
+  | "quality-attribution"
+  | "handover-draft"
+  | "rounds-points"
+  | "order-check"
+  | "lab-interpretation"
+  | "transfer-summary"
+  | "family-communication";
 
 interface FeatureResult {
   mode: "llm" | "template";
@@ -295,7 +302,7 @@ function BlockShell({
 }) {
   return (
     <section className={`border border-[#d3e0f0] bg-white px-4 py-3 ${wide ? "xl:col-span-2" : ""}`}>
-      <h3 className="text-[14px] font-semibold">{title}</h3>
+      <h3 className="flex items-center gap-2 text-[14px] font-semibold"><span className="h-[15px] w-[3px] bg-host-blue" />{title}</h3>
       {children}
     </section>
   );
@@ -337,17 +344,26 @@ export default function AiFeaturesPanel({
   stayId,
   alerts,
   demo,
+  scope = "full",
 }: {
   patientId: string;
   stayId: string;
   alerts: AiFeatureAlert[];
   demo: boolean;
+  /** patient=患者工作台内嵌，只显患者类；full=AI 工作台全部 */
+  scope?: "full" | "patient";
 }) {
   const summary = useFeatureRun("patient-summary", patientId);
   const alertExplain = useFeatureRun("alert-explain", patientId);
   const deptReport = useFeatureRun("dept-report", patientId);
   const nlQuery = useFeatureRun("nl-query", patientId);
   const quality = useFeatureRun("quality-attribution", patientId);
+  const handover = useFeatureRun("handover-draft", patientId);
+  const rounds = useFeatureRun("rounds-points", patientId);
+  const orderCheck = useFeatureRun("order-check", patientId);
+  const lab = useFeatureRun("lab-interpretation", patientId);
+  const transfer = useFeatureRun("transfer-summary", patientId);
+  const family = useFeatureRun("family-communication", patientId);
 
   const [selectedAlertId, setSelectedAlertId] = useState("");
   const [reportType, setReportType] = useState<"daily" | "weekly">("daily");
@@ -433,6 +449,86 @@ export default function AiFeaturesPanel({
           <DraftEditor runState={alertExplain} rows={7} ariaLabel="预警解释草稿" />
         </BlockShell>
 
+
+        <BlockShell title="交班草稿">
+          <div className="pt-2">
+            <GenerateButton
+              runState={handover}
+              label="生成交班草稿"
+              regenerateLabel="重新生成"
+              onClick={() => handover.run({ patientId, stayId })}
+            />
+          </div>
+          <RunFeedback runState={handover} />
+          <DraftEditor runState={handover} rows={8} ariaLabel="交班草稿草稿" withConfirm />
+        </BlockShell>
+
+        <BlockShell title="查房要点">
+          <div className="pt-2">
+            <GenerateButton
+              runState={rounds}
+              label="生成查房要点"
+              regenerateLabel="重新生成"
+              onClick={() => rounds.run({ patientId, stayId })}
+            />
+          </div>
+          <RunFeedback runState={rounds} />
+          <DraftEditor runState={rounds} rows={7} ariaLabel="查房要点草稿" withConfirm />
+        </BlockShell>
+
+        <BlockShell title="医嘱核查提示">
+          <div className="pt-2">
+            <GenerateButton
+              runState={orderCheck}
+              label="生成核查提示"
+              regenerateLabel="重新生成"
+              onClick={() => orderCheck.run({ patientId, stayId })}
+            />
+          </div>
+          <RunFeedback runState={orderCheck} />
+          <DraftEditor runState={orderCheck} rows={7} ariaLabel="医嘱核查提示草稿" withConfirm />
+        </BlockShell>
+
+        <BlockShell title="检验异常解读">
+          <div className="pt-2">
+            <GenerateButton
+              runState={lab}
+              label="生成检验解读"
+              regenerateLabel="重新生成"
+              onClick={() => lab.run({ patientId, stayId })}
+            />
+          </div>
+          <RunFeedback runState={lab} />
+          <DraftEditor runState={lab} rows={7} ariaLabel="检验异常解读草稿" withConfirm />
+        </BlockShell>
+
+        <BlockShell title="转科 / 出院小结">
+          <div className="pt-2">
+            <GenerateButton
+              runState={transfer}
+              label="生成小结草稿"
+              regenerateLabel="重新生成"
+              onClick={() => transfer.run({ patientId, stayId })}
+            />
+          </div>
+          <RunFeedback runState={transfer} />
+          <DraftEditor runState={transfer} rows={8} ariaLabel="转科 / 出院小结草稿" withConfirm />
+        </BlockShell>
+
+        <BlockShell title="家属沟通要点">
+          <div className="pt-2">
+            <GenerateButton
+              runState={family}
+              label="生成沟通要点"
+              regenerateLabel="重新生成"
+              onClick={() => family.run({ patientId, stayId })}
+            />
+          </div>
+          <RunFeedback runState={family} />
+          <DraftEditor runState={family} rows={7} ariaLabel="家属沟通要点草稿" withConfirm />
+        </BlockShell>
+
+        {scope === "full" && (<>
         {/* 3. 科室日报/周报 */}
         <BlockShell title="科室日报 / 周报">
           <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -571,6 +667,7 @@ export default function AiFeaturesPanel({
             </div>
           )}
         </BlockShell>
+        </>)}
       </div>
     </section>
   );

@@ -86,7 +86,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">脓毒症专科{demo ? "（DEMO）" : ""}</h1>
+          <h1 className="text-[16px] font-semibold">脓毒症专科{demo ? "（演示）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             规则筛查，非诊断 · 截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
@@ -136,7 +136,7 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
                   </td>
                   <td><SepsisStatusBadge status={status.status} /></td>
                   <td><RiskCell level={item.snapshot.risk} /></td>
-                  <td className="font-bold tabular-nums">
+                  <td className="font-semibold tabular-nums">
                     {item.snapshot.sofa.complete ? item.snapshot.sofa.total : `≥${item.snapshot.sofa.total}`}
                   </td>
                   <td className="tabular-nums">
@@ -144,10 +144,10 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
                       ? "无感染事件"
                       : `${item.snapshot.baselineSofa} → ${item.snapshot.sofa.total}`}
                   </td>
-                  <td className={`tabular-nums ${(item.snapshot.latest.lactate ?? 0) >= 2 ? "font-bold text-risk-warn" : ""}`}>
+                  <td className={`tabular-nums ${(item.snapshot.latest.lactate ?? 0) >= 2 ? "font-semibold text-risk-warn" : ""}`}>
                     {item.snapshot.latest.lactate?.toFixed(1) ?? "缺失"}
                   </td>
-                  <td className={`tabular-nums ${(item.snapshot.latest.map ?? 99) < 65 ? "font-bold text-risk-high" : ""}`}>
+                  <td className={`tabular-nums ${(item.snapshot.latest.map ?? 99) < 65 ? "font-semibold text-risk-high" : ""}`}>
                     {item.snapshot.latest.map === null || item.snapshot.latest.map === undefined
                       ? "缺失" : Math.round(item.snapshot.latest.map)}
                   </td>
@@ -229,10 +229,10 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
           <div className="space-y-4 px-4 py-3">
             <SeriesChart label="乳酸" unit="mmol/L" decimals={1} refRange={METRICS.lactate.ref}
               points={detail.series.lactate ?? []} formatHour={fmtHour}
-              source={demo ? "种子观测（DEMO）" : "适配层观测"} />
+              source={demo ? "种子观测（演示）" : "适配层观测"} />
             <SeriesChart label="MAP" unit="mmHg" decimals={0} refRange={METRICS.map.ref}
               points={detail.series.map ?? []} formatHour={fmtHour}
-              source={demo ? "种子观测（DEMO）" : "适配层观测"} />
+              source={demo ? "种子观测（演示）" : "适配层观测"} />
             <SeriesChart label="SOFA 总分" unit="分" decimals={0} refRange={[0, 2]}
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
               formatHour={fmtHour} source="规则计算" />

@@ -5,7 +5,8 @@
 body {
   background: #eef2f8;
   color: #1f2a3a;
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .panel {
@@ -17,9 +18,9 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
-  padding: 10px 14px;
+  padding: 8px 16px;
   border-bottom: 1px solid #d3e0f0;
 }
 .panel-title::before {
@@ -165,6 +166,8 @@ input[type="text"]:focus, input[type="search"]:focus, select:focus {
 }
 
 /* 打印专用区：屏幕隐藏，打印显示 */
+strong { font-weight: 600; }
+
 .print-only { display: none; }
 
 @media print {
@@ -183,7 +186,7 @@ input[type="text"]:focus, input[type="search"]:focus, select:focus {
   }
   main { max-width: none !important; padding: 0 !important; }
   .print-only { display: block; }
-  .print-report h1 { font-size: 18px; font-weight: 700; margin: 4px 0 2px; }
+  .print-report h1 { font-size: 18px; font-weight: 600; margin: 4px 0 2px; }
   .print-report h2 {
     font-size: 14px;
     font-weight: 600;

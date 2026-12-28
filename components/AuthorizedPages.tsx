@@ -139,14 +139,14 @@ export function OverviewPageClient() {
           overview.totalBeds,
         );
         const statItems = [
-          { label: "总床位", value: String(stats.totalBeds), danger: false },
-          { label: "在院", value: String(stats.occupied), danger: false },
-          { label: "空床", value: String(stats.emptyBeds), danger: false },
-          { label: "床位使用率", value: stats.usageRate === null ? "未知" : `${stats.usageRate}%`, danger: false },
-          { label: "高风险", value: String(stats.highRisk), danger: stats.highRisk > 0 },
-          { label: "脓毒症预警", value: String(stats.sepsisAlerts), danger: stats.sepsisAlerts > 0 },
-          { label: "器官异常", value: String(stats.organAbnormal), danger: stats.organAbnormal > 0 },
-          { label: "待处理预警", value: String(overview.pendingAlerts), danger: overview.pendingAlerts > 0 },
+          { label: "总床位", value: String(stats.totalBeds), tone: "" },
+          { label: "在院", value: String(stats.occupied), tone: "" },
+          { label: "空床", value: String(stats.emptyBeds), tone: "" },
+          { label: "床位使用率", value: stats.usageRate === null ? "未知" : `${stats.usageRate}%`, tone: "" },
+          { label: "高风险", value: String(stats.highRisk), tone: stats.highRisk > 0 ? "high" : "" },
+          { label: "脓毒症预警", value: String(stats.sepsisAlerts), tone: stats.sepsisAlerts > 0 ? "warn" : "" },
+          { label: "器官异常", value: String(stats.organAbnormal), tone: "" },
+          { label: "待处理预警", value: String(overview.pendingAlerts), tone: overview.pendingAlerts > 0 ? "warn" : "" },
         ];
         return (
           <div>
@@ -158,7 +158,7 @@ export function OverviewPageClient() {
                     className={`flex items-baseline gap-2 px-4 py-3 ${i > 0 ? "border-l border-[#e3ecf8]" : ""}`}
                   >
                     <span className="text-[13px] text-host-muted">{stat.label}</span>
-                    <span className={`text-[24px] font-bold leading-none tabular-nums ${stat.danger ? "text-risk-high" : "text-host-text"}`}>
+                    <span className={`text-[20px] font-semibold leading-none tabular-nums ${stat.tone === "high" ? "text-risk-high" : stat.tone === "warn" ? "text-risk-warn" : "text-host-text"}`}>
                       {stat.value}
                     </span>
                   </div>
@@ -166,7 +166,7 @@ export function OverviewPageClient() {
                 <div className="ml-auto px-4 py-3 text-right text-[13px] text-host-muted">
                   <div>
                     {overview.datasource.label}
-                    {overview.datasource.mode === "demo" ? "（DEMO）" : ""}
+                    {overview.datasource.mode === "demo" ? "（演示）" : ""}
                     {overview.asOf
                       ? ` · 数据截面 ${new Date(overview.asOf).toLocaleString("zh-CN", { hour12: false })}`
                       : ` · 数据截至入科后第 ${overview.hour} 小时`}
@@ -194,7 +194,7 @@ export function OverviewPageClient() {
             </div>
             <div className="panel mb-3 px-4 py-2 text-[13px] leading-6">
               <span className="font-semibold">
-                数据质量{overview.datasource.mode === "demo" ? "（DEMO）" : ""}：
+                数据质量{overview.datasource.mode === "demo" ? "（演示）" : ""}：
               </span>
               {qualityReport
                 ? <span>{dataQualityStateText(qualityReport)}</span>
@@ -391,7 +391,7 @@ export function AlertsPageClient({
   );
   return (
     <div>
-      <h1 className="mb-3 text-[18px] font-bold">预警中心</h1>
+      <h1 className="mb-3 text-[16px] font-semibold">预警中心</h1>
       <AuthorizedGate state={state}>
         {(data) => (
           <AlertsBoard

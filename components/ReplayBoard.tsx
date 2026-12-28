@@ -132,7 +132,7 @@ export default function ReplayBoard() {
               <option value={4}>4×</option>
             </select>
           </label>
-          <span className="text-[15px] font-bold tabular-nums">
+          <span className="text-[15px] font-semibold tabular-nums">
             {asOf ? `截面 ${asOf.replace("T", " ")}` : `入科后第 ${hour} 小时（演示）`}
             {loading ? " · 加载中…" : ""}
           </span>
@@ -193,7 +193,7 @@ export default function ReplayBoard() {
             <article key={item.patientId} className="panel border-l-4 px-3 py-2.5" style={{ borderLeftColor: RISK_BAR[item.risk] }}>
               <div className="flex items-center justify-between">
                 <span>
-                  <span className="font-bold tabular-nums">{item.bed}</span>
+                  <span className="font-semibold tabular-nums">{item.bed}</span>
                   <Link href={`/patients/${encodeURIComponent(item.patientId)}`} className="ml-2 font-semibold text-host-blue hover:underline">
                     {item.name}
                   </Link>
@@ -209,13 +209,13 @@ export default function ReplayBoard() {
                 ].map((cell) => (
                   <div key={cell.label}>
                     <dt className="text-[12px] text-host-muted">{cell.label}</dt>
-                    <dd className={`text-[18px] font-bold tabular-nums ${cell.danger ? "text-risk-high" : ""}`}>{cell.value}</dd>
+                    <dd className={`text-[16px] font-semibold tabular-nums ${cell.danger ? "text-risk-high" : ""}`}>{cell.value}</dd>
                   </div>
                 ))}
               </dl>
               <div className="mt-1.5 flex justify-between text-[12.5px] text-host-muted tabular-nums">
                 <span>心率 {item.hr === null ? "缺失" : Math.round(item.hr)} · SpO₂ {item.spo2 === null ? "缺失" : Math.round(item.spo2)}%</span>
-                {item.sepsisTriggered && <span className="font-bold text-risk-high">脓毒症预警</span>}
+                {item.sepsisTriggered && <span className="font-semibold text-risk-high">脓毒症预警</span>}
               </div>
             </article>
           ))}

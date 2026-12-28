@@ -23,7 +23,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const ds = datasourceStatus();
   const db = databaseConfigStatus();
   const badgeClass = ds.state === "demo"
-    ? "border-[#f0dcbb] bg-[#fdf3e3] text-risk-warn"
+    ? "border-[#b9dcf6] bg-[#e5f2fc] text-[#1558b0]"
     : ds.state === "connected"
       ? "border-[#c4e2d0] bg-[#e9f5ee] text-risk-stable"
       : "border-[#f3c2c2] bg-[#fdecec] text-risk-high";
@@ -41,7 +41,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <header className="border-b-2 border-host-blue bg-white">
             <div className="mx-auto flex max-w-[1440px] items-stretch justify-between px-4">
               <div className="flex min-w-0 flex-1 items-center gap-4">
-                <div className="shrink-0 py-3 text-[17px] font-bold text-host-blue">
+                <div className="shrink-0 py-3 text-[17px] font-semibold text-host-blue">
                   ICU 临床监护
                   <span
                     title={ds.detail}
@@ -59,7 +59,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <PlatformNav />
               </div>
               <div className="hidden shrink-0 items-center gap-2 py-2 md:flex">
-                <span className="hidden text-[13px] text-host-muted xl:inline">
+                <span className="hidden text-[13px] text-host-muted 2xl:inline">
                   重症医学科
                 </span>
                 <HostBridgeStatus mode={mode} demoPresetId={demoPresetId} />

@@ -35,7 +35,7 @@ export default function QualityBoard({
   const stat = (label: string, value: string, note?: string, danger = false) => (
     <div className="border border-[#d3e0f0] bg-[#f7fafd] px-3 py-2">
       <div className="text-[12px] text-host-muted">{label}</div>
-      <div className={`text-[20px] font-bold tabular-nums ${danger ? "text-risk-warn" : ""}`}>
+      <div className={`text-[20px] font-semibold tabular-nums ${danger ? "text-risk-warn" : ""}`}>
         {value}
       </div>
       {note && <div className="text-[12px] leading-5 text-host-muted">{note}</div>}
@@ -55,13 +55,12 @@ export default function QualityBoard({
   (summary?.patients ?? []).forEach((p) =>
     candidateCounts.set(p.candidateStatus, (candidateCounts.get(p.candidateStatus) ?? 0) + 1));
 
-  const trendMax = Math.max(1, ...(summary?.trend.map((t) => t.denominator ?? 0) ?? []));
 
   return (
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">ICU-05 质控{demo ? "（DEMO）" : ""}</h1>
+          <h1 className="text-[16px] font-semibold">ICU-05 质控{demo ? "（演示）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             感染性休克 Bundle
           </span>
@@ -71,7 +70,7 @@ export default function QualityBoard({
             </span>
           )}
         </div>
-        <div className="mt-3 border border-[#f3c2c2] bg-[#fdecec] px-3 py-2 text-[13px] leading-6 text-[#8a1f1f]">
+        <div className="mt-3 border border-[#b9dcf6] bg-[#e5f2fc] px-3 py-2 text-[13px] leading-6 text-[#1558b0]">
           <strong>{K01_CONFLICT_NOTICE}</strong>
         </div>
         {summary && (
@@ -84,7 +83,7 @@ export default function QualityBoard({
 
       {!summary ? (
         <section className="panel px-4 py-10 text-center">
-          <div className="text-[16px] font-bold text-risk-high">质控规则源未接通</div>
+          <div className="text-[16px] font-semibold text-risk-high">质控规则源未接通</div>
           <p className="pt-2 text-[13px] leading-6 text-host-muted">
             {unavailableReason ?? "ICU-05 正式统计未接通。"}不回退演示数据。
           </p>
@@ -95,7 +94,7 @@ export default function QualityBoard({
             <h2 className="panel-title">
               {demo ? "演示质控汇总" : "严格口径汇总"}
             </h2>
-            <div className="grid grid-cols-2 gap-2 px-4 py-3 md:grid-cols-3 xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2 px-4 py-3 md:grid-cols-4">
               {stat(demo ? "演示分母" : "正式分母", numText(summary.denominator))}
               {stat("正式完成", numText(summary.completed))}
               {stat("正式未完成", numText(summary.incomplete))}
@@ -128,7 +127,7 @@ export default function QualityBoard({
 
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
             <section className="panel">
-              <h2 className="panel-title">Bundle 分项指标{demo ? "（DEMO）" : ""}</h2>
+              <h2 className="panel-title">Bundle 分项指标</h2>
               {summary.bundleItems.length ? (
                 <div className="overflow-x-auto">
                   <table className="data-table">
@@ -153,7 +152,7 @@ export default function QualityBoard({
             </section>
 
             <section className="panel">
-              <h2 className="panel-title">时间趋势{demo ? "（DEMO）" : ""}</h2>
+              <h2 className="panel-title">时间趋势</h2>
               {summary.trend.length ? (
                 <div className="space-y-1.5 px-4 py-3 text-[13px]">
                   {summary.trend.map((point) => (
@@ -162,14 +161,14 @@ export default function QualityBoard({
                       <div className="relative h-4 flex-1 bg-[#eef3fa]">
                         {point.denominator !== null && point.completed !== null && (
                           <div className="absolute left-0 top-0 h-4 bg-host-blue"
-                            style={{ width: `${Math.min(100, (point.completed / trendMax) * 100)}%` }} />
+                            style={{ width: `${point.rate !== null ? Math.min(100, point.rate) : point.denominator ? Math.min(100, (point.completed / point.denominator) * 100) : 0}%` }} />
                         )}
                       </div>
                       <span className="w-44 shrink-0 tabular-nums">
                         {point.completed === null || point.denominator === null
                           ? "未知"
                           : `完成 ${point.completed} / 分母 ${point.denominator}`}
-                        {point.rate !== null ? ` · ${point.rate}%（DEMO）` : ""}
+                        {point.rate !== null ? ` · ${point.rate}%` : ""}
                       </span>
                     </div>
                   ))}
@@ -182,7 +181,7 @@ export default function QualityBoard({
 
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
             <section className="panel">
-              <h2 className="panel-title">医疗组对比{demo ? "（DEMO）" : ""}</h2>
+              <h2 className="panel-title">医疗组对比</h2>
               {summary.groups.length ? (
                 <div className="overflow-x-auto">
                   <table className="data-table">
@@ -222,7 +221,7 @@ export default function QualityBoard({
           </div>
 
           <section className="panel">
-            <h2 className="panel-title">患者明细{demo ? "（DEMO）" : ""}</h2>
+            <h2 className="panel-title">患者明细</h2>
             <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
               {["all", "confirmed", "high_probability", "probable", "pending_review", "not_candidate", "undetermined"].map((value) => (
                 <button key={value} type="button"
@@ -263,7 +262,7 @@ export default function QualityBoard({
                       <td>
                         <span className={`border px-1.5 py-px text-[12px] font-semibold ${
                           p.candidateStatus === "confirmed"
-                            ? "border-[#f3c2c2] bg-[#fdecec] text-risk-high"
+                            ? "border-[#b9dcf6] bg-[#e5f2fc] text-[#1558b0]"
                             : p.candidateStatus === "pending_review"
                               ? "border-[#f0dcbb] bg-[#fdf3e3] text-risk-warn"
                               : "border-[#d7d5d2] bg-[#f0efed] text-host-muted"

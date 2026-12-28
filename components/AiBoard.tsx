@@ -136,7 +136,7 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
     <div className="space-y-3">
       <div className="panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[18px] font-bold">AI 工作台{demo ? "（演示）" : ""}</h1>
+          <h1 className="text-[16px] font-semibold">AI 工作台{demo ? "（演示）" : ""}</h1>
           <span className="text-[13px] text-host-muted">
             截面 {formatDateTime(overview.asOf ?? overview.time)}
           </span>
@@ -170,16 +170,13 @@ export default function AiBoard({ bundle }: { bundle: SelectedBundle }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+      <div className="columns-1 gap-3 xl:columns-2">
         {sections.map((section) => (
-          <section key={section.code} className="panel">
+          <section key={section.code} className="panel mb-3 break-inside-avoid">
             <h2 className="panel-title">
               {section.title}
-              <span className="ml-2 border border-[#d7e5f7] bg-[#f4f8ff] px-1.5 py-px text-[12px] font-semibold text-host-blue">
-                {section.provenance}
-              </span>
             </h2>
-            <div className="space-y-1 px-4 py-3 text-[13px] leading-6">
+            <div className="space-y-1 px-4 py-3 text-[13px] leading-[1.7]">
               {section.lines.map((line, idx) => <p key={idx}>{line}</p>)}
               {section.missing.length > 0 && (
                 <p className="text-[12.5px] font-semibold text-risk-warn">

@@ -691,3 +691,58 @@ describe("POST /api/ai/features 路由", () => {
     expect(outOfScope.status).toBe(403);
   });
 });
+
+describe("新增六项患者 AI（DEMO 模板）", () => {
+  const demoDeps = { llm: null, dataModeOverride: "demo" as const };
+  const cases = [
+    ["handover-draft", "交班草稿", "建议核查"],
+    ["rounds-points", "查房要点", "重点关注"],
+    ["order-check", "医嘱核查提示", "不下医嘱"],
+    ["lab-interpretation", "检验异常解读", "参考"],
+    ["transfer-summary", "转科/出院小结", "待人工填写"],
+    ["family-communication", "家属沟通要点", "不作确定性承诺"],
+  ] as const;
+
+  it("六项模板生成、中文人话、待人工审核", async () => {
+    vi.stubEnv("DATA_MODE", "demo");
+    for (const [feature, title, keyword] of cases) {
+      const result = await runAiFeature(
+        { feature, patientId: "p01" }, demoDeps);
+      expect(result.mode).toBe("template");
+      expect(result.requiresReview).toBe(true);
+      expect(result.draft).toContain(title);
+      expect(result.draft).toContain(keyword);
+      expect(result.draft).toContain("待人工审核");
+      expect(result.draft).not.toMatch(/pending_review|patientId|stayId/);
+    }
+  });
+
+  it("患者不存在 404；真实未配置 503", async () => {
+    vi.stubEnv("DATA_MODE", "demo");
+    await expect(runAiFeature(
+      { feature: "handover-draft", patientId: "p999" }, demoDeps))
+      .rejects.toMatchObject({ status: 404 });
+    await expect(runAiFeature(
+      { feature: "family-communication", patientId: "p01" },
+      { llm: null, dataModeOverride: "real" }))
+      .rejects.toMatchObject({ status: 503, code: "ai_unconfigured" });
+  });
+
+  it("LLM 事实脱敏：无姓名床号", async () => {
+    vi.stubEnv("DATA_MODE", "demo");
+    const prompts: string[] = [];
+    const llm: LlmChatClient = {
+      model: "fake-model",
+      async chat(messages) {
+        prompts.push(messages.map((m) => m.content).join("\n"));
+        return { content: "该患者交班要点已整理，待人工审核。", model: "fake-model" };
+      },
+    };
+    const result = await runAiFeature(
+      { feature: "handover-draft", patientId: "p01" },
+      { llm, dataModeOverride: "demo" });
+    expect(result.mode).toBe("llm");
+    expect(prompts[0]).not.toContain("王建国");
+    expect(prompts[0]).not.toContain("ICU-01");
+  });
+});

@@ -64,8 +64,8 @@ function vitalSeverity(code: MetricCode, value: number | null | undefined): "nor
 
 const TAG_STYLE: Record<CardTag["level"], string> = {
   info: "border-[#b9dcf6] bg-[#e5f2fc] text-[#1558b0]",
-  low: "border-[#c4e2d0] bg-[#e9f5ee] text-risk-stable",
-  medium: "border-[#f0dcbb] bg-[#fdf3e3] text-[#92580a]",
+  low: "border-[#d7e5f7] bg-[#f4f8ff] text-[#1558b0]",
+  medium: "border-[#d7e5f7] bg-[#f4f8ff] text-[#1558b0]",
   high: "border-[#f3c2c2] bg-[#fdecec] text-risk-high",
   unknown: "border-[#d7d5d2] bg-[#f0efed] text-host-muted",
 };
@@ -161,13 +161,10 @@ export default function OverviewBoard({
             style={{ borderLeftColor: RISK_BAR[card.risk] }}
           >
             <div className="flex items-center gap-2 border-b border-[#e3ecf8] bg-[#f7fafd] px-3 py-2">
-              <span className="text-[16px] font-bold tabular-nums">{card.bed ?? "床位未知"}</span>
-              <span className="min-w-0 flex-1 truncate text-center text-[15px] font-bold">{card.name ?? "姓名未知"}</span>
+              <span className="text-[16px] font-semibold tabular-nums">{card.bed ?? "床位未知"}</span>
+              <span className="min-w-0 flex-1 truncate text-center text-[15px] font-semibold">{card.name ?? "姓名未知"}</span>
               <span className="whitespace-nowrap text-[12px] text-host-muted tabular-nums">
                 {card.losDays === null ? "入科天数未知" : `入科${card.losDays}天`}
-              </span>
-              <span title="床位状态" className="whitespace-nowrap border border-[#b9dcf6] bg-[#e5f2fc] px-1.5 text-[12px] font-semibold leading-5 text-[#1558b0]">
-                占用
               </span>
               <span title="患者状态"><RiskBadge level={card.risk} /></span>
             </div>
@@ -185,14 +182,7 @@ export default function OverviewBoard({
                     未知
                   </div>
                 )}
-                <span className={`flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[12px] font-bold ${
-                  card.sex === "男" ? "bg-[#e5f2fc] text-host-blue"
-                    : card.sex === "女" ? "bg-[#fce8ed] text-[#c2435f]"
-                      : "bg-[#f0efed] text-host-muted"
-                }`}>
-                  {card.sex || "未知"}
-                </span>
-                <span className="text-[13px] font-semibold tabular-nums">{card.age === null ? "未知" : `${card.age}岁`}</span>
+                <span className="text-[13px] font-semibold tabular-nums">{card.sex || "未知"} · {card.age === null ? "年龄未知" : `${card.age}岁`}</span>
               </div>
 
               <div className="min-w-0 flex-1 text-[13px] leading-6">
@@ -246,7 +236,7 @@ export default function OverviewBoard({
                   <span
                     key={code}
                     className={
-                      severity === "critical" ? "font-bold text-risk-high"
+                      severity === "critical" ? "font-semibold text-risk-high"
                         : severity === "abnormal" ? "font-semibold text-risk-warn"
                           : "text-host-muted"
                     }
@@ -299,11 +289,11 @@ export default function OverviewBoard({
 
         {!filtering && Array.from({ length: emptyBeds }, (_, i) => (
           <article key={`empty-${i}`} className="panel flex min-h-[180px] flex-col bg-[#f4f6f9]">
-            <div className="flex items-center justify-between border-b border-[#e3ecf8] px-3 py-2 text-[16px] font-bold text-host-muted">
+            <div className="flex items-center justify-between border-b border-[#e3ecf8] px-3 py-2 text-[16px] font-semibold text-host-muted">
               <span>空床</span>
               <span className="border border-[#d7d5d2] bg-[#f0efed] px-1.5 text-[12px] font-semibold leading-5">空闲</span>
             </div>
-            <div className="flex flex-1 items-center justify-center text-[22px] font-bold text-[#b6c2d4]">
+            <div className="flex flex-1 items-center justify-center text-[16px] font-semibold text-host-muted">
               空床
             </div>
           </article>

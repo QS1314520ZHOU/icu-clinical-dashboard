@@ -107,7 +107,7 @@ export default function SeriesChart({
         </span>
         <span className="ml-auto text-[12px] text-host-muted">
           {refRange ? `参考 ${refRange[0]}–${refRange[1]}` : "无参考范围"}
-          {source ? ` · ${source}` : ""}
+
         </span>
       </figcaption>
       <div
@@ -143,7 +143,7 @@ export default function SeriesChart({
         {[min, (min + max) / 2, max].map((tick, i) => (
           <g key={i}>
             <line x1={padL} x2={width - padR} y1={y(tick)} y2={y(tick)} stroke="#d3e0f0" strokeWidth="1" />
-            <text x={padL - 5} y={y(tick) + 4} textAnchor="end" fontSize="10" fill="#64748c">
+            <text x={padL - 5} y={y(tick) + 4} textAnchor="end" fontSize="12" fill="#64748c">
               {fmt(tick)}
             </text>
           </g>
@@ -152,7 +152,7 @@ export default function SeriesChart({
           <text
             key={i} x={x(tick)} y={height - 6}
             textAnchor={i === 0 ? "start" : i === 2 ? "end" : "middle"}
-            fontSize="10" fill="#64748c"
+            fontSize="12" fill="#64748c"
           >
             {fmtHour(tick)}
           </text>
@@ -227,7 +227,7 @@ export function MultiSeriesChart({ series, formatHour, height = 150 }: {
       </div>
     );
   }
-  const colors = ["#1e6fd9", "#d97706", "#2e8b57"];
+  const colors = ["#1e6fd9", "#1558b0", "#7fb2e8"];
   const normalized = usable.map((s) => {
     const scale = s.refRange && s.refRange[1] > 0
       ? s.refRange[1]
@@ -287,9 +287,9 @@ export function MultiSeriesChart({ series, formatHour, height = 150 }: {
       )}
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="联合趋势图">
         <line x1={padL} x2={width - padR} y1={y(100)} y2={y(100)} stroke="#d97706" strokeDasharray="4 3" />
-        <text x={padL - 5} y={y(100) + 4} textAnchor="end" fontSize="10" fill="#64748c">100%</text>
+        <text x={padL - 5} y={y(100) + 4} textAnchor="end" fontSize="12" fill="#64748c">100%</text>
         {[hourMin, hourMax].map((tick, i) => (
-          <text key={i} x={x(tick)} y={height - 6} textAnchor={i === 0 ? "start" : "end"} fontSize="10" fill="#64748c">
+          <text key={i} x={x(tick)} y={height - 6} textAnchor={i === 0 ? "start" : "end"} fontSize="12" fill="#64748c">
             {fmtHour(tick)}
           </text>
         ))}

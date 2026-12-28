@@ -157,7 +157,7 @@ export default function AlertsBoard({
   return (
     <div>
       <div className="panel mb-3 px-4 py-3">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-nowrap gap-1.5">
           {LIFECYCLE_FILTERS.map((filter) => (
             <button key={filter.value} type="button" title={filter.mapping}
               className={`chip-btn ${lifecycle === filter.value ? "active" : ""}`}
@@ -237,16 +237,16 @@ export default function AlertsBoard({
                   <tr key={alert.id}
                     ref={highlighted ? highlightedRef : undefined}
                     className={highlighted ? "bg-[#fff3d6] outline outline-2 outline-[#d97706]" : ""}>
-                    <td>
+                    <td className="w-[76px]">
                       <RiskBadge level={alert.level} />
                       {hint.hinted && (
-                        <span className="mt-1 block border border-[#f3c2c2] bg-[#fdecec] px-1.5 py-px text-[12px] font-semibold text-risk-high">
+                        <span className="mt-1 block whitespace-nowrap border border-[#f0dcbb] bg-[#fdf3e3] px-1.5 py-px text-[12px] font-semibold text-[#92580a]">
                           待升级提示
                         </span>
                       )}
                     </td>
                     <td className="whitespace-nowrap">
-                      <span className="font-bold tabular-nums">{alert.bed || "床位未知"}</span>
+                      <span className="font-semibold tabular-nums">{alert.bed || "床位未知"}</span>
                       <Link href={`/patients/${encodeURIComponent(alert.patientId)}`}
                         className="ml-2 font-semibold text-host-blue hover:underline">
                         {alert.patientName || "未命名"}
@@ -273,7 +273,7 @@ export default function AlertsBoard({
                         </span>
                       )}
                     </td>
-                    <td className="min-w-[260px]">
+                    <td className="max-w-[420px]">
                       {alert.evidence.reason || "证据缺失"}
                       <span className="block text-[12px] text-host-muted tabular-nums">
                         SOFA {alert.evidence.baselineSofa ?? "缺失"} → {alert.evidence.currentSofa ?? "缺失"}
@@ -284,7 +284,7 @@ export default function AlertsBoard({
                       </span>
                     </td>
                     <td className="whitespace-nowrap">
-                      <span className={alert.status === "pending" ? "font-bold text-risk-high" : "font-semibold"}>
+                      <span className={alert.status === "pending" ? "font-semibold text-[#92580a]" : "font-semibold"}>
                         {STATUS_TO_LIFECYCLE[alert.status]}
                       </span>
                       <span className="block text-[12px] text-host-muted">
@@ -295,7 +295,7 @@ export default function AlertsBoard({
                       </span>
                     </td>
                     <td className="whitespace-nowrap">
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-nowrap gap-1.5">
                         {ACTIONS.filter((a) => a.status !== alert.status).map((action) => (
                           <button key={action.status} type="button"
                             className={action.status === "acknowledged" ? "btn" : "btn btn-ghost"}
