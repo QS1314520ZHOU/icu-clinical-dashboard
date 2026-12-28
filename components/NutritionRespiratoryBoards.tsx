@@ -23,18 +23,24 @@ import {
   type CalcRow, type CheckLevel, type RuleCheck,
 } from "@/lib/nutrition-respiratory";
 
+// 状态色克制：正常退后为灰，待复核橙、异常深橙；红只留 SpO₂<90 等危急值
 const LEVEL_STYLE: Record<CheckLevel, string> = {
-  ok: "text-risk-stable", warn: "text-[#92580a] font-semibold",
-  danger: "text-risk-high font-semibold", unknown: "text-host-muted",
+  ok: "text-host-muted", warn: "text-[#92580a] font-semibold",
+  danger: "text-[#c2410c] font-semibold", unknown: "text-host-muted",
 };
 const LEVEL_LABEL: Record<CheckLevel, string> = {
   ok: "正常", warn: "待复核", danger: "异常", unknown: "未知",
 };
+const worstLevel = (checks: RuleCheck[]): CheckLevel =>
+  checks.some((c) => c.level === "danger") ? "danger"
+  : checks.some((c) => c.level === "warn") ? "warn"
+  : checks.some((c) => c.level === "unknown") ? "unknown" : "ok";
 
 function CheckList({ checks }: { checks: RuleCheck[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="data-table">
+      <table className="data-table" style={{ tableLayout: "fixed" }}>
+        <colgroup><col style={{ width: 168 }} /><col style={{ width: 84 }} /><col /></colgroup>
         <thead><tr><th>核查项</th><th>状态</th><th>依据</th></tr></thead>
         <tbody>
           {checks.map((c) => (
@@ -50,34 +56,47 @@ function CheckList({ checks }: { checks: RuleCheck[] }) {
   );
 }
 
-function Fold({ title, demo, children, open }: {
-  title: string; demo?: boolean; children: React.ReactNode; open?: boolean;
+/** 次要区块折叠：默认收起，标题右侧给状态徽标，开合指示由 globals .fold 提供。 */
+function Fold({ title, badge, children, open }: {
+  title: string; badge?: { text: string; level: CheckLevel };
+  children: React.ReactNode; open?: boolean;
 }) {
   return (
-    <details className="panel" open={open}>
-      <summary className="panel-title cursor-pointer list-none">
-        {title}{demo && <span className="tag-demo">演示派生</span>}
-        <span className="ml-auto text-[12px] font-normal text-host-muted">展开/收起</span>
+    <details className="panel fold" open={open}>
+      <summary className="panel-title cursor-pointer">
+        {title}
+        <span className={`ml-auto text-[13px] ${badge ? LEVEL_STYLE[badge.level] : ""}`}>
+          {badge?.text ?? ""}
+        </span>
       </summary>
       <div className="px-4 py-3">{children}</div>
     </details>
   );
 }
 
+function SubHead({ children }: { children: React.ReactNode }) {
+  return <h3 className="pb-1 pt-3 text-[13px] font-semibold first:pt-0">{children}</h3>;
+}
+
 /** 计算口径表：公式 + 本患者代入 + 结果 + 指南来源，缺失不代入。 */
 function CalcTable({ rows }: { rows: CalcRow[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="data-table">
+      <table className="data-table calc-table" style={{ tableLayout: "fixed", minWidth: 860 }}>
+        <colgroup>
+          <col style={{ width: "13%" }} /><col style={{ width: "31%" }} />
+          <col style={{ width: "27%" }} /><col style={{ width: "15%" }} />
+          <col style={{ width: "14%" }} />
+        </colgroup>
         <thead><tr><th>项目</th><th>公式</th><th>代入数值</th><th>结果</th><th>指南来源</th></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.item}>
-              <td className="font-semibold whitespace-nowrap">{r.item}</td>
+              <td className="font-semibold">{r.item}</td>
               <td>{r.formula}</td>
               <td className="tabular-nums">{r.substitution}</td>
-              <td className="tabular-nums">{r.result}</td>
-              <td className="text-host-muted">{r.source}</td>
+              <td className="font-semibold tabular-nums">{r.result}</td>
+              <td className="text-[12px] text-host-muted">{r.source}</td>
             </tr>
           ))}
         </tbody>
@@ -143,16 +162,47 @@ function labTrend(labs: LabItem[], code: string, label: string) {
   );
 }
 
-function KpiStrip({ items }: { items: { label: string; value: string; level?: CheckLevel }[] }) {
+/** 首屏结论条：一行结论 + 对齐的指标格（只放核查表/参数区没有的数，不重复）。 */
+function ConclusionPanel({ conclusion, items }: {
+  conclusion: string;
+  items: { label: string; value: string; level?: CheckLevel }[];
+}) {
   return (
-    <div className="panel flex flex-wrap gap-x-8 gap-y-2 px-4 py-3">
-      {items.map((i) => (
-        <div key={i.label}>
-          <div className="text-[12px] text-host-muted">{i.label}</div>
-          <div className={`text-[15px] font-semibold tabular-nums ${i.level ? LEVEL_STYLE[i.level] : ""}`}>
-            {i.value}
+    <div className="panel px-4 py-3">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <span className="text-[12px] font-semibold text-host-blue">结论</span>
+        <span className="text-[15px] font-semibold">{conclusion}</span>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[#e3ecf8] pt-2 sm:grid-cols-3 lg:grid-cols-6">
+        {items.map((i) => (
+          <div key={i.label}>
+            <div className="text-[12px] text-host-muted">{i.label}</div>
+            <div className={`text-[15px] font-semibold tabular-nums ${i.level ? LEVEL_STYLE[i.level] : ""}`}>
+              {i.value}
+            </div>
           </div>
-        </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 流程条：当前步蓝底加粗，其余退后；异常步保留橙色字。 */
+function FlowStrip({ steps, current }: {
+  steps: { label: string; level?: CheckLevel }[]; current: number;
+}) {
+  return (
+    <div className="panel flex flex-wrap items-center gap-x-1.5 gap-y-1 px-4 py-2 text-[13px]">
+      <span className="mr-1 font-semibold">管理流程</span>
+      {steps.map((s, i) => (
+        <span key={s.label} className="flex items-center gap-1.5">
+          {i > 0 && <span className="text-host-muted">→</span>}
+          <span className={i === current
+            ? "rounded bg-[#e8f1fd] px-1.5 py-0.5 font-semibold text-host-blue"
+            : s.level === "danger" || s.level === "warn" ? LEVEL_STYLE[s.level] : "text-host-muted"}>
+            {s.label}
+          </span>
+        </span>
       ))}
     </div>
   );
@@ -253,35 +303,42 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
     demo ? demoNutrition(item.patient.id, item.snapshot.hour)
       : { ...input, route: null, startHour: null, weightKg: null,
           deliveredKcal24: null, intolerance: null }));
+  const attention = checks.filter((c) => c.level === "danger" || c.level === "warn");
+  const unknownCount = checks.filter((c) => c.level === "unknown").length;
+  const kcalAttain = attain("热量达标")?.detail.match(/达标 \d+%/)?.[0];
+  const proteinAttain = attain("蛋白达标")?.detail.match(/达标 \d+%/)?.[0];
+  const conclusion = [
+    input.route ? `${input.route}营养` : "营养途径未知",
+    kcalAttain ? `热量${kcalAttain}` : "热量达标未知",
+    proteinAttain ? `蛋白${proteinAttain}` : "蛋白达标未知",
+    attention.length ? `${attention.map((c) => c.label).join("、")}待处理` : "核查无异常",
+    unknownCount ? `${unknownCount} 项未知` : null,
+  ].filter(Boolean).join(" · ");
+  const flowSteps = ["筛查评估", "启动门控", "途径选择", "分期递增", "耐受与代谢监测", "肠外时机", "过渡经口"];
+  const currentStep = !input.route ? 1
+    : attention.some((c) => ["喂养耐受", "再喂养风险", "血糖"].includes(c.label)) ? 4
+    : attention.some((c) => c.label.includes("达标")) ? 3
+    : pnDecision.level === "warn" || pnDecision.level === "danger" ? 5 : 4;
   return (
     <div className="space-y-3">
       <PageHead bundle={bundle} title="营养支持" basePath="/nutrition" />
-      <div className="panel flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 text-[13px]">
-        <span className="font-semibold">管理流程</span>
-        {["筛查评估", "启动门控", "途径选择", "分期递增", "耐受与代谢监测", "肠外时机", "过渡经口"].map((step, i) => (
-          <span key={step} className="flex items-center gap-2">
-            {i > 0 && <span className="text-host-muted">→</span>}<span>{step}</span>
-          </span>
-        ))}
-      </div>
+      <FlowStrip steps={flowSteps.map((label) => ({ label }))} current={currentStep} />
       {!demo && (
         <div className="panel px-4 py-3 text-[13px] text-host-muted">
           营养结构化数据（途径/给予量/耐受/体重）接口未接入，以下均为未知，不编造；检验趋势取适配层已有指标。
         </div>
       )}
-      <KpiStrip items={[
+      <ConclusionPanel conclusion={conclusion} items={[
         { label: "NRS2002", value: nrs.score === null ? "待核实" : `${nrs.score} 分 · ${nrs.risk}`,
           level: nrs.score === null ? "unknown" : nrs.score >= 3 ? "warn" : "ok" },
-        { label: "途径", value: input.route ?? "未知" },
-        { label: "热量达标", value: attain("热量达标")?.detail.match(/达标 \d+%/)?.[0] ?? "未知",
-          level: attain("热量达标")?.level },
-        { label: "蛋白达标", value: attain("蛋白达标")?.detail.match(/达标 \d+%/)?.[0] ?? "未知",
-          level: attain("蛋白达标")?.level },
-        { label: "体重", value: input.weightKg ? `${input.weightKg} kg` : "未知" },
+        { label: "计重体重", value: dosing.dosingKg === null ? "未知" : `${dosing.dosingKg} kg` },
         { label: "肠内速率", value: det.enteralRateMlH === null ? "未知" : `${det.enteralRateMlH} mL/h` },
         { label: "累计热量缺口", value: gap.kcalDeficit === null ? "未知" : `${gap.kcalDeficit} kcal`,
           level: gap.kcalPct === null ? "unknown" : gap.kcalPct >= 80 ? "ok" : gap.kcalPct >= 60 ? "warn" : "danger" },
-        { label: "非营养热量", value: nonNutri === null ? "未知" : `${nonNutri} kcal/日` },
+        { label: "累计蛋白缺口", value: gap.proteinDeficit === null ? "未知" : `${gap.proteinDeficit} g`,
+          level: gap.proteinPct === null ? "unknown" : gap.proteinPct >= 80 ? "ok" : "warn" },
+        { label: "非营养热量", value: nonNutri === null ? "未知" : `${nonNutri} kcal/日`,
+          level: nonNutri === null ? "unknown" : nonNutri >= 300 ? "warn" : undefined },
       ]} />
       <section className="panel">
         <h2 className="panel-title">
@@ -290,56 +347,29 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
         </h2>
         <CheckList checks={checks} />
       </section>
-      <Fold title="启动门控与肠外营养时机" demo={demo}>
+      <Fold title="启动门控与肠外营养时机"
+        badge={{ text: LEVEL_LABEL[worstLevel([...readiness, pnDecision])],
+          level: worstLevel([...readiness, pnDecision]) }}>
         <CheckList checks={[...readiness, pnDecision]} />
       </Fold>
-      <Fold title="计重体重与累计缺口" demo={demo}>
-        <CheckList checks={[
-          { label: "计重体重", level: dosing.dosingKg === null ? "unknown" : "ok", detail: dosing.basis },
-          { label: "累计热量", level: gap.kcalPct === null ? "unknown" : gap.kcalPct > 110 ? "warn" : gap.kcalPct >= 80 ? "ok" : "warn",
-            detail: gap.kcalDeficit === null ? "逐日给予量未接入，累计缺口未知"
-              : `${gap.days} 天累计给予达目标 ${gap.kcalPct}%，缺口 ${gap.kcalDeficit} kcal（早期目标已按低热卡分期）` },
-          { label: "累计蛋白", level: gap.proteinPct === null ? "unknown" : gap.proteinPct >= 80 ? "ok" : "warn",
-            detail: gap.proteinDeficit === null ? "逐日蛋白给予量未接入"
-              : `${gap.days} 天累计蛋白达目标 ${gap.proteinPct}%，缺口 ${gap.proteinDeficit} g` },
-          { label: "非营养热量", level: nonNutri === null ? "unknown" : nonNutri >= 300 ? "warn" : "ok",
-            detail: nonNutri === null ? "丙泊酚/葡萄糖/枸橼酸热量未接入，总热量可能低估"
-              : `丙泊酚、葡萄糖与枸橼酸合计约 ${nonNutri} kcal/日，计入总热量防过度喂养` },
-          { label: "能量测定", level: "unknown", detail: "间接测热未接入，目标为体重法估算（每周复评）" },
-        ]} />
-      </Fold>
-      <Fold title="计算口径（公式与代入数值）" demo={demo} open>
-        <CalcTable rows={nutritionCalcRows({
-          sex, weightKg: input.weightKg, heightCm: det.heightCm, icuDays,
-          deliveredKcal24: input.deliveredKcal24, deliveredProtein24: input.deliveredProtein24,
-          days: det.days, propofolMlH: det.propofolMlH, dextroseG24: det.dextroseG24,
-          citrateMmol24: det.citrateMmol24, nrs: det.nrs,
-          mnutric: { age: detail.patient.age, apache2: det.mnutric.apache2,
-            sofa: detail.snapshot.sofa.complete ? detail.snapshot.sofa.total : null,
-            comorbidities: det.mnutric.comorbidities, preIcuDays: det.mnutric.preIcuDays },
-          phosphateSeries: phosSeries,
-        })} />
-        <p className="pt-2 text-[13px] text-host-muted">
-          {demo ? "演示数据代入，数值随演示患者变化。" : "真实模式缺失项不代入、不估算。"}
-          目标为体重法估算，间接测热未接入。
-        </p>
-      </Fold>
-      <Fold title="特殊人群营养要点" demo={demo}>
-        <CheckList checks={special} />
-      </Fold>
-      <Fold title="营养风险筛查（NRS2002 要素）" demo={demo}>
+      <Fold title="风险筛查与特殊人群"
+        badge={{ text: nrs.score === null ? "待核实" : `NRS2002 ${nrs.score} 分`,
+          level: nrs.score === null ? "unknown" : nrs.score >= 3 ? "warn" : "ok" }}>
+        <SubHead>NRS2002 要素</SubHead>
         <CheckList checks={nrs.elements} />
         <p className="pt-2 text-[13px] text-host-muted">
           总分 {nrs.score === null ? "要素不全，待核实（不给假分）" : `${nrs.score} 分，${nrs.risk}（≥3 分为有营养风险）`}
           {det.heightCm ? ` · 身高 ${det.heightCm} cm` : ""}
         </p>
+        <SubHead>特殊人群要点</SubHead>
+        <CheckList checks={special} />
       </Fold>
-      <Fold title="热量 / 蛋白目标与达标趋势" demo={demo}>
+      <Fold title="热量 / 蛋白目标与达标趋势">
         {det.days.length === 0
           ? <p className="text-[13px] text-host-muted">给予量未接入，达标趋势未知（不估算）。</p>
           : (
             <div className="overflow-x-auto">
-              <table className="data-table">
+              <table className="data-table" style={{ tableLayout: "fixed" }}>
                 <thead><tr><th>入科天</th><th>热量目标</th><th>热量给予</th><th>达标</th><th>蛋白目标</th><th>蛋白给予</th><th>达标</th></tr></thead>
                 <tbody>
                   {det.days.map((d) => (
@@ -356,7 +386,8 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
             </div>
           )}
       </Fold>
-      <Fold title="途径 / 速率 / 中断" demo={demo}>
+      <Fold title="途径、耐受与中断">
+        <SubHead>途径 / 速率 / 中断</SubHead>
         <CheckList checks={[
           { label: "喂养途径", level: input.route ? "ok" : "unknown",
             detail: input.route ? `${input.route}营养${det.formula ? ` · ${det.formula}` : ""}` : "途径未接入" },
@@ -370,19 +401,18 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
               : det.interruptions.length === 0 ? "近24h无中断记录"
               : det.interruptions.map((x) => `${x.reason} ${x.hours} 小时`).join("；") },
         ]} />
-      </Fold>
-      <Fold title="胃肠耐受记录" demo={demo}>
+        <SubHead>胃肠耐受记录</SubHead>
         {det.tolerance === null
           ? <p className="text-[13px] text-host-muted">耐受记录未接入，胃残余/腹胀/腹泻/呕吐未知。</p>
           : (
             <div className="overflow-x-auto">
-              <table className="data-table">
+              <table className="data-table" style={{ tableLayout: "fixed" }}>
                 <thead><tr><th>时点</th><th>胃残余</th><th>腹胀</th><th>腹泻</th><th>呕吐</th></tr></thead>
                 <tbody>
                   {det.tolerance.map((t) => (
                     <tr key={t.hourAgo} className="tabular-nums">
                       <td>{t.hourAgo} 小时前</td>
-                      <td className={(t.gastricResidualMl ?? 0) > 500 ? "font-semibold text-risk-high" : ""}>
+                      <td className={(t.gastricResidualMl ?? 0) > 500 ? "font-semibold text-[#c2410c]" : ""}>
                         {t.gastricResidualMl === null ? "未测" : `${t.gastricResidualMl} mL`}
                       </td>
                       <td>{t.bloating === null ? "未记录" : t.bloating ? "有" : "无"}</td>
@@ -394,26 +424,36 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
               </table>
             </div>
           )}
-      </Fold>
-      <Fold title="不耐受处理路径" demo={demo}>
+        <SubHead>不耐受处理路径</SubHead>
         <CheckList checks={intolerancePathwayChecks(det.tolerance, det.interruptions)} />
       </Fold>
-      <Fold title="再喂养电解质与血糖监测" demo={demo}>
-        <CheckList checks={[refeedingRiskCheck(det.nrs, electrolytesLow), refeedingCheck(phosSeries),
-          ...checks.filter((c) => c.label === "再喂养风险" || c.label === "血糖")]} />
-        <div className="grid gap-3 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Fold title="代谢监测（再喂养 / 血糖 / 蛋白）">
+        <CheckList checks={[refeedingRiskCheck(det.nrs, electrolytesLow), refeedingCheck(phosSeries)]} />
+        <div className="grid gap-3 pt-3 sm:grid-cols-2 lg:grid-cols-3">
           {labTrend(workspace.labs, "phos", "血磷")}
           {labTrend(workspace.labs, "k", "钾")}
           {labTrend(workspace.labs, "mg", "镁")}
           {labTrend(workspace.labs, "glu", "血糖")}
-        </div>
-      </Fold>
-      <Fold title="白蛋白 / 前白蛋白趋势" demo={demo}>
-        <div className="grid gap-3 sm:grid-cols-2">
           {labTrend(workspace.labs, "alb", "白蛋白")}
           {labTrend(workspace.labs, "prealb", "前白蛋白")}
         </div>
         <p className="pt-2 text-[13px] text-host-muted">白蛋白受炎症与液体分布影响，不单独作营养判定。</p>
+      </Fold>
+      <Fold title="计算口径（公式与代入数值）">
+        <CalcTable rows={nutritionCalcRows({
+          sex, weightKg: input.weightKg, heightCm: det.heightCm, icuDays,
+          deliveredKcal24: input.deliveredKcal24, deliveredProtein24: input.deliveredProtein24,
+          days: det.days, propofolMlH: det.propofolMlH, dextroseG24: det.dextroseG24,
+          citrateMmol24: det.citrateMmol24, nrs: det.nrs,
+          mnutric: { age: detail.patient.age, apache2: det.mnutric.apache2,
+            sofa: detail.snapshot.sofa.complete ? detail.snapshot.sofa.total : null,
+            comorbidities: det.mnutric.comorbidities, preIcuDays: det.mnutric.preIcuDays },
+          phosphateSeries: phosSeries,
+        })} />
+        <p className="pt-2 text-[13px] text-host-muted">
+          {demo ? "演示数据代入，数值随演示患者变化。" : "真实模式缺失项不代入、不估算。"}
+          目标为体重法估算，间接测热未接入。
+        </p>
       </Fold>
       <Fold title="全科营养概览与质控">
         <div className="flex flex-wrap gap-x-8 gap-y-2 pb-3">
@@ -429,7 +469,7 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
           <div className="text-[12px] text-host-muted self-end">分母只含可判定患者{!demo && "，真实模式营养结构化数据未接入故未知"}</div>
         </div>
         <div className="overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table" style={{ tableLayout: "fixed" }}>
             <thead><tr><th>床位 / 患者</th><th>途径</th><th>核查</th></tr></thead>
             <tbody>
               {rows.map(({ item, route, worst }) => (
@@ -545,6 +585,18 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
     fluidBalance24: workspace.fluidTotals.balance24,
   });
   const pao2Pts = lab(workspace.labs, "pao2")?.points ?? [];
+  const currentStepIdx = processSteps.findIndex((x) => x.level === "danger" || x.level === "warn");
+  const currentStep = currentStepIdx >= 0 ? currentStepIdx : 4;
+  const pfGrade = input.pfRatio === null ? null
+    : input.pfRatio < 100 ? "重度降低" : input.pfRatio < 200 ? "中度降低"
+    : input.pfRatio < 300 ? "轻度降低" : "正常范围";
+  const respConclusion = [
+    workspace.vent.mode.replace(/（.*?）/g, ""),
+    input.pfRatio === null ? "氧合指数缺失" : `氧合指数 ${Math.round(input.pfRatio)}（${pfGrade}）`,
+    `脱机初筛${sbt.status}`,
+    `当前关注：${processSteps[currentStep].step}`,
+  ].join(" · ");
+  const mp = mechanicalPower(input.rr, lastVent?.vtMl ?? null, lastVent?.pplat ?? null, lastVent?.driving ?? null);
   const rows = overview.items.map((item) => ({
     item,
     fio2: item.snapshot.latest.fio2 ?? null,
@@ -554,53 +606,46 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
   return (
     <div className="space-y-3">
       <PageHead bundle={bundle} title="呼吸治疗" basePath="/respiratory" />
-      <div className="panel flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 text-[13px]">
-        <span className="font-semibold">管理流程</span>
-        {processSteps.map((st, i) => (
-          <span key={st.step} className="flex items-center gap-2">
-            {i > 0 && <span className="text-host-muted">→</span>}
-            <span className={LEVEL_STYLE[st.level]}>{st.step}</span>
-          </span>
-        ))}
-      </div>
-      <KpiStrip items={[
-        { label: "通气方式", value: workspace.vent.mode.replace(/（.*?）/g, "") },
-        { label: "FiO₂", value: input.fio2 === null ? "缺失" : `${Math.round(input.fio2)}%` },
-        { label: "PEEP", value: input.peep === null ? "未接入" : `${input.peep} cmH₂O` },
+      <FlowStrip steps={processSteps.map((st) => ({ label: st.step, level: st.level }))}
+        current={currentStep} />
+      <ConclusionPanel conclusion={respConclusion} items={[
         { label: "氧合指数", value: input.pfRatio === null ? "缺失" : `${Math.round(input.pfRatio)} mmHg`,
-          level: input.pfRatio === null ? "unknown" : input.pfRatio < 150 ? "danger" : input.pfRatio < 300 ? "warn" : "ok" },
-        { label: "驱动压", value: lastVent ? `${lastVent.driving} cmH₂O` : "未接入",
-          level: lastVent ? (lastVent.driving !== null && lastVent.driving > 15 ? "warn" : "ok") : "unknown" },
+          level: input.pfRatio === null ? "unknown" : input.pfRatio < 100 ? "danger" : input.pfRatio < 300 ? "warn" : "ok" },
         { label: "脱机初筛", value: sbt.status,
           level: sbt.status === "可进入初筛" ? "ok" : sbt.status === "暂不适合" ? "warn" : "unknown" },
+        { label: "VAP 预防", value: LEVEL_LABEL[processSteps[8].level], level: processSteps[8].level },
+        { label: "再插管风险", value: LEVEL_LABEL[processSteps[7].level], level: processSteps[7].level },
+        { label: "已通气", value: input.ventHours === null ? "未知" : `${Math.round(input.ventHours)} 小时` },
+        { label: "机械功估算", value: mp === null ? "未接入" : `${mp} J/min`,
+          level: mp === null ? "unknown" : undefined },
       ]} />
       <section className="panel">
         <h2 className="panel-title">
           {detail.stay.bed ?? "床位未知"} {detail.patient.name ?? "姓名未知"} · 通气参数
           {demo && <span className="tag-demo">演示派生</span>}
         </h2>
-        <div className="px-4 pb-3">
-          <p className="text-[13px]"><span className="font-semibold">{workspace.vent.mode}</span>
-            <span className="text-host-muted"> · {workspace.vent.note}</span></p>
-          <div className="flex flex-wrap gap-x-6 gap-y-1 pt-2 text-[13px]">
+        <div className="px-4 pb-3 pt-2">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3 lg:grid-cols-5">
             {workspace.vent.params.map((p) => (
-              <span key={p.label}>{p.label} <span className="font-semibold tabular-nums">{p.value}</span></span>
+              <div key={p.label}>
+                <div className="text-[12px] text-host-muted">{p.label}</div>
+                <div className="text-[15px] font-semibold tabular-nums">{p.value}</div>
+              </div>
             ))}
             {lastVent && <>
-              <span>平台压 <span className="font-semibold tabular-nums">{lastVent.pplat} cmH₂O</span></span>
-              <span>驱动压 <span className="font-semibold tabular-nums">{lastVent.driving} cmH₂O</span></span>
+              <div><div className="text-[12px] text-host-muted">平台压</div>
+                <div className="text-[15px] font-semibold tabular-nums">{lastVent.pplat} cmH₂O</div></div>
+              <div><div className="text-[12px] text-host-muted">驱动压</div>
+                <div className={`text-[15px] font-semibold tabular-nums ${lastVent.driving !== null && lastVent.driving > 15 ? LEVEL_STYLE.warn : ""}`}>{lastVent.driving} cmH₂O</div></div>
             </>}
-            {input.ventHours !== null && (
-              <span>已通气 <span className="font-semibold tabular-nums">{Math.round(input.ventHours)} 小时</span></span>
-            )}
-            {(() => { const mp = mechanicalPower(input.rr, lastVent?.vtMl ?? null, lastVent?.pplat ?? null, lastVent?.driving ?? null);
-              return mp !== null ? <span>机械功估算 <span className="font-semibold tabular-nums">{mp} J/min</span></span> : null; })()}
           </div>
+          <p className="pt-2 text-[12px] text-host-muted">{workspace.vent.note}</p>
         </div>
       </section>
       {processSteps.map((st, i) => (
-        <Fold key={st.step} title={`${i + 1}. ${st.step} · ${LEVEL_LABEL[st.level]}`} demo={demo}
-          open={i === processSteps.findIndex((x) => x.level === "danger" || x.level === "warn")}>
+        <Fold key={st.step} title={`${i + 1}. ${st.step}`}
+          badge={{ text: LEVEL_LABEL[st.level], level: st.level }}
+          open={i === currentStep && currentStepIdx >= 0}>
           <CheckList checks={st.checks} />
           {st.step === "氧合目标与 PEEP/FiO₂" && (
             <div className="pt-3">
@@ -625,19 +670,8 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
           )}
         </Fold>
       ))}
-      <Fold title="计算口径（公式与代入数值）" demo={demo} open>
-        <CalcTable rows={respiratoryCalcRows({
-          sex, heightCm, ventilated, vtMl,
-          pplat: lastVent?.pplat ?? null, peep: input.peep,
-          fio2: input.fio2, pao2: pao2Pts.length ? pao2Pts[pao2Pts.length - 1].value : null,
-          pfRatio: input.pfRatio, rr: input.rr, sbt: sbtFullInput,
-          vapRecorded: demo ? demoVapRecorded(detail.patient.id) : null,
-        })} />
-        <p className="pt-2 text-[13px] text-host-muted">
-          {demo ? "演示数据代入（身高/通气参数为演示派生）。" : "真实模式身高与呼吸机参数未接入，缺失项不代入。"}
-        </p>
-      </Fold>
-      <Fold title="通气参数与氧合趋势" demo={demo}>
+      <Fold title="趋势（通气 / 氧合 / 血气）">
+        <SubHead>通气参数与氧合</SubHead>
         {ventSeries.length === 0
           ? <p className="text-[13px] text-host-muted">
               呼吸机参数（PEEP/潮气量/平台压/驱动压）接口未接入；FiO₂ 与氧合指数见下方趋势。
@@ -651,8 +685,7 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
           {trend("平台压", "cmH₂O", (v) => v.pplat, [0, 30])}
           {trend("驱动压", "cmH₂O", (v) => v.driving, [0, 15])}
         </div>
-      </Fold>
-      <Fold title="血气趋势" demo={demo}>
+        <SubHead>血气</SubHead>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {labTrend(workspace.labs, "ph", "酸碱度")}
           {labTrend(workspace.labs, "pao2", "PaO₂")}
@@ -663,12 +696,24 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
             refRange={[0.5, 2]} decimals={1} />
         </div>
       </Fold>
-      <Fold title="气道管理" demo={demo}>
+      <Fold title="计算口径（公式与代入数值）">
+        <CalcTable rows={respiratoryCalcRows({
+          sex, heightCm, ventilated, vtMl,
+          pplat: lastVent?.pplat ?? null, peep: input.peep,
+          fio2: input.fio2, pao2: pao2Pts.length ? pao2Pts[pao2Pts.length - 1].value : null,
+          pfRatio: input.pfRatio, rr: input.rr, sbt: sbtFullInput,
+          vapRecorded: demo ? demoVapRecorded(detail.patient.id) : null,
+        })} />
+        <p className="pt-2 text-[13px] text-host-muted">
+          {demo ? "演示数据代入（身高/通气参数为演示派生）。" : "真实模式身高与呼吸机参数未接入，缺失项不代入。"}
+        </p>
+      </Fold>
+      <Fold title="气道管理">
         <CheckList checks={airwayChecks(airway)} />
       </Fold>
       <Fold title="全科氧合概览">
         <div className="overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table" style={{ tableLayout: "fixed" }}>
             <thead><tr><th>床位 / 患者</th><th>FiO₂</th><th>氧合指数</th><th>SpO₂</th></tr></thead>
             <tbody>
               {rows.map(({ item, fio2, pf, spo2 }) => (
@@ -680,7 +725,7 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
                     </Link>
                   </td>
                   <td className="tabular-nums">{fio2 === null ? "缺失" : `${Math.round(fio2)}%`}</td>
-                  <td className={`tabular-nums ${pf !== null && pf < 150 ? "font-semibold text-risk-high" : ""}`}>
+                  <td className={`tabular-nums ${pf !== null && pf < 100 ? "font-semibold text-risk-high" : pf !== null && pf < 300 ? "font-semibold text-[#92580a]" : ""}`}>
                     {pf === null ? "缺失" : Math.round(pf)}
                   </td>
                   <td className={`tabular-nums ${spo2 !== null && spo2 < 90 ? "font-semibold text-risk-high" : ""}`}>

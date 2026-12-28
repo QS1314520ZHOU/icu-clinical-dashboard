@@ -92,6 +92,24 @@ body {
   background: #eef4fd;
 }
 
+/* 折叠区块：开合指示明确，收起时标题不留底边 */
+.fold > summary { list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after {
+  content: "展开 ▸";
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #5b6b80;
+  white-space: nowrap;
+}
+.fold[open] > summary::after { content: "收起 ▾"; }
+.fold:not([open]) > summary { border-bottom: none; }
+
+/* 计算口径表：行距收紧，公式/代入/结果/来源定宽对齐 */
+.calc-table th { padding: 6px 12px; }
+.calc-table td { padding: 6px 12px; }
+
 /* 按钮分级：实心蓝=主操作；描边=次操作；文字=弱操作 */
 .btn {
   display: inline-block;
