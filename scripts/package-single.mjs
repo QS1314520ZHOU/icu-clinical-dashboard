@@ -43,15 +43,24 @@ for (const p of [".next/standalone/server.js", ".next/static"]) {
   }
 }
 
-// 防误删：输出目录禁止为根目录、家目录、仓库目录或其父目录
-if (out === sep || out === homedir() || root === out || root.startsWith(out + sep)) {
+// 防误删：输出目录禁止为根目录、家目录、仓库目录/其父/其子目录，
+// 且 jar 不能在输出目录内（组装前会先删输出目录）
+const jarPath = resolve(jar);
+if (
+  out === sep || out === homedir() || root === out ||
+  root.startsWith(out + sep) || out.startsWith(root + sep) ||
+  jarPath === out || jarPath.startsWith(out + sep)
+) {
   console.error(`拒绝使用危险输出目录：${out}`);
   process.exit(1);
 }
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "dashboard"), { recursive: true });
-cpSync(resolve(jar), join(out, "backend.jar"));
+cpSync(jarPath, join(out, "backend.jar"));
 cpSync(join(root, ".next/standalone"), join(out, "dashboard"), { recursive: true });
+// standalone 内可能残留上次 start-single 拷贝的 static/public，先删后拷防陈旧合并
+rmSync(join(out, "dashboard/.next/static"), { recursive: true, force: true });
+rmSync(join(out, "dashboard/public"), { recursive: true, force: true });
 cpSync(join(root, ".next/static"), join(out, "dashboard/.next/static"), { recursive: true });
 if (existsSync(join(root, "public"))) {
   cpSync(join(root, "public"), join(out, "dashboard/public"), { recursive: true });
@@ -62,20 +71,48 @@ const startSh = `#!/usr/bin/env bash
 # 单服务启动：Java 后端（回环 8081）+ dashboard（对外 3000，唯一端口）
 set -euo pipefail
 cd "$(dirname "$0")"
-[ -f .env ] && set -a && . ./.env && set +a
+command -v java >/dev/null 2>&1 || { echo "未找到 java，请先安装 JDK 17+" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "未找到 node，请先安装 Node 22+" >&2; exit 1; }
+# .env 逐行解析（不 source 执行，避免密码含 $/空格被展开或执行；
+# 与 start.ps1 同口径：去 export 前缀、去首尾引号）
+if [ -f .env ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="\${line%$'\\r'}"
+    case "$line" in ''|'#'*) continue ;; esac
+    line="\${line#export }"
+    case "$line" in *=*) ;; *) continue ;; esac
+    key="\${line%%=*}"; val="\${line#*=}"
+    key="$(printf '%s' "$key" | tr -d ' \\t')"
+    val="\${val#\\"}"; val="\${val%\\"}"; val="\${val#'}"; val="\${val%'}"
+    [ -n "$key" ] && export "$key=$val"
+  done < .env
+fi
 export CLINICAL_API_BASE_URL="\${CLINICAL_API_BASE_URL:-http://127.0.0.1:8081}"
 export CLINICAL_API_KIND="\${CLINICAL_API_KIND:-sepsis-java}"
 ( unset MONGODB_URI AI_ENABLED AI_BASE_URL AI_MODEL AI_API_KEY PORT; exec java -jar backend.jar --server.port=8081 --server.address=127.0.0.1 ) &
 JAVA_PID=$!
-trap 'kill $JAVA_PID' EXIT
+trap 'kill $JAVA_PID 2>/dev/null || true' EXIT
+# 等 Java 监听 8081；Java 早死（缺配置等）立即报错退出，不让 dashboard 独自假装可用
+for i in $(seq 1 90); do
+  kill -0 $JAVA_PID 2>/dev/null || { echo "Java 后端启动失败，见上方日志（常见：源库/角色密码未配置）" >&2; exit 1; }
+  if (exec 3<>/dev/tcp/127.0.0.1/8081) 2>/dev/null; then exec 3>&- 3<&-; break; fi
+  [ "$i" -eq 90 ] && { echo "Java 后端 90 秒内未监听 8081，启动中止" >&2; exit 1; }
+  sleep 1
+done
 PORT="\${PORT:-3000}" HOSTNAME=0.0.0.0 node dashboard/server.js
 `;
 const startPs1 = `# 单服务启动：Java 后端（回环 8081）+ dashboard（对外 3000，唯一端口）
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+if (-not (Get-Command java -ErrorAction SilentlyContinue)) { Write-Error "未找到 java，请先安装 JDK 17+" }
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Error "未找到 node，请先安装 Node 22+" }
+# .env 逐行解析（与 start.sh 同口径：去 export 前缀、去首尾引号）
 if (Test-Path .env) {
   Get-Content .env | ForEach-Object {
-    if ($_ -match '^\\s*([^#=]+)=(.*)$') { Set-Item "env:$($Matches[1].Trim())" $Matches[2].Trim() }
+    if ($_ -match '^\\s*(?:export\\s+)?([^#=]+)=(.*)$') {
+      $v = $Matches[2].Trim() -replace '^"|"$' -replace "^'|'$"
+      Set-Item "env:$($Matches[1].Trim())" $v
+    }
   }
 }
 if (-not $env:CLINICAL_API_BASE_URL) { $env:CLINICAL_API_BASE_URL = "http://127.0.0.1:8081" }
@@ -89,6 +126,16 @@ foreach ($k in "MONGODB_URI","AI_ENABLED","AI_BASE_URL","AI_MODEL","AI_API_KEY",
 $java = Start-Process java -ArgumentList "-jar","backend.jar","--server.port=8081","--server.address=127.0.0.1" -PassThru -NoNewWindow
 foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
 try {
+  # 等 Java 监听 8081；Java 早死立即报错退出，不让 dashboard 独自假装可用
+  $ready = $false
+  foreach ($i in 1..90) {
+    if ($java.HasExited) { Write-Error "Java 后端启动失败，见上方日志（常见：源库/角色密码未配置）" }
+    $tcp = New-Object Net.Sockets.TcpClient
+    try { $tcp.Connect("127.0.0.1", 8081); $ready = $true } catch {} finally { $tcp.Dispose() }
+    if ($ready) { break }
+    Start-Sleep 1
+  }
+  if (-not $ready) { Write-Error "Java 后端 90 秒内未监听 8081，启动中止" }
   if (-not $env:PORT) { $env:PORT = "3000" }
   $env:HOSTNAME = "0.0.0.0"
   node dashboard/server.js
