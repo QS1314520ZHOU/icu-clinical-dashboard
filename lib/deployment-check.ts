@@ -2,12 +2,17 @@
  * 部署启动自检（纯函数）：配置完整性检查，只报配置项名与状态，
  * 永不回显地址、令牌或连接串。供 /api/health 与部署验收使用。
  *
- * 口径：
+ * 口径（单服务拓扑：sepsis Java 后端单包 内嵌前端静态资源、
+ * 一个端口对外，ICU-05 并入 Java，不依赖 quality Python 服务）：
  * - demo 模式无必填项，自检通过（明确标演示）；
- * - real 模式必填：CLINICAL_API_BASE_URL（合法 http(s)）、
- *   CLINICAL_API_KIND 合法、patient-card 时 CLINICAL_DEPT_CODE
+ * - real 模式必填：CLINICAL_API_BASE_URL（合法 http(s)；单包部署
+ *   可为本机回环地址）、CLINICAL_API_KIND 合法（单包 部署
+ *   显式设 sepsis-java）、patient-card 时 CLINICAL_DEPT_CODE
  *   非脏值、HOST_ALLOWED_ORIGINS、HOST_AUTH_VERIFY_URL；
- * - 推荐项缺失只降级提示（quality/agent/mongo/令牌），不冒充已接通；
+ * - 旧 quality 服务不再需要：ICU-05 由 Java 后端内算
+ *   （GET /api/v1/quality/icu05-summary?days=，与临床后端同址
+ *   同令牌，QUALITY_DAYS 默认 7），未配置不降级、不阻断；
+ * - 其余推荐项缺失只降级提示（agent/mongo/令牌），不冒充已接通；
  * - DATA_MODE 非法或必填缺失 = unconfigured，禁止启用 real。
  */
 import { isDirtyDeptCode } from "./dept-code";
@@ -77,11 +82,12 @@ export function deploymentCheck(env: Env = process.env): DeploymentCheck {
   const deptCode = env.CLINICAL_DEPT_CODE?.trim() ?? "";
   const items: DeploymentCheckItem[] = [
     {
-      key: "CLINICAL_API_BASE_URL", label: "临床后端地址", required: real,
+      key: "CLINICAL_API_BASE_URL", label: "Java 后端地址（单包 同源可为本机地址）",
+      required: real,
       configured: validHttpUrl(env.CLINICAL_API_BASE_URL),
       detail: present(env, "CLINICAL_API_BASE_URL")
         ? (validHttpUrl(env.CLINICAL_API_BASE_URL) ? "已配置" : "已配置但不是合法 http(s) 地址")
-        : "未配置",
+        : "未配置（真实模式必填；单包 同源部署填本机地址）",
     },
     {
       key: "CLINICAL_API_KIND", label: "临床后端类型", required: real,
@@ -116,11 +122,25 @@ export function deploymentCheck(env: Env = process.env): DeploymentCheck {
         : "未配置（真实模式写操作拒绝）",
     },
     {
-      key: "QUALITY_API_BASE_URL", label: "ICU-05 质控规则源", required: false,
-      configured: validHttpUrl(env.QUALITY_API_BASE_URL),
+      key: "QUALITY_API_BASE_URL", label: "ICU-05 质控（旧 quality 服务，可选）",
+      required: false,
+      // 未配置不算降级：ICU-05 已并入 Java 后端内算，不依赖 quality 服务。
+      configured: !present(env, "QUALITY_API_BASE_URL")
+        || validHttpUrl(env.QUALITY_API_BASE_URL),
       detail: present(env, "QUALITY_API_BASE_URL")
-        ? (validHttpUrl(env.QUALITY_API_BASE_URL) ? "已配置" : "不是合法 http(s) 地址")
-        : "未配置（质控页明示未接通）",
+        ? (validHttpUrl(env.QUALITY_API_BASE_URL)
+          ? "已配置（旧 quality 服务兼容路径）" : "不是合法 http(s) 地址")
+        : "未配置（ICU-05 由 Java 后端内算）",
+    },
+    {
+      key: "QUALITY_DAYS", label: "ICU-05 汇总天数（Java 内算）",
+      required: false,
+      configured: !present(env, "QUALITY_DAYS")
+        || /^[1-9]\d*$/.test(env.QUALITY_DAYS?.trim() ?? ""),
+      detail: !present(env, "QUALITY_DAYS")
+        ? "未配置（默认 7 天）"
+        : /^[1-9]\d*$/.test(env.QUALITY_DAYS?.trim() ?? "")
+          ? "已配置" : "不是正整数（将按默认 7 天处理）",
     },
     {
       key: "AI_ENABLED", label: "AI LLM（OpenAI 兼容）", required: false,

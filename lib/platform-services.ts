@@ -71,7 +71,7 @@ export async function loadQuality(period?: string): Promise<QualityLoadResult> {
     return {
       mode,
       summary: null,
-      unavailableReason: "真实模式未配置 QUALITY_API_BASE_URL，ICU-05 正式统计未接通。",
+      unavailableReason: "真实模式未配置临床后端地址，ICU-05 汇总未接通。",
     };
   }
   try {
@@ -109,7 +109,7 @@ export async function loadDepartment(): Promise<DepartmentLoadResult> {
     const quality = await loadQuality();
     if (quality.summary) {
       qualityTrend = quality.summary.trend;
-      qualityTrendLabel = "规则源返回计数（严格口径分项不足时不展示比率）";
+      qualityTrendLabel = "Java 后端内算计数（严格口径分项不足时不展示比率）";
       qualityNote = (quality.summary.rateSuppressed
         ? "ICU-05 完成率因严格口径分项不足暂不展示；"
         : `ICU-05 严格口径完成率 ${quality.summary.rate ?? "不可评估"}%；`)

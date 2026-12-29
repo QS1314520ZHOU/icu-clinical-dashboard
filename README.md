@@ -11,10 +11,15 @@ ICU 智能监护与临床决策支持平台总控任务的仪表盘项目：
 
 ## 快速启动（演示模式，MongoDB 可选）
 
+> 生产形态：sepsis Java 后端 jar + dashboard **单部署包、一个对外端口**对外跑真实数据，不依赖 quality Python 服务（ICU-05 并入
+> Java，`GET /api/v1/quality/icu05-summary?days=`）。见
+> `docs/DEPLOYMENT.md`。以下 dashboard 单独启动仅开发/联调用。
+
 ```bash
 npm ci  # 需 Node >=22.24（见 .nvmrc）
 npm run dev        # http://localhost:3000
-npm run build && npm start
+npm run build && npm run start:single   # standalone 单进程（PORT 默认 3000）
+# 或 scripts/start-single.sh / scripts/start-single.ps1（一键检查+构建+启动）
 npm test
 ```
 
@@ -37,10 +42,11 @@ DATA_MODE=demo npm run db:seed-demo -- --confirm-demo  # 显式写演示种子�
 | --- | --- |
 | `DATA_MODE=demo`（默认） | 模拟种子，界面标注「演示数据」 |
 | `DATA_MODE=real` | 只走真实后端适配器；未配置/连接失败明确报错，**禁止回退演示数据** |
-| `CLINICAL_API_BASE_URL` | 真实模式必填，Java 后端地址 |
+| `CLINICAL_API_BASE_URL` | 真实模式必填，Java 后端地址；单包部署填本机地址 |
 | `CLINICAL_API_TOKEN` | 可选，Bearer 鉴权头 |
-| `CLINICAL_DEPT_CODE` | 科室编码（patient-card 模式必填） |
-| `CLINICAL_API_KIND=sepsis-java` | 首选：icu-sepsis-intelligence Java 后端 `/api/v1`；`patient-card` 走 patient_card 卡片接口（无时序）；`clinical` 为本系统数据集契约（默认） |
+| `CLINICAL_DEPT_CODE` | 科室编码（patient-card 兼容模式必填） |
+| `CLINICAL_API_KIND=sepsis-java` | 单包部署显式设此值：icu-sepsis-intelligence Java 后端 `/api/v1` 同源；`patient-card`/`clinical` 仅显式配置时兼容 |
+| `QUALITY_DAYS` | 可选，ICU-05 汇总天数（Java 内算 `icu05-summary?days=`，同址同令牌），默认 7；旧 `QUALITY_API_*` 不再需要 |
 | `CLINICAL_API_TIMEOUT_MS` | 后端请求超时，默认 8000 |
 | `AI_ENABLED` / `AI_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | AI LLM（OpenAI 兼容，默认关）：`AI_ENABLED=true` 后三项必填，缺项明确未开通；key 只走环境变量。公网 `AI_BASE_URL` 默认拒绝，须院方批准后设 `AI_ALLOW_EXTERNAL_ENDPOINT=true`，内网/回环放行 |
 | `AI_TIMEOUT_MS` | AI 调用超时，默认 30000 |

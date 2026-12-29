@@ -69,7 +69,7 @@ export interface QualityGroupRow {
 }
 
 export interface QualitySummary {
-  source: "quality-dashboard" | "demo";
+  source: "quality-dashboard" | "sepsis-java" | "demo";
   /** 规则版本（可追溯）；未知为 null 显示未知 */
   ruleVersion: string | null;
   periodLabel: string;
@@ -138,7 +138,10 @@ export const K01_CONFLICT_NOTICE =
   "待人工审核不进分母；分项不全不展示完成率。";
 
 export function qualityConfigured(): boolean {
-  return Boolean(process.env.QUALITY_API_BASE_URL?.trim());
+  // 单服务定版：ICU-05 由 Java 后端内算（/api/v1/quality/icu05-summary），
+  // 不再依赖 quality Python；QUALITY_API_BASE_URL 仅旧部署兼容可选。
+  return Boolean(process.env.QUALITY_API_BASE_URL?.trim()
+    || process.env.CLINICAL_API_BASE_URL?.trim());
 }
 
 export class QualityUnavailableError extends Error {
@@ -701,9 +704,156 @@ export class QualityAdapter {
   }
 }
 
-export function getQualityAdapter(period?: string): QualityAdapter | null {
+
+/**
+ * Java 后端 ICU-05 汇总映射（单服务：quality Python 并入 Java）。
+ * 判定与严格分母认 Java board 透传分项；pendingReview 不进分母；
+ * denominatorComplete 非 true 或分项不自洽时抑制完成率。
+ */
+export function mapJavaIcu05Summary(body: unknown): QualitySummary {
+  const root = asRecord(body);
+  const data = asRecord(root?.data) ?? root ?? {};
+  const denominator = num(data.strictDenominator) ?? num(data.denominator);
+  const completed = num(data.formalCompleted);
+  const incomplete = num(data.formalIncomplete);
+  const unknownCompletion = num(data.unknownCompletion);
+  const denominatorComplete = typeof data.denominatorComplete === "boolean"
+    ? data.denominatorComplete : null;
+  const coherent = denominator !== null && completed !== null
+    && incomplete !== null && unknownCompletion !== null
+    && completed + incomplete + unknownCompletion === denominator;
+  const days = num(data.days);
+  let rate: number | null = null;
+  let rateStatus: QualitySummary["rateStatus"] = "incomplete_breakdown";
+  let rateNote = "Java 后端分项不全或来源不完整，完成率抑制展示；待复核不进分母。";
+  if (denominator === 0) {
+    rateStatus = "not_evaluable_zero_denominator";
+    rateNote = "严格分母为 0，不可评估，不显 0%；待复核单独统计。";
+  } else if (denominatorComplete === true && coherent && denominator !== null
+    && completed !== null) {
+    rate = Math.round((completed / denominator) * 1000) / 10;
+    rateStatus = "ok";
+    rateNote = "严格口径：待复核不进分母；完成状态未知单列、不计完成。";
+  }
+  const cases = pickArray(data, ["cases"]);
+  const patients: QualityPatientRow[] = cases.map((c) => {
+    const ws = pickArray(c, ["windows"]);
+    const met = ws.filter((w) => w.state === "met").length;
+    const candidate = str(c.candidateStatus) ?? "unknown";
+    return {
+      patientId: str(c.patientId),
+      bed: str(c.bed),
+      name: str(c.label),
+      medicalGroup: null,
+      candidateStatus: candidate,
+      bundleSummary: ws.length
+        ? `Bundle 窗口 ${met}/${ws.length} 达标`
+          + (Array.isArray(c.failReasons) && c.failReasons.length
+            ? `；未达标：${(c.failReasons as unknown[]).join("、")}` : "")
+        : "Bundle 窗口未返回",
+      completedItems: ws.length ? met : null,
+      totalItems: ws.length || null,
+      issue: candidate === "pending_review"
+        ? "待人工复核确认是否纳入"
+        : Array.isArray(c.failReasons) && c.failReasons.length
+          ? `未达标：${(c.failReasons as unknown[]).join("、")}` : null,
+    };
+  });
+  const bundleItems: QualityBundleItem[] = pickArray(data, ["windows"]).map((w) => ({
+    label: `${str(w.key) ?? "窗口"} 窗口达标`,
+    completed: num(w.met),
+    applicable: (num(w.met) ?? 0) + (num(w.notMet) ?? 0) || null,
+    note: `未知 ${num(w.unknown) ?? "—"}、进行中 ${num(w.inProgress) ?? "—"} 单列`,
+  }));
+  return {
+    source: "sepsis-java",
+    ruleVersion: str(data.ruleVersion),
+    periodLabel: days !== null ? `近 ${days} 天（按入科时间，Java 后端内算）` : "Java 后端内算",
+    denominator,
+    completed,
+    incomplete,
+    pendingReview: num(data.pendingReview) ?? num(data.suspected),
+    notEvaluable: num(data.notEvaluable),
+    missingData: num(data.dataMissing) ?? num(data.unavailable),
+    unknownCompletion,
+    sourceDenominator: num(data.rawDenominator) ?? num(data.screened),
+    sourceCompleted: completed,
+    candidateMode: null,
+    rawDenominator: num(data.rawDenominator) ?? num(data.screened),
+    denominatorComplete,
+    denominatorBasis: "Java 后端严格口径：确认纳入进分母，待复核单独统计不进分母",
+    excluded: num(data.excluded),
+    rate,
+    rateSuppressed: rate === null,
+    rateNote,
+    rateStatus,
+    dataQualityIssues: denominatorComplete === false
+      ? ["来源读取不完整，分项完整性未确认"] : [],
+    patients,
+    bundleItems,
+    trend: [],
+    groups: [],
+    issues: patients.filter((x) => x.issue)
+      .map((x) => `${x.bed ?? "床位未知"} ${x.name ?? "姓名未知"}：${x.issue}`),
+    missingFields: ["月度趋势（Java 后端未提供，不编造）", "医疗组分组（未返回）"],
+    bundleReview: null,
+  };
+}
+
+/** Java 单服务质控客户端：与临床后端同址同令牌，不依赖 quality Python。 */
+export class JavaQualityAdapter {
+  private fetchImpl: typeof fetch;
+  constructor(private options: {
+    baseUrl: string; token?: string | null; fetchImpl?: typeof fetch;
+    timeoutMs?: number; days?: number;
+  }) { this.fetchImpl = options.fetchImpl ?? fetch; }
+
+  async getIcu05Summary(): Promise<QualitySummary> {
+    const days = this.options.days
+      ?? Math.min(31, Math.max(1, Number(process.env.QUALITY_DAYS) || 7));
+    const controller = new AbortController();
+    const timeoutMs = this.options.timeoutMs
+      ?? timeoutEnvMs("QUALITY_API_TIMEOUT_MS");
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await this.fetchImpl(
+        `${this.options.baseUrl.replace(/\/+$/, "")}/api/v1/quality/icu05-summary?days=${days}`,
+        {
+          headers: {
+            Accept: "application/json",
+            ...(this.options.token
+              ? { Authorization: `Bearer ${this.options.token}` } : {}),
+          },
+          signal: controller.signal,
+        },
+      );
+      if (!response.ok) {
+        throw new QualityUnavailableError(
+          `Java 后端 ICU-05 汇总返回 ${response.status}，不回退演示数据`,
+          response.status === 401 || response.status === 403 ? 502 : 503,
+        );
+      }
+      return mapJavaIcu05Summary(await response.json());
+    } catch (error) {
+      if (error instanceof QualityUnavailableError) throw error;
+      throw new QualityUnavailableError("Java 后端 ICU-05 汇总连接失败，不回退演示数据");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+export function getQualityAdapter(period?: string): QualityAdapter | JavaQualityAdapter | null {
   const base = process.env.QUALITY_API_BASE_URL?.trim();
-  if (!base) return null;
+  if (!base) {
+    // 单服务：质控走 Java 临床后端同址内算，不再依赖 quality Python
+    const clinical = process.env.CLINICAL_API_BASE_URL?.trim();
+    if (!clinical) return null;
+    return new JavaQualityAdapter({
+      baseUrl: clinical,
+      token: process.env.CLINICAL_API_TOKEN?.trim() || null,
+    });
+  }
   return new QualityAdapter({
     baseUrl: base,
     token: process.env.QUALITY_API_TOKEN?.trim() || null,

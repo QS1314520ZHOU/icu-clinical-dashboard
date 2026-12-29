@@ -27,6 +27,7 @@
     "dev": "next dev",
     "import:mimic": "tsx scripts/import-mimic.ts",
     "start": "next start",
+    "start:single": "node .next/standalone/server.js",
     "test": "vitest run"
   },
   "version": "0.1.0",

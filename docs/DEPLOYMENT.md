@@ -1,80 +1,149 @@
-# 部署说明（内网单机三服务）
+# 部署说明（Java 后端 + dashboard 单部署包）
 
 口径：本文件只描述部署形态与验收步骤，不含任何真实地址、账号或令牌。
-真实值只经部署环境变量注入（见 `.env.example`），禁止写入仓库。
+真实值只经部署环境变量注入（dashboard 侧见 `.env.example`，源库连接
+在 Java 侧配置），禁止写入仓库。**当前未做真实联调**：单包打包与
+Java 新接口均须在医院环境实际验证后才可启用真实模式。
 
-## 拓扑
+## 拓扑：一个部署包、一个对外端口
 
-内网单机（或同内网三机）部署三个服务，浏览器只访问 dashboard，
-dashboard 服务端转发上游，浏览器不直连 quality/Java：
+生产部署只有一个部署包：sepsis Java 后端 jar + dashboard 前端
+（Next.js standalone）同包，`start.sh`/`start.ps1` 一条命令启动，
+浏览器只访问 dashboard 端口（默认 3000，唯一对外端口），Java 仅
+本机回环 8081 被 dashboard 服务端调用、不对外开放。
+**不依赖 quality Python 服务**。dashboard 是 Next.js 服务端应用
+（API 路由/宿主授权/AI 在服务端），无法静态化塞进 jar，故单包内
+为 jar + standalone 两进程、一个对外端口，不冒充单进程。
 
-| 服务 | 仓库 | 角色 | 对外 |
-|---|---|---|---|
-| dashboard | icu-clinical-dashboard（Next.js） | 页面与 API，iframe 嵌入宿主 | 宿主内网访问 |
-| Java 临床后端 | icu-sepsis-intelligence | 患者/观测/评估/预警权威 | 仅 dashboard 服务端 |
-| quality 规则源 | icu-quality-dashboard | ICU-05 质控正式统计 | 仅 dashboard 服务端 |
+| 组成 | 角色 |
+|---|---|
+| Java 后端 jar（icu-sepsis-intelligence） | 回环 8081：直连源库只读；评估/SOFA/Bundle/ICU-05 在 Java 内计算 |
+| dashboard（本仓 standalone 构建产物） | 对外唯一端口 3000：页面/API/宿主授权/AI，iframe 嵌入宿主 |
+| 源库 SmartCare/DataCenter MongoDB | Java 侧只读账号直连；连接串与账号只在 Java 侧环境变量，不进本仓 |
+| 本系统自有 MongoDB（可选） | 预警处置审计镜像；demo/real 分库，禁止同库混用 |
+| AI LLM（可选） | OpenAI 兼容接口（院内部署优先），默认关 |
 
-- 本系统 MongoDB（可选）：预警处置审计镜像；demo/real 必须分库
-  （`MONGODB_DEMO_DB` / `MONGODB_REAL_DB`），禁止同库混用。
-- AI LLM（可选）：`AI_ENABLED=true` + `AI_BASE_URL/AI_MODEL/AI_API_KEY`
-  走 OpenAI 兼容接口（院内部署优先），默认关；未开通时真实模式
-  AI 五项返回 503 不生成，DEMO 用模板并标识。旧 `AGENT_*` 路径
-  在 AI 未启用时兼容。
+- ICU-05 质控已并入 Java：`GET /api/v1/quality/icu05-summary?days=`
+  （与 `CLINICAL_API_BASE_URL` 同址同令牌，`QUALITY_DAYS` 默认 7），
+  严格分母（pending_review 不进正式分母、单独统计），不再需要
+  icu-quality-dashboard 服务；dashboard 侧 `QUALITY_*` 仅旧服务
+  兼容可选，未配置即走 Java 内算。
+- dashboard 侧 `CLINICAL_API_KIND=sepsis-java`，`CLINICAL_API_BASE_URL`
+  为同源/本机地址（前端与 API 同一个端口）；旧 `clinical` /
+  `patient-card` 类型仅显式配置时兼容，单包部署不使用。
+- dashboard 单独启动（`scripts/start-single.sh` / `.ps1`、
+  `npm run start:single`）仅开发/联调用，不是生产形态。
 
 ## 账号与权限
 
-- 上游数据源账号一律只读：Java/quality 访问源库使用只读账号；
-  dashboard 访问 Java/quality 使用最小权限令牌（DOCTOR 角色等
-  以现场联调确认为准），令牌只走环境变量与请求头，不进 URL/日志/仓库。
+- 源库账号一律只读，由 Java 侧持有并注入环境变量；dashboard 不
+  直连源库、不持有源库连接串。令牌只走环境变量与请求头，
+  不进 URL/日志/仓库。
 - 本系统不独立登录、不自建用户/角色/科室权限：身份与权限由宿主
   确认，`HOST_ALLOWED_ORIGINS` 精确白名单 + `HOST_AUTH_VERIFY_URL`
   服务端校验；未配置时真实模式拒绝宿主授权与写操作。
-- `CLINICAL_DEPT_CODE` 必须是干净科室编码，占位/脏科室串启动自检
-  与运行时均拒绝（不作为科室范围查询）。
+- `CLINICAL_DEPT_CODE`（patient-card 兼容模式）必须是干净科室编码，
+  占位/脏科室串启动自检与运行时均拒绝；sepsis-java 模式科室范围
+  以 Java 后端与宿主授权为准，科室口径须书面确认。
 - AI key 只走环境变量 `AI_API_KEY`，不进仓库/日志/前端；公网
   `AI_BASE_URL` 默认拒绝（患者事实不得默认出院），确需外部服务须
   院方批准后设置 `AI_ALLOW_EXTERNAL_ENDPOINT=true`，内网/回环放行。
   喂模型只喂脱敏事实，输出数字校验失败回退模板、草稿待人工审核。
 
+## 环境变量清单（dashboard 侧）
+
+完整清单与注释见 `.env.example`（与代码读取一一对应，测试防漂移）。
+
+| 变量 | 必填 | 说明 |
+|---|---|---|
+| `DATA_MODE` | 是 | `demo`（默认）/ `real`；real 前置条件见文末 |
+| `CLINICAL_API_KIND` | real | 单包部署显式设 `sepsis-java` |
+| `CLINICAL_API_BASE_URL` | real | Java 后端地址；同源部署填本机地址 |
+| `CLINICAL_API_TOKEN` / `CLINICAL_API_TIMEOUT_MS` | 否 | 后端鉴权令牌 / 请求超时（默认 8000） |
+| `CLINICAL_DEPT_CODE` | 兼容模式 | patient-card 必填；sepsis-java 可空 |
+| `HOST_ALLOWED_ORIGINS` | real | 宿主 origin 精确白名单，逗号分隔 |
+| `HOST_AUTH_VERIFY_URL` | real | 宿主授权服务端校验接口 |
+| `HOST_AUTH_VERIFY_TOKEN` / `HOST_AUTH_VERIFY_TIMEOUT_MS` | 否 | 校验接口令牌 / 超时（默认 5000） |
+| `AI_ENABLED` / `AI_BASE_URL` / `AI_MODEL` / `AI_API_KEY` | 否 | AI LLM，默认关；启用后后三项必填 |
+| `AI_TIMEOUT_MS` / `AI_ALLOW_EXTERNAL_ENDPOINT` / `AI_DEMO_PROVIDER` | 否 | AI 超时（默认 30000）/ 公网放行 / 演示模拟回答 |
+| `MONGODB_URI` / `MONGODB_DB` / `MONGODB_DEMO_DB` / `MONGODB_REAL_DB` / `MONGODB_TIMEOUT_MS` | 否 | 本系统审计镜像库（非源库）；demo/real 分库 |
+| `ALERT_STORE_PATH` | 否 | 未配 Mongo 时演示预警落盘路径 |
+| `DASHBOARD_MUTATION_TOKEN` | 否 | 写操作叠加守卫（非身份认证） |
+| `QUALITY_DAYS` | 否 | ICU-05 汇总天数（Java 内算），默认 7 |
+| `QUALITY_API_BASE_URL` / `QUALITY_API_TOKEN` / `QUALITY_PERIOD` / `QUALITY_ICU_UNIT` / `QUALITY_API_TIMEOUT_MS` | 否 | 旧 quality 服务兼容；未配置时 ICU-05 由 Java 内算 |
+| `AGENT_API_BASE_URL` / `AGENT_API_TOKEN` / `AGENT_TIMEOUT_MS` | 否 | 旧临床 AI Agent 路径兼容 |
+
+源库连接（SmartCare/DataCenter）、只读账号、端口等 Java 侧变量
+在 Java 仓库的部署配置中维护，不在本仓出现。
+
+## 启动步骤
+
+生产（单包）：
+
+1. 构建 Java：`cd icu-sepsis-intelligence/backend && mvn -Dfrontend.skip=true package`（JDK 17+）。
+2. 构建前端并组装单包：`npm ci && npm run build && node scripts/package-single.mjs --jar <jar 路径>`（Node >= 22.24），产物 `../icu-single-package/`。
+3. 在部署机把包内 `env.example` 复制为 `.env` 填真实值（Java 侧源库只读连接同理注入，禁止入仓）。
+4. 启动：包内 `./start.sh`（Windows `.\start.ps1`），一条命令拉起 Java（回环 8081）+ dashboard（对外 3000）；宿主以 iframe 嵌入 3000 端口页面。
+4. 验收：`GET /api/health` 200 且逐项状态符合预期；
+   `GET /api/datasource` 逐域联调状态如实（未探活不声称联通）。
+
+开发/联调（dashboard 单独跑，非生产）：
+
+```bash
+scripts/start-single.sh            # --skip-install / --skip-build 可选
+# Windows: powershell -ExecutionPolicy Bypass -File scripts\start-single.ps1
+# 端口 PORT 环境变量，默认 3000；启动后 curl http://localhost:3000/api/health
+```
+
 ## 启动自检与健康检查
 
 - `GET /api/health`：部署配置完整性自检，只报配置项名与状态，
-  不含患者数据、地址与令牌；必填缺失返回 503。
+  不含患者数据、地址与令牌；real 必填缺失返回 503。real 必填为
+  `CLINICAL_API_BASE_URL` + 宿主授权两项（及合法
+  `CLINICAL_API_KIND`）；`QUALITY_*` 未配置不阻断，detail 明示
+  「未配置（ICU-05 由 Java 后端内算）」。
 - `GET /api/datasource`：模式/连接探活与逐域联调状态，
   未探活成功不声称真实联通。
-- 配置项与代码读取一一对应见 `.env.example`（测试防漂移）。
 
-## 影子运行步骤
+## 影子对账
 
-1. 以 `DATA_MODE=demo` 启动，确认 `/api/health` 200、页面 DEMO 标识齐全。
-2. 配置真实上游地址/令牌/宿主白名单（仍保持 demo），核对
+1. 以 `DATA_MODE=demo` 启动单包，确认 `/api/health` 200、
+   页面 DEMO 标识齐全。
+2. 配置真实源库只读账号与宿主白名单（仍保持 demo），核对
    `/api/health` 逐项状态；此阶段不展示真实患者数据。
 3. 在隔离联调环境切 `DATA_MODE=real`，逐域核对 `/api/datasource`
-   联调状态、数据质量报告（新鲜度/剔除计数）、ICU-05 严格分项
+   联调状态、数据质量（新鲜度/剔除计数）、ICU-05 严格分项
    （pending 单列、分母 0 不显 0%、分项不全抑制、ruleVersion 保留）。
-4. 影子期与现行系统并行对账（在院人数口径、科室映射、质控分母），
-   差异书面确认后才进入正式使用；影子期不回写生产处置。
+4. 影子期与现行系统并行对账（在院人数口径、科室映射、质控分母、
+   SOFA/Bundle 判定抽样），差异书面确认并签字后才进入正式使用；
+   影子期不回写生产处置。
 
 ## 回滚
 
-- 配置回滚：将 `DATA_MODE` 切回 `demo` 或下线 dashboard 入口，
+- 配置回滚：将 `DATA_MODE` 切回 `demo` 或下线单包入口，
   真实模式失败不回退演示数据冒充真实，页面明示不可用。
-- 版本回滚：按 Git 提交号回退 dashboard/quality 各自版本后重启；
-  预聚合数据（quality 汇总表）回滚前先备份，重建须用严格分母版
-  重新预聚合，历史行无 formal_* 时完成率抑制不显旧值。
-- 数据回滚：本系统 Mongo 审计镜像与上游权威不一致时以上游为准，
-  人工核对后处理，禁止静默覆盖。
+- 版本回滚：整包回退到上一已验收部署包后重启（jar 与前端同包
+  一并回退）；回滚前备份本系统审计镜像库，
+  ICU-05 历史统计口径以严格分母版为准，不显旧口径完成率。
+- 数据回滚：本系统 Mongo 审计镜像与源库/Java 权威不一致时以
+  权威为准，人工核对后处理，禁止静默覆盖；源库只读、无回写。
 
 ## 禁止启用 DATA_MODE=real 的前置条件
 
 以下任一未满足，禁止在生产启用 real（`/api/health` 必填项为硬门槛，
-其余为联调验收门槛）：
+其余为联调验收门槛）。**当前未真实联调，以下均未验收。**
 
-1. `/api/health` 必填项不齐（临床后端/宿主白名单/宿主校验接口等）。
-2. Java `clinical-data` 源集合与返回编码未证实（观测链路未联通）。
-3. quality 严格分母版未部署或新透传分项未实际返回；历史预聚合
-   未重建（无 formal_*/ruleVersion 的行完成率抑制）。
-4. 在院权威口径（124 vs 127 类差异）与科室/医疗组编码映射未书面确认。
-5. 数据新鲜度 SLA 未确认（源库滞后时页面标陈旧，不冒充当前）。
-6. 宿主授权真实环境未验收（origin 白名单、令牌校验、科室范围防越权）。
-7. 只读账号、令牌最小权限与日志脱敏未验收；敏感信息不得入仓/入日志。
+1. `/api/health` 必填项不齐（Java 后端同源地址/宿主白名单/宿主
+   校验接口等）。
+2. 源库只读账号未落实：Java 侧 SmartCare/DataCenter 连接未用
+   只读账号、最小权限与日志脱敏未验收；敏感信息不得入仓/入日志。
+3. 科室口径未书面确认：在院权威口径（人数差异类问题）、科室/
+   医疗组编码映射、OPO 占床区分口径未定版。
+4. 数据新鲜度 SLA 未确认（源库同步滞后时页面标陈旧，不冒充当前；
+   同步责任方与恢复流程未明）。
+5. 宿主授权真实环境未验收（origin 白名单、令牌校验、科室范围
+   防越权）。
+6. Java 新接口未联调验收：评估/SOFA/Bundle 与
+   `/api/v1/quality/icu05-summary` 严格分项未在真实数据上核对，
+   检验/设备等信号缺失语义未确认（缺失不等于正常）。
+7. 影子对账未完成或未签字：与现行系统并行对账差异未书面确认。
