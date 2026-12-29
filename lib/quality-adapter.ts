@@ -813,8 +813,10 @@ export class JavaQualityAdapter {
 
   async getIcu05Summary(): Promise<QualitySummary> {
     const rawDays = Number(process.env.QUALITY_DAYS);
-    const days = this.options.days
-      ?? (Number.isInteger(rawDays) && rawDays > 0 ? Math.min(31, rawDays) : 7);
+    // 入参与环境变量同口径钳制：非法/越界不原样发给 Java（其 @Min(1)@Max(31) 会 400）
+    const clampDays = (v: number | undefined) =>
+      v !== undefined && Number.isInteger(v) && v > 0 ? Math.min(31, v) : undefined;
+    const days = clampDays(this.options.days) ?? clampDays(rawDays) ?? 7;
     const controller = new AbortController();
     const timeoutMs = this.options.timeoutMs
       ?? timeoutEnvMs("QUALITY_API_TIMEOUT_MS");
