@@ -16,6 +16,8 @@ import { useHostAuthorization } from "./HostBridge";
 import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import { ALERT_STATUS_LABEL, RISK_LABEL } from "@/lib/types";
 import EmptyState from "./EmptyState";
+import { FilterBar, FilterSelect } from "./FilterBar";
+import { useFilterParams } from "./useFilterParams";
 import { humanizeErrorText } from "@/lib/empty-state";
 import { authFingerprint } from "@/lib/host-data";
 
@@ -59,7 +61,45 @@ interface FeatureResult {
   fallbackReason: string | null;
   demo: boolean;
   intent: { code: string; label: string } | null;
-  rows: { bed: string; name: string; detail: string }[] | null;
+  rows: PatrolRow[] | null;
+}
+
+/** 结果行：巡查 rows 带结构化等级/达标状态供筛选，其他功能只有三字段 */
+export interface PatrolRow {
+  bed: string;
+  name: string;
+  detail: string;
+  level?: "danger" | "warn" | "unknown" | "ok";
+  hasUnknown?: boolean;
+  attainment?: "not_started" | "unmet" | "met" | "unknown";
+}
+
+const ROW_LEVELS = ["danger", "warn", "unknown", "ok"] as const;
+const ROW_ATTAINMENTS = ["not_started", "unmet", "met", "unknown"] as const;
+
+/**
+ * 巡查行组合筛选：风险（异常/待复核按最重等级；未知含另有未知项；
+ * 无异常须等级无异常且无未知项，未知不冒充正常）× 营养达标状态。
+ * 无结构化字段的行按未知处理，不猜。
+ */
+export function filterPatrolRows(
+  rows: readonly PatrolRow[],
+  level: string,
+  attainment: string,
+): PatrolRow[] {
+  return rows.filter((row) => {
+    if (level !== "all") {
+      const rowLevel = row.level ?? "unknown";
+      const unknown = rowLevel === "unknown" || row.hasUnknown === true;
+      if (level === "unknown" ? !unknown
+        : level === "ok" ? !(rowLevel === "ok" && !unknown)
+        : rowLevel !== level) return false;
+    }
+    if (attainment !== "all" && (row.attainment ?? "unknown") !== attainment) {
+      return false;
+    }
+    return true;
+  });
 }
 
 type RunStatus = "idle" | "loading" | "done" | "error" | "unconfigured";
@@ -108,6 +148,14 @@ function parseResult(body: Record<string, unknown>): FeatureResult {
           bed: typeof row.bed === "string" ? row.bed : "",
           name: typeof row.name === "string" ? row.name : "",
           detail: typeof row.detail === "string" ? row.detail : "",
+          // 结构化筛选字段只认白名单取值，非法值丢弃按未知处理
+          ...(ROW_LEVELS.includes(row.level as typeof ROW_LEVELS[number])
+            ? { level: row.level as PatrolRow["level"] } : {}),
+          ...(typeof row.hasUnknown === "boolean"
+            ? { hasUnknown: row.hasUnknown } : {}),
+          ...(ROW_ATTAINMENTS.includes(
+            row.attainment as typeof ROW_ATTAINMENTS[number])
+            ? { attainment: row.attainment as PatrolRow["attainment"] } : {}),
         }))
       : null,
   };
@@ -282,13 +330,118 @@ function RunFeedback({ runState }: { runState: FeatureRun }) {
 const TEXTAREA_CLASS =
   "w-full border border-[#b9cde8] bg-white px-2 py-1.5 text-[13px] leading-6 focus:outline focus:outline-2 focus:outline-[#2f8bff]";
 
+const PATROL_LEVEL_LABEL: Record<string, string> = {
+  danger: "异常", warn: "待复核", unknown: "未知", ok: "无异常",
+};
+const PATROL_ATTAINMENT_LABEL: Record<string, string> = {
+  not_started: "未启动", unmet: "未达标", met: "达标", unknown: "达标未知",
+};
+
+/**
+ * 全科巡查表（仅营养/呼吸巡查）：风险 × 达标（营养）组合筛选，
+ * URL 同步、计数、重置；草稿文本不受筛选影响。
+ */
+function PatrolRowsTable({
+  rows, kind,
+}: {
+  rows: PatrolRow[];
+  kind: "nutrition" | "respiratory";
+}) {
+  const { values, set, reset, activeCount } = useFilterParams(
+    kind === "nutrition"
+      ? {
+        patrolLevel: { defaultValue: "all", allowed: ["all", ...ROW_LEVELS] },
+        patrolAttainment: {
+          defaultValue: "all", allowed: ["all", ...ROW_ATTAINMENTS],
+        },
+      }
+      : { patrolLevel: { defaultValue: "all", allowed: ["all", ...ROW_LEVELS] } },
+  );
+  const shown = filterPatrolRows(
+    rows, values.patrolLevel, values.patrolAttainment ?? "all");
+  return (
+    <div className="pt-2">
+      <FilterBar shown={shown.length} total={rows.length} unit="人"
+        activeCount={activeCount} onReset={reset}>
+        <FilterSelect label="风险" value={values.patrolLevel}
+          onChange={(v) => set("patrolLevel", v)}
+          options={[
+            { value: "all", label: "全部" },
+            { value: "danger", label: "异常" },
+            { value: "warn", label: "待复核" },
+            { value: "unknown", label: "未知" },
+            { value: "ok", label: "无异常" },
+          ]} />
+        {kind === "nutrition" && (
+          <FilterSelect label="达标状态" value={values.patrolAttainment}
+            onChange={(v) => set("patrolAttainment", v)}
+            options={[
+              { value: "all", label: "全部" },
+              { value: "not_started", label: "未启动" },
+              { value: "unmet", label: "未达标" },
+              { value: "met", label: "达标" },
+              { value: "unknown", label: "未知" },
+            ]} />
+        )}
+      </FilterBar>
+      {shown.length ? (
+        <div className="overflow-x-auto" tabIndex={0} role="region"
+          aria-label={`巡查清单，${shown.length} 人，可横向滚动`}>
+          <table className="data-table" style={{ tableLayout: "fixed" }}>
+            <thead>
+              <tr>
+                <th style={{ width: 150 }}>床位 / 患者</th>
+                <th style={{ width: kind === "nutrition" ? 130 : 80 }}>状态</th>
+                <th>巡查要点</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((row, i) => {
+                const level = row.level ?? "unknown";
+                return (
+                  <tr key={i}>
+                    <td className="font-semibold">
+                      {row.bed || "床位未知"} {row.name || "姓名未知"}
+                    </td>
+                    <td>
+                      <span className={
+                        level === "danger" ? "font-semibold text-risk-high"
+                          : level === "warn" ? "font-semibold text-risk-warn"
+                            : level === "unknown" ? "text-host-muted" : ""
+                      }>
+                        {PATROL_LEVEL_LABEL[level]}
+                        {row.hasUnknown && level !== "unknown" ? "·含未知" : ""}
+                      </span>
+                      {kind === "nutrition" && (
+                        <span className="text-host-muted">
+                          {" "}· {PATROL_ATTAINMENT_LABEL[row.attainment ?? "unknown"]}
+                        </span>
+                      )}
+                    </td>
+                    <td>{row.detail}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <EmptyState inline kind="empty" title="该筛选下暂无巡查患者"
+          detail="切换风险/达标条件或重置筛选后再看" />
+      )}
+    </div>
+  );
+}
+
 function DraftEditor({
-  runState, rows, ariaLabel, withConfirm = true,
+  runState, rows, ariaLabel, withConfirm = true, patrolKind,
 }: {
   runState: FeatureRun;
   rows: number;
   ariaLabel: string;
   withConfirm?: boolean;
+  /** 仅全科巡查传：巡查表带风险/达标筛选，其他 rows 表格不变 */
+  patrolKind?: "nutrition" | "respiratory";
 }) {
   if (runState.status !== "done" || !runState.result) return null;
   return (
@@ -302,19 +455,23 @@ function DraftEditor({
         placeholder="服务未返回草稿内容，可在此手工填写"
       />
       {runState.result.rows && runState.result.rows.length > 0 && (
-        <div className="overflow-x-auto pt-2" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
-          <table className="data-table" style={{ tableLayout: "fixed" }}>
-            <thead><tr><th style={{ width: 150 }}>床位 / 患者</th><th>巡查要点</th></tr></thead>
-            <tbody>
-              {runState.result.rows.map((row, i) => (
-                <tr key={i}>
-                  <td className="font-semibold">{row.bed || "床位未知"} {row.name || "姓名未知"}</td>
-                  <td>{row.detail}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        patrolKind ? (
+          <PatrolRowsTable rows={runState.result.rows} kind={patrolKind} />
+        ) : (
+          <div className="overflow-x-auto pt-2" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+            <table className="data-table" style={{ tableLayout: "fixed" }}>
+              <thead><tr><th style={{ width: 150 }}>床位 / 患者</th><th>巡查要点</th></tr></thead>
+              <tbody>
+                {runState.result.rows.map((row, i) => (
+                  <tr key={i}>
+                    <td className="font-semibold">{row.bed || "床位未知"} {row.name || "姓名未知"}</td>
+                    <td>{row.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
       )}
       <ResultMeta result={runState.result} />
       {withConfirm && (
@@ -384,7 +541,9 @@ export function AiDraftBlock({
       {(runState.status !== "idle") && (
         <div className="px-4 pb-3">
           <RunFeedback runState={runState} />
-          <DraftEditor runState={runState} rows={rows} ariaLabel={`${title}草稿`} />
+          <DraftEditor runState={runState} rows={rows} ariaLabel={`${title}草稿`}
+            patrolKind={feature === "nutrition-patrol" ? "nutrition"
+              : feature === "respiratory-patrol" ? "respiratory" : undefined} />
         </div>
       )}
     </section>

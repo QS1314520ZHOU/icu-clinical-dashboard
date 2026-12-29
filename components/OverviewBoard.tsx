@@ -5,10 +5,13 @@
  * 异常体征与风险标签；正常体征不显示，详情进患者工作台看。
  */
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useRouter } from "next/navigation";
 import RiskBadge, { RISK_BAR } from "./RiskBadge";
 import EmptyState from "./EmptyState";
+import { FilterBar, FilterSelect } from "./FilterBar";
+import { useFilterParams } from "./useFilterParams";
+import type { FilterSpec } from "@/lib/filter-params";
 import { DeptHandoverList } from "./AiFeaturesPanel";
 import {
   METRICS, RISK_LABEL,
@@ -44,6 +47,77 @@ export interface OverviewCard {
 const VITAL_CODES: MetricCode[] = ["hr", "map", "rr", "spo2", "temp", "lactate"];
 const RANK: Record<RiskLevel, number> = { high: 3, warn: 2, watch: 1, stable: 0 };
 
+/**
+ * 多条件筛选（AND 组合）+ URL 同步。床号是自由字符串（演示 ICU-01、
+ * 真实 hisBed 格式未定），无区间依据，只分有床位/床位未知。
+ * 器官支持只认现有标签：通气/升压/CRRT 由干预记录派生（lib/repository.ts）；
+ * ECMO/IABP 无干预类型与标签来源，数据未接入，不设选项、不编造。
+ * 真实卡片路径无干预数据时标签缺失只代表未知，故不设「无支持」选项。
+ */
+export const OVERVIEW_FILTER_SPEC: FilterSpec = {
+  risk: { defaultValue: "all", allowed: ["all", "high", "warn", "watch", "stable"] },
+  group: { defaultValue: "all" },
+  bed: { defaultValue: "all", allowed: ["all", "known", "unknown"] },
+  support: { defaultValue: "all", allowed: ["all", "any", "vent", "vaso", "crrt"] },
+  alert: { defaultValue: "all", allowed: ["all", "pending", "none"] },
+  q: { defaultValue: "" },
+  sort: { defaultValue: "risk", allowed: ["risk", "sofa", "bed", "los"] },
+};
+
+const SUPPORT_LABELS: Record<string, readonly string[]> = {
+  vent: ["通气", "呼吸机", "机械通气", "有创通气"],
+  vaso: ["升压", "升压药", "血管活性药"],
+  crrt: ["CRRT", "连续肾脏替代"],
+};
+// ECMO/IABP 标签若上游将来真的给出，计入「任一支持」，但不单独设筛选
+const SUPPORT_ANY_EXTRA = ["ECMO", "IABP"];
+
+export function cardSupports(card: OverviewCard): Set<string> {
+  const labels = new Set(card.tags.map((t) => t.label.trim()));
+  const out = new Set<string>();
+  for (const [key, aliases] of Object.entries(SUPPORT_LABELS)) {
+    if (aliases.some((a) => labels.has(a))) out.add(key);
+  }
+  if (SUPPORT_ANY_EXTRA.some((a) => labels.has(a))) out.add("any-extra");
+  return out;
+}
+
+export function filterOverviewCards(
+  cards: OverviewCard[], values: Record<string, string>,
+): OverviewCard[] {
+  const q = (values.q ?? "").trim().toLowerCase();
+  const filtered = cards.filter((c) => {
+    if (values.risk && values.risk !== "all" && c.risk !== values.risk) return false;
+    if (values.group && values.group !== "all"
+      && (c.medicalGroup ?? "医疗组未知") !== values.group) return false;
+    const hasBed = Boolean(c.bed?.trim());
+    if (values.bed === "known" && !hasBed) return false;
+    if (values.bed === "unknown" && hasBed) return false;
+    if (values.support && values.support !== "all") {
+      const supports = cardSupports(c);
+      if (values.support === "any" ? supports.size === 0
+        : !supports.has(values.support)) return false;
+    }
+    if (values.alert === "pending" && c.pendingAlertCount <= 0) return false;
+    if (values.alert === "none" && c.pendingAlertCount > 0) return false;
+    if (q && !(c.name ?? "").toLowerCase().includes(q)
+      && !(c.admissionNo ?? "").toLowerCase().includes(q)
+      && !(c.mrn ?? "").toLowerCase().includes(q)
+      && !(c.bed ?? "").toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const sorted = [...filtered];
+  if (values.sort === "sofa") sorted.sort((a, b) => b.sofa - a.sofa);
+  else if (values.sort === "bed") {
+    sorted.sort((a, b) => (a.bed ?? "").localeCompare(b.bed ?? ""));
+  } else if (values.sort === "los") {
+    sorted.sort((a, b) => (b.losDays ?? -1) - (a.losDays ?? -1));
+  } else {
+    sorted.sort((a, b) => RANK[b.risk] - RANK[a.risk] || b.sofa - a.sofa);
+  }
+  return sorted;
+}
+
 function vitalSeverity(code: MetricCode, value: number | null | undefined): "normal" | "abnormal" | "critical" | "missing" {
   if (value === null || value === undefined) return "missing";
   if (code === "map" && value < 65) return "critical";
@@ -75,68 +149,79 @@ export default function OverviewBoard({
   onRefresh?: () => void;
 }) {
   const router = useRouter();
-  const [riskFilter, setRiskFilter] = useState<string>("all");
-  const [groupFilter, setGroupFilter] = useState<string>("all");
-  const [query, setQuery] = useState<string>("");
-  const [sort, setSort] = useState<string>("risk");
-  const groups = useMemo(
-    () => [...new Set(cards.map((c) => c.medicalGroup ?? "医疗组未知"))],
-    [cards],
-  );
-  const filtering = riskFilter !== "all" || groupFilter !== "all" || query.trim() !== "";
+  const { values, set, reset, activeCount } = useFilterParams(OVERVIEW_FILTER_SPEC);
+  const groups = useMemo(() => {
+    const list = [...new Set(cards.map((c) => c.medicalGroup ?? "医疗组未知"))];
+    // URL 里的医疗组当前数据中不存在时保留为选项，筛选结果为 0 可重置，不静默换组
+    if (values.group !== "all" && !list.includes(values.group)) list.push(values.group);
+    return list;
+  }, [cards, values.group]);
+  // 排序不是筛选：不计入筛选计数，重置筛选保留排序
+  const filterActive = activeCount - (values.sort !== "risk" ? 1 : 0);
+  const filtering = filterActive > 0;
+  const resetFilters = () => {
+    const sort = values.sort;
+    reset();
+    if (sort !== "risk") set("sort", sort);
+  };
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const filtered = cards.filter((c) =>
-      (riskFilter === "all" || c.risk === riskFilter)
-      && (groupFilter === "all" || (c.medicalGroup ?? "医疗组未知") === groupFilter)
-      && (!q || (c.name ?? "").toLowerCase().includes(q)
-        || (c.admissionNo ?? "").toLowerCase().includes(q)
-        || (c.mrn ?? "").toLowerCase().includes(q)
-        || (c.bed ?? "").toLowerCase().includes(q)));
-    const sorted = [...filtered];
-    if (sort === "risk") sorted.sort((a, b) => RANK[b.risk] - RANK[a.risk] || b.sofa - a.sofa);
-    if (sort === "sofa") sorted.sort((a, b) => b.sofa - a.sofa);
-    if (sort === "bed") sorted.sort((a, b) => (a.bed ?? "").localeCompare(b.bed ?? ""));
-    if (sort === "los") sorted.sort((a, b) => (b.losDays ?? -1) - (a.losDays ?? -1));
-    return sorted;
-  }, [cards, riskFilter, groupFilter, query, sort]);
+  const visible = useMemo(
+    () => filterOverviewCards(cards, values), [cards, values]);
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label className="text-[13px] text-host-muted">
-          风险
-          <select className="ml-1.5" value={riskFilter} onChange={(e) => setRiskFilter(e.target.value)}>
-            <option value="all">全部</option>
-            {(Object.keys(RISK_LABEL) as RiskLevel[]).map((level) => (
-              <option key={level} value={level}>{RISK_LABEL[level]}</option>
-            ))}
-          </select>
-        </label>
-        <label className="text-[13px] text-host-muted">
-          医疗组
-          <select className="ml-1.5" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
-            <option value="all">全部</option>
-            {groups.map((group) => (
-              <option key={group} value={group}>{group}</option>
-            ))}
-          </select>
-        </label>
+      <FilterBar shown={visible.length} total={cards.length} unit="床"
+        activeCount={filterActive} onReset={resetFilters}>
+        <FilterSelect label="风险" value={values.risk}
+          onChange={(v) => set("risk", v)}
+          options={[
+            { value: "all", label: "全部" },
+            ...(Object.keys(RISK_LABEL) as RiskLevel[])
+              .map((level) => ({ value: level, label: RISK_LABEL[level] })),
+          ]} />
+        <FilterSelect label="医疗组" value={values.group}
+          onChange={(v) => set("group", v)}
+          options={[
+            { value: "all", label: "全部" },
+            ...groups.map((group) => ({ value: group, label: group })),
+          ]} />
+        <FilterSelect label="床位" value={values.bed}
+          onChange={(v) => set("bed", v)}
+          options={[
+            { value: "all", label: "全部" },
+            { value: "known", label: "有床位" },
+            { value: "unknown", label: "床位未知" },
+          ]} />
+        <FilterSelect label="器官支持" value={values.support}
+          onChange={(v) => set("support", v)}
+          options={[
+            { value: "all", label: "全部" },
+            { value: "any", label: "任一支持" },
+            { value: "vent", label: "有创通气" },
+            { value: "vaso", label: "升压药" },
+            { value: "crrt", label: "CRRT" },
+          ]} />
+        <span className="text-[12px] text-host-muted">ECMO/IABP 数据未接入</span>
+        <FilterSelect label="预警" value={values.alert}
+          onChange={(v) => set("alert", v)}
+          options={[
+            { value: "all", label: "全部" },
+            { value: "pending", label: "有待处理预警" },
+            { value: "none", label: "无待处理预警" },
+          ]} />
         <input
           type="search" className="w-44" placeholder="姓名 / 住院号 / 床号"
           aria-label="检索患者"
-          value={query} onChange={(e) => setQuery(e.target.value)}
+          value={values.q} onChange={(e) => set("q", e.target.value)}
         />
-        <label className="text-[13px] text-host-muted">
-          排序
-          <select className="ml-1.5" value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="risk">按风险</option>
-            <option value="sofa">按 SOFA</option>
-            <option value="bed">按床号</option>
-            <option value="los">按入科天数</option>
-          </select>
-        </label>
+        <FilterSelect label="排序" value={values.sort}
+          onChange={(v) => set("sort", v)}
+          options={[
+            { value: "risk", label: "按风险" },
+            { value: "sofa", label: "按 SOFA" },
+            { value: "bed", label: "按床号" },
+            { value: "los", label: "按入科天数" },
+          ]} />
         <button
           type="button"
           onClick={() => (onRefresh ? onRefresh() : router.refresh())}
@@ -144,12 +229,12 @@ export default function OverviewBoard({
         >
           刷新
         </button>
-        <span className="ml-auto text-[12px] text-host-muted">
-          显示 {visible.length} / {cards.length} 床
-          {totalPatients !== undefined && totalPatients > cards.length
-            ? `（在院共 ${totalPatients} 人，列表已截断）` : ""}
-        </span>
-      </div>
+        {totalPatients !== undefined && totalPatients > cards.length && (
+          <span className="text-[12px] text-host-muted">
+            在院共 {totalPatients} 人，列表已截断，筛选仅限已加载
+          </span>
+        )}
+      </FilterBar>
 
       <DeptHandoverList
         demo={demo}
@@ -232,11 +317,10 @@ export default function OverviewBoard({
         <EmptyState
           kind="empty"
           title="筛选后暂无患者"
-          detail="当前风险、医疗组或检索条件下没有患者，调整或清除筛选后再看。"
+          detail="当前筛选条件下没有患者，调整或重置筛选后再看。"
           action={(
-            <button type="button" className="btn btn-ghost"
-              onClick={() => { setRiskFilter("all"); setGroupFilter("all"); setQuery(""); }}>
-              清除筛选
+            <button type="button" className="btn btn-ghost" onClick={resetFilters}>
+              重置筛选
             </button>
           )}
         />

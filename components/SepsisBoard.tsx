@@ -119,8 +119,14 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
       </div>
 
       <section className="panel">
-        <h2 className="panel-title">全科筛查列表{demo ? "" : "（规则参考）"}</h2>
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+        <h2 className="panel-title">
+          全科筛查列表{demo ? "" : "（规则参考）"}
+          <span className="ml-auto text-[13px] font-normal text-host-muted">
+            {visibleRows.length} 人 · 框内滚动看全
+          </span>
+        </h2>
+        <div className="scroll-box max-h-[320px] overflow-x-auto" tabIndex={0} role="region"
+          aria-label={`全科筛查列表，${visibleRows.length} 人，可滚动`}>
           <table className="data-table">
             <thead>
               <tr>
@@ -237,20 +243,25 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
                 : "未配对弱信号，不作为触发依据"}
             </div>
           ))}
-          <div className="border-t border-[#e3ecf8]">
-            <ExamList exams={workspace.exams.filter((e) => e.category === "培养")} ctx={ctx} />
-          </div>
+          <details className="explain border-t border-[#e3ecf8] px-4 py-2.5">
+            <summary className="cursor-pointer text-[13px] font-semibold text-host-blue">
+              培养结果明细
+            </summary>
+            <div className="-mx-4 pt-1">
+              <ExamList exams={workspace.exams.filter((e) => e.category === "培养")} ctx={ctx} />
+            </div>
+          </details>
         </section>
         <section className="panel">
           <h2 className="panel-title">乳酸 / 血流动力学 / SOFA 动态</h2>
-          <div className="space-y-4 px-4 py-3">
-            <SeriesChart label="乳酸" unit="mmol/L" decimals={1} refRange={METRICS.lactate.ref}
+          <div className="space-y-3 px-4 py-3">
+            <SeriesChart label="乳酸" unit="mmol/L" decimals={1} refRange={METRICS.lactate.ref} height={92}
               points={detail.series.lactate ?? []} formatHour={fmtHour}
               source={demo ? "种子观测（演示）" : "适配层观测"} />
-            <SeriesChart label="MAP" unit="mmHg" decimals={0} refRange={METRICS.map.ref}
+            <SeriesChart label="MAP" unit="mmHg" decimals={0} refRange={METRICS.map.ref} height={92}
               points={detail.series.map ?? []} formatHour={fmtHour}
               source={demo ? "种子观测（演示）" : "适配层观测"} />
-            <SeriesChart label="SOFA 总分" unit="分" decimals={0} refRange={[0, 2]}
+            <SeriesChart label="SOFA 总分" unit="分" decimals={0} refRange={[0, 2]} height={92}
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
               formatHour={fmtHour} source="规则计算" />
           </div>
@@ -261,13 +272,22 @@ export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
         <section className="panel">
           <h2 className="panel-title">升压药与器官功能障碍</h2>
           <MedTable medications={vasoMeds} ctx={ctx} latestHour={snapshot.hour} />
-          <div className="border-t border-[#e3ecf8] px-4 py-3 text-[13px] leading-6">
-            {snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).length === 0
-              ? <span className="text-host-muted">暂无子分 ≥2 的器官（缺失不算正常）</span>
-              : snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).map((s) => (
+          {snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).length === 0 ? (
+            <div className="border-t border-[#e3ecf8] px-4 py-3 text-[13px] text-host-muted">
+              暂无子分 ≥2 的器官（缺失不算正常）
+            </div>
+          ) : (
+            <details className="explain border-t border-[#e3ecf8] px-4 py-2.5">
+              <summary className="cursor-pointer text-[13px] font-semibold text-host-blue">
+                器官子分 ≥2 明细（{snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).length} 项）
+              </summary>
+              <div className="pt-2 text-[13px] leading-6">
+                {snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).map((s) => (
                   <div key={s.organ}><strong>{s.label}</strong> {s.score} 分 · {s.basis}</div>
                 ))}
-          </div>
+              </div>
+            </details>
+          )}
         </section>
         <section className="panel">
           <h2 className="panel-title">待复核项</h2>

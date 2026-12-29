@@ -53,7 +53,7 @@ body {
   font-size: 15px;
   font-weight: 600;
   line-height: 1.4;
-  padding: 10px 16px;
+  padding: 8px 16px;
   border-bottom: 1px solid #e3ecf8;
 }
 .panel-title::before {
@@ -105,6 +105,20 @@ body {
 }
 .fold[open] > summary::after { content: "收起 ▾"; }
 .fold:not([open]) > summary { border-bottom: none; }
+
+/*
+ * 长列表限高内滚：页面总长收住，条目一条不删，框内滚动看全；
+ * 表头粘性固定，滚动时列名不丢。高度由使用处 max-h-* 给。
+ */
+.scroll-box {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.scroll-box .data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
 
 /* 计算口径表：行距收紧，公式/代入/结果/来源定宽对齐 */
 .calc-table th { padding: 6px 12px; }
@@ -161,6 +175,88 @@ select {
   padding: 4px 6px;
   line-height: 1.6;
 }
+
+/*
+ * 筛选条：淡蓝底条带（页面上成面板、面板内成分区），控件等高 32 对齐；
+ * 标签段淡蓝、选中加深一档，不用实心蓝/胶囊/渐变。计数与重置靠右收尾，
+ * 换行时整条仍是一块，不留孤行按钮。
+ */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: #f4f8ff;
+  border: 1px solid #d9e4f2;
+  border-radius: 8px;
+}
+.filter-field {
+  display: inline-flex;
+  align-items: stretch;
+  height: 32px;
+  background: #fff;
+  border: 1px solid #c3d5ee;
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.filter-field:hover { border-color: #8fb3e2; }
+.filter-field:focus-within {
+  border-color: #1e6fd9;
+  outline: 2px solid rgba(47, 139, 255, 0.35);
+  outline-offset: 0;
+}
+.filter-field-label {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  background: #e8f1fd;
+  border-right: 1px solid #d9e4f2;
+  color: #33506e;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.filter-field select {
+  border: none;
+  border-radius: 0;
+  height: 100%;
+  max-width: 142px;
+  padding: 0 4px 0 8px;
+  background: transparent;
+  color: #1f2a3a;
+  cursor: pointer;
+}
+.filter-field select:focus { outline: none; }
+.filter-field.active { border-color: #1e6fd9; }
+.filter-field.active .filter-field-label {
+  background: #c9dbfa;
+  color: #1558b0;
+  font-weight: 600;
+}
+.filter-field.active select { color: #1558b0; font-weight: 600; }
+.filter-bar input[type="search"] {
+  width: 196px;
+  height: 32px;
+  padding-left: 28px;
+  border-color: #c3d5ee;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235b6b80' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 8px center;
+}
+.filter-bar .btn { height: 32px; padding-top: 0; padding-bottom: 0; }
+.filter-tail {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.filter-count {
+  font-size: 13px;
+  color: #33506e;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.filter-reset { white-space: nowrap; }
 
 details.explain summary {
   cursor: pointer;
@@ -359,6 +455,10 @@ svg, img {
     font-size: 12px;
     line-height: 1.7;
   }
+  /* 打印不丢内容：折叠区块全展开、长列表取消限高 */
+  .fold:not([open]) > *:not(summary) { display: block; }
+  .fold > summary::after { content: ""; }
+  .scroll-box { max-height: none !important; overflow: visible; }
 }
 
 /* iframe 单页嵌入（?embed=1）：隐藏整站 chrome，授权与数据加载不变 */

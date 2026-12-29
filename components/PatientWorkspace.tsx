@@ -12,6 +12,7 @@ import { assessmentLevelText, ruleVersionText } from "@/lib/display-text";
 import { interventionLabel } from "@/lib/types";
 import { useMemo, useState } from "react";
 import RiskBadge from "./RiskBadge";
+import FoldPanel from "./FoldPanel";
 import { AiDraftBlock, AlertExplainInline } from "./AiFeaturesPanel";
 import AntibioticPanel from "./AntibioticPanel";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
@@ -504,12 +505,11 @@ export default function PatientWorkspace({
             </div>
           </section>
         </div>
-        <section className="panel">
-          <h2 className="panel-title">评分变化解读</h2>
+        <FoldPanel title="评分变化解读" hint={riskLines[0]} bodyClassName="">
           <ul className="grid grid-cols-1 gap-x-8 px-4 py-3 pl-9 text-[13px] leading-6 md:grid-cols-2" style={{ listStyleType: "disc" }}>
             {riskLines.map((line) => <li key={line}>{line}</li>)}
           </ul>
-        </section>
+        </FoldPanel>
         {bundlePanel()}
       </div>
     );
@@ -521,8 +521,8 @@ export default function PatientWorkspace({
       case "vitals": return (
         <section className="panel">
           <h2 className="panel-title">生命体征趋势</h2>
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 lg:grid-cols-2">
-            {VITAL_CODES.map((code) => metricChart(code))}
+          <div className="grid grid-cols-1 gap-x-6 gap-y-3 px-4 py-3 lg:grid-cols-2">
+            {VITAL_CODES.map((code) => metricChart(code, 104))}
           </div>
           {snapshot.staleMetrics.length > 0 && (
             <p className="border-t border-[#f0dcbb] bg-[#fdf3e3] px-4 py-2 text-[13px] text-[#92580a]">
@@ -602,7 +602,7 @@ export default function PatientWorkspace({
               })}
             </div>
             <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 pb-3 lg:grid-cols-2">
-              {metricChart("hr")}{metricChart("map")}{metricChart("spo2")}{metricChart("lactate")}
+              {metricChart("hr", 100)}{metricChart("map", 100)}{metricChart("spo2", 100)}{metricChart("lactate", 100)}
             </div>
           </section>
           <div className="space-y-3">
@@ -880,7 +880,11 @@ export default function PatientWorkspace({
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
               formatHour={fmtHour} source={demo ? "规则计算（演示）" : "本地规则参考"} />
           </div>
-          <div className="overflow-x-auto px-4 pb-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+          <details className="explain px-4 pb-3">
+            <summary className="cursor-pointer text-[13px] font-semibold text-host-blue">
+              历史评分明细表
+            </summary>
+          <div className="overflow-x-auto pt-2" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
             <table className="data-table">
               <thead>
                 <tr>
@@ -905,6 +909,7 @@ export default function PatientWorkspace({
               </tbody>
             </table>
           </div>
+          </details>
         </section>
       </div>
     );
@@ -973,9 +978,18 @@ export default function PatientWorkspace({
           <div className="px-4 py-3 text-[13px] leading-6">
             {snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).length === 0
               ? <div className="text-host-muted">暂无子分 ≥2 的器官（缺失不算正常）</div>
-              : snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).map((s) => (
-                  <div key={s.organ}><strong>{s.label}</strong> {s.score} 分 · {s.basis}</div>
-                ))}
+              : (
+                <details className="explain">
+                  <summary className="cursor-pointer font-semibold text-host-blue">
+                    器官子分 ≥2 明细（{snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).length} 项）
+                  </summary>
+                  <div className="pt-1.5">
+                    {snapshot.sofa.subScores.filter((s) => (s.score ?? 0) >= 2).map((s) => (
+                      <div key={s.organ}><strong>{s.label}</strong> {s.score} 分 · {s.basis}</div>
+                    ))}
+                  </div>
+                </details>
+              )}
             {reviewItems.length > 0 && (
               <ul className="list-disc pt-2 pl-5">
                 {reviewItems.map((item) => <li key={item}>{item}</li>)}

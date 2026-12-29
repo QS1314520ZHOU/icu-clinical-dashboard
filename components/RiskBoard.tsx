@@ -116,7 +116,12 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
       </div>
 
       <section className="panel">
-        <h2 className="panel-title">全科七任务规则信号</h2>
+        <h2 className="panel-title">
+          全科七任务规则信号
+          <span className="ml-auto text-[13px] font-normal text-host-muted">
+            {visibleRows.length} 人 · 框内滚动看全
+          </span>
+        </h2>
         <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
           <button type="button" aria-pressed={taskFilter === "all"} className={`chip-btn ${taskFilter === "all" ? "active" : ""}`}
             onClick={() => setTaskFilter("all")}>
@@ -136,7 +141,8 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
             );
           })}
         </div>
-        <div className="overflow-x-auto px-0 py-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+        <div className="scroll-box max-h-[400px] overflow-x-auto" tabIndex={0} role="region"
+          aria-label={`全科七任务规则信号，${visibleRows.length} 人，可滚动`}>
           <table className="data-table">
             <thead>
               <tr>
@@ -237,7 +243,11 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
             <h3 className="pt-3 font-semibold">相关数据</h3>
             <p>{current.relatedData.join("；")}。</p>
           </div>
-          <div className="space-y-4">
+          <details className="explain">
+            <summary className="cursor-pointer text-[13px] font-semibold text-host-blue">
+              趋势图（SOFA / qSOFA 与相关指标）
+            </summary>
+            <div className="space-y-4 pt-3">
             <div>
               <h3 className="pb-1 text-[13px] font-semibold">SOFA / qSOFA 趋势</h3>
               <MultiSeriesChart
@@ -261,7 +271,8 @@ export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
                 height={110}
               />
             ))}
-          </div>
+            </div>
+          </details>
         </div>
       </section>
     </div>

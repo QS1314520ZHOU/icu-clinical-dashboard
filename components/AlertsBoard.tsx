@@ -19,18 +19,110 @@ import { humanizeErrorText } from "@/lib/empty-state";
 import { useHostAuthorization } from "./HostBridge";
 import { HOST_GRANT_HEADER } from "@/lib/host-bridge";
 import {
-  ALERT_SORT_MODES, LIFECYCLE_FILTERS, STATUS_TO_LIFECYCLE,
+  ALERT_SORT_MODES, ALERT_TYPE_LABEL, LIFECYCLE_FILTERS, STATUS_TO_LIFECYCLE,
   alertSourceLabel, alertStageTimes, alertTimeliness, dispositionReason,
   escalationHint, formatDurationMinutes, lifecycleCounts, matchesLifecycle,
   pendingTimeout, sortAlerts,
   type AlertSortMode, type DurationSegmentStats, type LifecycleFilter,
 } from "@/lib/alert-lifecycle";
+import { FilterBar, FilterSelect } from "./FilterBar";
+import { useFilterParams } from "./useFilterParams";
+import type { FilterSpec } from "@/lib/filter-params";
 
 const ACTIONS: { status: AlertStatus; label: string }[] = [
   { status: "acknowledged", label: "签收" },
   { status: "resolved", label: "解除" },
   { status: "ignored", label: "关闭（忽略）" },
 ];
+
+/**
+ * 多条件筛选（AND 组合）+ URL 同步。类型只有脓毒症/qSOFA 两类
+ * （Alert.type 实际分类）；状态为四种持久化状态，与生命周期 chips
+ * 同源可叠加；未处理时长只对 pending 分档（沿用 pendingTimeout 口径：
+ * 触发时间未知/在截面之后为时长未知，已处理不进时长筛选）。
+ * patient 参数与深链 patientId 并存：深链只作初值，用户改选后以
+ * patient 为准，patientId/alertId 不被筛选同步改写。
+ */
+export function alertsFilterSpec(initialPatientId?: string | null): FilterSpec {
+  return {
+    life: {
+      defaultValue: "all",
+      allowed: LIFECYCLE_FILTERS.map((f) => f.value),
+    },
+    level: { defaultValue: "all", allowed: ["all", "high", "warn", "watch", "stable"] },
+    type: { defaultValue: "all", allowed: ["all", "sepsis", "qsofa"] },
+    status: {
+      defaultValue: "all",
+      allowed: ["all", "pending", "acknowledged", "resolved", "ignored"],
+    },
+    dur: {
+      defaultValue: "all",
+      allowed: ["all", "lt1", "1-4", "4-24", "gt24", "unknown"],
+    },
+    source: { defaultValue: "all" },
+    patient: { defaultValue: initialPatientId ?? "all" },
+    q: { defaultValue: "" },
+    sort: {
+      defaultValue: "pending-longest",
+      allowed: ALERT_SORT_MODES.map((m) => m.value),
+    },
+  };
+}
+
+export const ALERT_DURATION_OPTIONS = [
+  { value: "all", label: "全部时长" },
+  { value: "lt1", label: "未处理 <1 小时" },
+  { value: "1-4", label: "未处理 1–4 小时" },
+  { value: "4-24", label: "未处理 4–24 小时" },
+  { value: "gt24", label: "未处理 >24 小时" },
+  { value: "unknown", label: "未处理时长未知" },
+] as const;
+
+function matchesDuration(alert: Alert, dur: string, now: Date): boolean {
+  if (!dur || dur === "all") return true;
+  if (alert.status !== "pending") return false;
+  const waited = pendingTimeout(alert, now).waitedMinutes;
+  if (dur === "unknown") return waited === null;
+  if (waited === null) return false;
+  const hours = waited / 60;
+  if (dur === "lt1") return hours < 1;
+  if (dur === "1-4") return hours >= 1 && hours < 4;
+  if (dur === "4-24") return hours >= 4 && hours < 24;
+  if (dur === "gt24") return hours >= 24;
+  return true;
+}
+
+export function filterAlerts(
+  alerts: Alert[], values: Record<string, string>, now: Date,
+): Alert[] {
+  const q = (values.q ?? "").trim();
+  const filtered = alerts.filter((alert) => {
+    if (!matchesLifecycle(alert, (values.life ?? "all") as LifecycleFilter, now)) {
+      return false;
+    }
+    if (values.level && values.level !== "all" && alert.level !== values.level) {
+      return false;
+    }
+    if (values.type && values.type !== "all" && alert.type !== values.type) {
+      return false;
+    }
+    if (values.status && values.status !== "all" && alert.status !== values.status) {
+      return false;
+    }
+    if (!matchesDuration(alert, values.dur ?? "all", now)) return false;
+    if (values.source && values.source !== "all"
+      && alertSourceLabel(alert) !== values.source) return false;
+    if (values.patient && values.patient !== "all"
+      && alert.patientId !== values.patient) return false;
+    if (q) {
+      const hay = `${alert.bed} ${alert.patientName} ${alert.title} ${alert.evidence.reason}`;
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  return sortAlerts(filtered,
+    (values.sort ?? "pending-longest") as AlertSortMode, now);
+}
 
 export default function AlertsBoard({
   initial, initialTotal, initialPatientId, initialAlertId, mode, asOfTime,
@@ -46,12 +138,20 @@ export default function AlertsBoard({
 }) {
   const { grantToken } = useHostAuthorization();
   const [alerts, setAlerts] = useState<Alert[]>(initial);
-  const [lifecycle, setLifecycle] = useState<LifecycleFilter>("all");
-  const [level, setLevel] = useState<string>("all");
-  const [source, setSource] = useState<string>("all");
-  const [patientId, setPatientId] = useState<string>(initialPatientId ?? "all");
-  const [search, setSearch] = useState("");
-  const [sortMode, setSortMode] = useState<AlertSortMode>("pending-longest");
+  const spec = useMemo(
+    () => alertsFilterSpec(initialPatientId), [initialPatientId]);
+  const { values, set, reset, activeCount } = useFilterParams(spec);
+  const lifecycle = values.life as LifecycleFilter;
+  // 排序不是筛选：不计入筛选计数；深链患者初值也算已生效筛选
+  const filterActive = activeCount
+    - (values.sort !== "pending-longest" ? 1 : 0)
+    + (initialPatientId && values.patient === initialPatientId ? 1 : 0);
+  const resetFilters = () => {
+    const sort = values.sort;
+    reset();
+    set("patient", "all"); // 重置清掉深链患者初值，不只回默认
+    if (sort !== "pending-longest") set("sort", sort);
+  };
   const [expandedId, setExpandedId] = useState<string | null>(initialAlertId ?? null);
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
@@ -86,12 +186,21 @@ export default function AlertsBoard({
         });
       }
     }
-    return [...map.values()].sort((a, b) => (a.bed ?? "").localeCompare(b.bed ?? ""));
-  }, [alerts]);
-  const sources = useMemo(
-    () => [...new Set(alerts.map(alertSourceLabel))],
-    [alerts],
-  );
+    const list = [...map.values()]
+      .sort((a, b) => (a.bed ?? "").localeCompare(b.bed ?? ""));
+    // URL/深链患者不在已加载列表时保留选项，结果为 0 可重置，不静默换人
+    if (values.patient !== "all" && !list.some((p) => p.id === values.patient)) {
+      list.push({ id: values.patient, bed: null, name: "不在已加载列表" });
+    }
+    return list;
+  }, [alerts, values.patient]);
+  const sources = useMemo(() => {
+    const list = [...new Set(alerts.map(alertSourceLabel))];
+    if (values.source !== "all" && !list.includes(values.source)) {
+      list.push(values.source);
+    }
+    return list;
+  }, [alerts, values.source]);
   const deepLinkMissing = initialAlertId
     && !alerts.some((a) => a.id === initialAlertId);
 
@@ -189,18 +298,8 @@ export default function AlertsBoard({
     }
   }
 
-  const visible = useMemo(() => sortAlerts(alerts.filter((alert) => {
-    if (!matchesLifecycle(alert, lifecycle, now)) return false;
-    if (level !== "all" && alert.level !== level) return false;
-    if (source !== "all" && alertSourceLabel(alert) !== source) return false;
-    if (patientId !== "all" && alert.patientId !== patientId) return false;
-    if (search.trim()) {
-      const hay = `${alert.bed} ${alert.patientName} ${alert.title} ${alert.evidence.reason}`;
-      if (!hay.includes(search.trim())) return false;
-    }
-    return true;
-  }), sortMode, now),
-  [alerts, lifecycle, level, source, patientId, search, sortMode, now]);
+  const visible = useMemo(
+    () => filterAlerts(alerts, values, now), [alerts, values, now]);
 
   return (
     <div>
@@ -209,67 +308,70 @@ export default function AlertsBoard({
           {LIFECYCLE_FILTERS.map((filter) => (
             <button key={filter.value} type="button" title={filter.mapping}
               aria-pressed={lifecycle === filter.value} className={`chip-btn ${lifecycle === filter.value ? "active" : ""}`}
-              onClick={() => setLifecycle(filter.value)}>
+              onClick={() => set("life", filter.value)}>
               {filter.label} {counts[filter.value]}
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
-          <label className="text-[13px] text-host-muted">
-            分级
-            <select className="ml-2" value={level} onChange={(e) => setLevel(e.target.value)}>
-              <option value="all">全部等级</option>
-              {(Object.keys(RISK_LABEL) as RiskLevel[]).map((l) => (
-                <option key={l} value={l}>{RISK_LABEL[l]}</option>
-              ))}
-            </select>
-          </label>
-          <label className="text-[13px] text-host-muted">
-            来源
-            <select className="ml-2" value={source} onChange={(e) => setSource(e.target.value)}>
-              <option value="all">全部来源</option>
-              {sources.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-          </label>
-          <label className="text-[13px] text-host-muted">
-            患者
-            <select className="ml-2" value={patientId}
-              onChange={(e) => setPatientId(e.target.value)}>
-              <option value="all">全部患者</option>
-              {patients.map((p) => (
-                <option key={p.id} value={p.id}>{p.bed || "床位未知"} {p.name || "未命名"}</option>
-              ))}
-            </select>
-          </label>
-          <label className="text-[13px] text-host-muted">
-            排序
-            <select className="ml-2" value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as AlertSortMode)}>
-              {ALERT_SORT_MODES.map((m) => (
-                <option key={m.value} value={m.value}>{m.label}</option>
-              ))}
-            </select>
-          </label>
-          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
-            placeholder="检索床位/姓名/预警/证据" aria-label="检索预警" />
-          {(patientId !== "all" || lifecycle !== "all" || level !== "all" || source !== "all" || search) && (
-            <button type="button" className="btn btn-ghost" onClick={() => {
-              setLifecycle("all"); setLevel("all"); setSource("all");
-              setPatientId("all"); setSearch("");
-            }}>
-              清除筛选
+        <div className="pt-2">
+          <FilterBar shown={visible.length} total={alerts.length} unit="条"
+            activeCount={filterActive} onReset={resetFilters}>
+            <FilterSelect label="级别" value={values.level}
+              onChange={(v) => set("level", v)}
+              options={[
+                { value: "all", label: "全部等级" },
+                ...(Object.keys(RISK_LABEL) as RiskLevel[])
+                  .map((l) => ({ value: l, label: RISK_LABEL[l] })),
+              ]} />
+            <FilterSelect label="类型" value={values.type}
+              onChange={(v) => set("type", v)}
+              options={[
+                { value: "all", label: "全部类型" },
+                ...(Object.keys(ALERT_TYPE_LABEL) as Alert["type"][])
+                  .map((t) => ({ value: t, label: ALERT_TYPE_LABEL[t] })),
+              ]} />
+            <FilterSelect label="状态" value={values.status}
+              onChange={(v) => set("status", v)}
+              options={[
+                { value: "all", label: "全部状态" },
+                ...(Object.keys(STATUS_TO_LIFECYCLE) as AlertStatus[])
+                  .map((st) => ({ value: st, label: STATUS_TO_LIFECYCLE[st] })),
+              ]} />
+            <FilterSelect label="未处理时长" value={values.dur}
+              onChange={(v) => set("dur", v)}
+              options={ALERT_DURATION_OPTIONS} />
+            <FilterSelect label="来源" value={values.source}
+              onChange={(v) => set("source", v)}
+              options={[
+                { value: "all", label: "全部来源" },
+                ...sources.map((src) => ({ value: src, label: src })),
+              ]} />
+            <FilterSelect label="患者" value={values.patient}
+              onChange={(v) => set("patient", v)}
+              options={[
+                { value: "all", label: "全部患者" },
+                ...patients.map((pt) => ({
+                  value: pt.id,
+                  label: `${pt.bed || "床位未知"} ${pt.name || "未命名"}`,
+                })),
+              ]} />
+            <FilterSelect label="排序" value={values.sort}
+              onChange={(v) => set("sort", v)}
+              options={ALERT_SORT_MODES} />
+            <input type="search" value={values.q}
+              onChange={(e) => set("q", e.target.value)}
+              placeholder="检索床位/姓名/预警/证据" aria-label="检索预警" />
+            <button type="button" className="btn btn-quiet" disabled={refreshing}
+              onClick={() => void refresh()}>
+              {refreshing ? "刷新中…" : "刷新"}
             </button>
-          )}
-          <button type="button" className="btn btn-quiet" disabled={refreshing}
-            onClick={() => void refresh()}>
-            {refreshing ? "刷新中…" : "刷新"}
-          </button>
-          <span className="ml-auto text-[12px] text-host-muted">
-            {totalCount > alerts.length
-              ? `共 ${totalCount} 条，本页仅加载前 ${alerts.length} 条，显示 ${visible.length} 条`
-              : `共 ${alerts.length} 条，显示 ${visible.length} 条`}
-          </span>
-          {error && <span role="alert" className="text-[13px] font-semibold text-risk-high">{error}</span>}
+            {totalCount > alerts.length && (
+              <span className="text-[12px] text-host-muted">
+                {`共 ${totalCount} 条，本页仅加载前 ${alerts.length} 条`}
+              </span>
+            )}
+            {error && <span role="alert" className="text-[13px] font-semibold text-risk-high">{error}</span>}
+          </FilterBar>
         </div>
         {totalCount > alerts.length && (
           <p className="pt-2 text-[13px] text-risk-warn">
@@ -314,7 +416,8 @@ export default function AlertsBoard({
       </div>
 
       <section className="panel">
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+        <div className="scroll-box max-h-[540px] overflow-x-auto" tabIndex={0} role="region"
+          aria-label={`预警列表，共 ${visible.length} 条，可滚动`}>
           <table className="data-table">
             <thead>
               <tr>

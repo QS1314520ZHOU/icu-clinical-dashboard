@@ -12,6 +12,9 @@ import {
 } from "@/lib/workspace-data";
 import { RISK_LABEL, type Intervention, type RiskLevel } from "@/lib/types";
 import type { SubScore } from "@/lib/sofa";
+import { displaySource } from "@/lib/display-text";
+
+export { displaySource };
 
 export interface TimeCtx {
   mode: "demo" | "real";
@@ -106,10 +109,12 @@ export function SepsisStatusBadge({ status }: { status: SepsisStatus }) {
 }
 
 export function LabTable({
-  items, ctx, selectedCode, onSelect,
+  items, ctx, selectedCode, onSelect, scrollClassName,
 }: {
   items: LabItem[]; ctx: TimeCtx;
   selectedCode?: string; onSelect?: (code: string) => void;
+  /** 长表限高内滚（如 max-h-[440px]），条目不删、表头粘性 */
+  scrollClassName?: string;
 }) {
   const fmtHour = hourFormatter(ctx);
   if (!items.length) {
@@ -119,7 +124,9 @@ export function LabTable({
     );
   }
   return (
-    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+    <div className={`overflow-x-auto ${scrollClassName ? `scroll-box ${scrollClassName}` : ""}`}
+      tabIndex={0} role="region"
+      aria-label={scrollClassName ? `检验表，共 ${items.length} 项，可滚动` : "数据表，可横向滚动"}>
       <table className="data-table">
         <thead>
           <tr>
@@ -173,7 +180,7 @@ export function LabTable({
                         : <span className="text-risk-stable">正常</span>}
                 </td>
                 <td className="tabular-nums">{latest ? fmtHour(latest.hour) : "未知"}</td>
-                <td className="text-host-muted">{item.source}</td>
+                <td className="text-host-muted">{displaySource(item.source)}</td>
                 <td className="text-host-muted">{item.link ?? "—"}</td>
               </tr>
             );
@@ -211,7 +218,7 @@ export function ExamList({ exams, ctx }: { exams: ExamResult[]; ctx: TimeCtx }) 
                     : "border-[#d3e0f0] bg-[#f7fafd] text-host-muted"
             }`}>{exam.status}</span>
             <span className="ml-auto tabular-nums text-host-muted">
-              {exam.hour === null ? "时间未知" : fmtHour(exam.hour)} · {exam.source}
+              {exam.hour === null ? "时间未知" : fmtHour(exam.hour)} · {displaySource(exam.source)}
             </span>
           </div>
           <div className="pt-1 leading-6">{exam.result}</div>
@@ -257,7 +264,7 @@ export function MedTable({
                   </span>
                 </td>
                 <td>{med.purpose}</td>
-                <td className="text-host-muted">{med.source}</td>
+                <td className="text-host-muted">{displaySource(med.source)}</td>
               </tr>
             );
           })}

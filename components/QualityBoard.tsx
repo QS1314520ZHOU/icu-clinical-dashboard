@@ -8,12 +8,17 @@
  */
 import Link from "next/link";
 import { useState } from "react";
-import { K01_CONFLICT_NOTICE, type QualitySummary } from "@/lib/quality-adapter";
+import {
+  K01_CONFLICT_NOTICE, type QualityPatientRow, type QualitySummary,
+} from "@/lib/quality-adapter";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import {
   humanizeClinicalText, numText as displayNum, ruleVersionText,
 } from "@/lib/display-text";
 import EmptyState from "./EmptyState";
+import FoldPanel from "./FoldPanel";
+import { FilterBar, FilterSelect } from "./FilterBar";
+import { useFilterParams } from "./useFilterParams";
 import { humanizeErrorText } from "@/lib/empty-state";
 
 const CANDIDATE_LABEL: Record<string, string> = {
@@ -24,6 +29,45 @@ const CANDIDATE_LABEL: Record<string, string> = {
   not_candidate: "不纳入",
   undetermined: "不可评估",
 };
+const CANDIDATE_VALUES = [
+  "all", "confirmed", "high_probability", "probable",
+  "pending_review", "not_candidate", "undetermined",
+] as const;
+
+/**
+ * 患者明细完成状态（只读规则源分项计数，不重算分母、不改严格口径）：
+ * 分项计数缺失/适用数为 0 = 未知，不按未完成或已完成处理。
+ * 注：患者明细与汇总均无月份字段（只有周期文本），不做月份假筛选。
+ */
+export function qualityCompletionStatus(
+  patient: Pick<QualityPatientRow, "completedItems" | "totalItems">,
+): "completed" | "incomplete" | "unknown" {
+  const { completedItems, totalItems } = patient;
+  if (completedItems === null || totalItems === null || totalItems <= 0) {
+    return "unknown";
+  }
+  return completedItems >= totalItems ? "completed" : "incomplete";
+}
+
+/** 患者明细组合筛选：纳入状态 × 完成状态 × 床位/姓名/医疗组检索 */
+export function filterQualityPatients(
+  patients: readonly QualityPatientRow[],
+  filters: { candidate: string; completion: string; search: string },
+): QualityPatientRow[] {
+  const keyword = filters.search.trim();
+  return patients.filter((p) => {
+    if (filters.candidate !== "all" && p.candidateStatus !== filters.candidate) {
+      return false;
+    }
+    if (filters.completion !== "all"
+      && qualityCompletionStatus(p) !== filters.completion) return false;
+    if (keyword
+      && !`${p.bed ?? ""} ${p.name ?? ""} ${p.medicalGroup ?? ""}`.includes(keyword)) {
+      return false;
+    }
+    return true;
+  });
+}
 
 export default function QualityBoard({
   mode, summary, unavailableReason, onRetry,
@@ -33,7 +77,19 @@ export default function QualityBoard({
   unavailableReason: string | null;
   onRetry?: () => void;
 }) {
-  const [candidateFilter, setCandidateFilter] = useState("all");
+  // 多条件筛选 URL 同步（保留 patient/embed 等宿主参数）：
+  // 纳入状态 × 完成状态（患者明细）+ Bundle 分项指标（分项表）
+  const bundleLabels = (summary?.bundleItems ?? []).map((item) => item.label);
+  const { values: filters, set: setFilter, reset: resetFilters, activeCount } =
+    useFilterParams({
+      candidate: { defaultValue: "all", allowed: CANDIDATE_VALUES },
+      completion: {
+        defaultValue: "all",
+        allowed: ["all", "completed", "incomplete", "unknown"],
+      },
+      bundleItem: { defaultValue: "all", allowed: ["all", ...bundleLabels] },
+    });
+  const candidateFilter = filters.candidate;
   const [search, setSearch] = useState("");
   const [showAllPatients, setShowAllPatients] = useState(false);
   const demo = mode === "demo";
@@ -52,14 +108,16 @@ export default function QualityBoard({
     text.replace(/（DEMO[^）]*）/g, ""), "相关问题待核对");
   const numText = displayNum;
 
-  const patients = (summary?.patients ?? []).filter((p) => {
-    if (candidateFilter !== "all" && p.candidateStatus !== candidateFilter) return false;
-    if (search.trim()) {
-      const hay = `${p.bed ?? ""} ${p.name ?? ""} ${p.medicalGroup ?? ""}`;
-      if (!hay.includes(search.trim())) return false;
-    }
-    return true;
+  const patients = filterQualityPatients(summary?.patients ?? [], {
+    candidate: candidateFilter, completion: filters.completion, search,
   });
+  const bundleItems = (summary?.bundleItems ?? []).filter(
+    (item) => filters.bundleItem === "all" || item.label === filters.bundleItem);
+  const resetAllFilters = () => {
+    resetFilters();
+    setSearch("");
+    setShowAllPatients(false);
+  };
   const candidateCounts = new Map<string, number>();
   (summary?.patients ?? []).forEach((p) =>
     candidateCounts.set(p.candidateStatus, (candidateCounts.get(p.candidateStatus) ?? 0) + 1));
@@ -148,13 +206,27 @@ export default function QualityBoard({
 
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
             <section className="panel">
-              <h2 className="panel-title">Bundle 分项指标</h2>
+              <h2 className="panel-title">
+                Bundle 分项指标
+                {summary.bundleItems.length > 0 && (
+                  <span className="ml-auto font-normal">
+                    <FilterSelect label="指标" value={filters.bundleItem}
+                      onChange={(v) => setFilter("bundleItem", v)}
+                      options={[
+                        { value: "all", label: "全部指标" },
+                        ...summary.bundleItems.map((item) => ({
+                          value: item.label, label: item.label,
+                        })),
+                      ]} />
+                  </span>
+                )}
+              </h2>
               {summary.bundleItems.length ? (
                 <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
                   <table className="data-table">
                     <thead><tr><th>Bundle 项目</th><th>完成 / 适用</th><th className="w-[38%]">完成情况</th></tr></thead>
                     <tbody>
-                      {summary.bundleItems.map((item) => {
+                      {bundleItems.map((item) => {
                         const pct = item.completed !== null && item.applicable
                           ? Math.round((item.completed / item.applicable) * 100) : null;
                         return (
@@ -249,7 +321,8 @@ export default function QualityBoard({
             <section className="panel">
               <h2 className="panel-title">问题追踪</h2>
               {summary.issues.length ? (
-                <ul className="list-disc space-y-1 px-8 py-3 text-[13px] leading-6">
+                <ul className="scroll-box max-h-[220px] list-disc space-y-1 px-8 py-3 text-[13px] leading-6"
+                  tabIndex={0} aria-label={`问题追踪，共 ${summary.issues.length} 条，可滚动`}>
                   {summary.issues.map((issue) => <li key={issue}>{clean(issue)}</li>)}
                 </ul>
               ) : (
@@ -260,14 +333,17 @@ export default function QualityBoard({
           </div>
 
 
-          <section className="panel">
-            <h2 className="panel-title">
-              Bundle 时效复盘
-              {demo && <span className="tag-demo">演示</span>}
-              <span className="text-[12px] font-normal text-host-muted">
-                规则聚合，与正式完成率分开看
-              </span>
-            </h2>
+          <FoldPanel
+            title={<>Bundle 时效复盘{demo && <span className="tag-demo">演示</span>}</>}
+            hint={!summary.bundleReview
+              ? "时效复盘未接入"
+              : summary.bundleReview.cases === 0
+                ? "暂无可复盘病例"
+                : summary.bundleReview.bottlenecks.length > 0
+                  ? <>复盘 {summary.bundleReview.cases} 例 · 卡点：<span className="font-semibold text-risk-warn">{summary.bundleReview.bottlenecks[0].label}</span></>
+                  : `复盘 ${summary.bundleReview.cases} 例`}
+            bodyClassName=""
+          >
             {!summary.bundleReview ? (
               <EmptyState inline kind="missing" title="时效复盘未接入"
                 detail="规则源未返回各 Bundle 项目的完成时间，实际耗时、卡点与月度分布暂不可评估，不编造数据；分项完成计数见上方。" />
@@ -364,15 +440,20 @@ export default function QualityBoard({
                 </p>
               </div>
             )}
-          </section>
+          </FoldPanel>
 
           <section className="panel">
-            <h2 className="panel-title">患者明细</h2>
+            <h2 className="panel-title">
+              患者明细
+              <span className="ml-auto text-[13px] font-normal text-host-muted">
+                {patients.length} 人 · 框内滚动看全
+              </span>
+            </h2>
             <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
-              {["all", "confirmed", "high_probability", "probable", "pending_review", "not_candidate", "undetermined"].map((value) => (
+              {CANDIDATE_VALUES.map((value) => (
                 <button key={value} type="button"
                   aria-pressed={candidateFilter === value} className={`chip-btn ${candidateFilter === value ? "active" : ""}`}
-                  onClick={() => setCandidateFilter(value)}>
+                  onClick={() => setFilter("candidate", value)}>
                   {value === "all" ? `全部 ${summary.patients.length}`
                     : `${CANDIDATE_LABEL[value] ?? icu05StatusLabel(value)} ${candidateCounts.get(value) ?? 0}`}
                 </button>
@@ -381,7 +462,21 @@ export default function QualityBoard({
                 placeholder="搜索床位/姓名/医疗组" aria-label="搜索患者明细"
                 className="ml-auto w-44 max-w-full" />
             </div>
-            <div className="overflow-x-auto py-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+            <div className="px-4 pt-2">
+              <FilterBar shown={patients.length} total={summary.patients.length}
+                unit="人" activeCount={activeCount} onReset={resetAllFilters}>
+                <FilterSelect label="完成状态" value={filters.completion}
+                  onChange={(v) => setFilter("completion", v)}
+                  options={[
+                    { value: "all", label: "全部" },
+                    { value: "completed", label: "全部完成" },
+                    { value: "incomplete", label: "未全部完成" },
+                    { value: "unknown", label: "完成状态未知" },
+                  ]} />
+              </FilterBar>
+            </div>
+            <div className="scroll-box max-h-[400px] overflow-x-auto" tabIndex={0} role="region"
+              aria-label={`患者明细，${patients.length} 人，可滚动`}>
               <table className="data-table">
                 <thead>
                   <tr>
@@ -430,7 +525,7 @@ export default function QualityBoard({
               )}
               {patients.length === 0 && (
                 <EmptyState inline kind="empty" title="该筛选下暂无患者明细"
-                  detail="切换候选状态或清除检索后再看" />
+                  detail="切换纳入/完成状态、清除检索或重置筛选后再看" />
               )}
             </div>
           </section>

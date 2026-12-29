@@ -147,9 +147,9 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
         <section className="panel xl:col-span-2">
           <h2 className="panel-title">趋势（近 {range}h）</h2>
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 px-4 py-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-3 px-4 py-3 md:grid-cols-2">
             {params.map((param) => (
-              <SeriesChart
+              <SeriesChart height={104}
                 key={param.code} label={param.label} unit={param.unit}
                 decimals={param.decimals} refRange={param.ref}
                 points={inRange(param.points)} formatHour={fmtHour}
@@ -160,12 +160,20 @@ export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
           </div>
         </section>
         <section className="panel">
-          <h2 className="panel-title">异常事件（近 {range}h）</h2>
+          <h2 className="panel-title">
+            异常事件（近 {range}h）
+            {events.length > 0 && (
+              <span className="ml-auto text-[13px] font-normal text-host-muted">
+                共 {events.length} 条
+              </span>
+            )}
+          </h2>
           {events.length === 0
             ? <EmptyState inline kind="empty" title="该时段未发现异常事件"
                 detail="观测缺失的参数不计入，缺失不算正常" />
             : (
-              <ul className="divide-y divide-[#e3ecf8]">
+              <ul className="scroll-box max-h-[660px] divide-y divide-[#e3ecf8]"
+                tabIndex={0} aria-label={`异常事件，共 ${events.length} 条，可滚动`}>
                 {events.length > 30 && (
                   <p className="text-[12.5px] text-host-muted">异常事件共 {events.length} 条，显示最近 30 条</p>
                 )}

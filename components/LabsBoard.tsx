@@ -13,15 +13,78 @@ import {
 import type { SelectedBundle } from "@/lib/platform-data";
 import {
   LAB_CATEGORIES, isAbnormal, labLatest, lactateClearance,
-  type LabCategory,
+  type ExamResult, type LabCategory, type LabItem,
 } from "@/lib/workspace-data";
+import { FilterBar, FilterSelect } from "./FilterBar";
+import { useFilterParams } from "./useFilterParams";
+import type { FilterSpec } from "@/lib/filter-params";
+
+/**
+ * 多条件筛选（类别页签 + 异常 + 时间窗，URL 同步）：
+ * - 类别与页签同一状态，不另设一套；默认血常规（原页签默认）。
+ * - 异常按现有参考范围口径（isAbnormal）；检验无危急分级口径，
+ *   不自创危急阈值。缺失（无最新值）或参考未知单列「缺失/未判定」，
+ *   不算正常。
+ * - 时间窗按最新检测点的 hour 相对截面 hour（演示/真实同轴，
+ *   Point.hour 为必填字段）；无最新值即无检测时间，设窗时不纳入。
+ */
+export const LAB_FILTER_SPEC: FilterSpec = {
+  labCat: { defaultValue: "血常规", allowed: LAB_CATEGORIES },
+  labAbn: { defaultValue: "all", allowed: ["all", "abnormal", "normal", "missing"] },
+  labWin: { defaultValue: "all", allowed: ["all", "6", "24", "72"] },
+};
+
+export type LabAbnormalState = "abnormal" | "normal" | "missing";
+
+export function labAbnormalState(item: LabItem): LabAbnormalState {
+  const latest = labLatest(item);
+  if (!latest || !item.ref) return "missing";
+  return isAbnormal(latest.value, item.ref) ? "abnormal" : "normal";
+}
+
+/** hour 是否落在截面前 windowHours 内；无时间（null）设窗时不纳入 */
+export function withinLabWindow(
+  hour: number | null, windowHours: number | null, snapshotHour: number,
+): boolean {
+  if (windowHours === null) return true;
+  return hour !== null && hour >= snapshotHour - windowHours;
+}
+
+export function filterLabItems(
+  items: LabItem[],
+  args: {
+    category: LabCategory;
+    abnormal: string;
+    windowHours: number | null;
+    snapshotHour: number;
+  },
+): LabItem[] {
+  return items.filter((item) => {
+    if (item.category !== args.category) return false;
+    if (args.abnormal !== "all" && labAbnormalState(item) !== args.abnormal) {
+      return false;
+    }
+    const latest = labLatest(item);
+    return withinLabWindow(latest?.hour ?? null, args.windowHours, args.snapshotHour);
+  });
+}
+
+/** 培养/影像无异常判定口径，只按类别与时间窗（hour 可为 null）筛选 */
+export function filterExamItems(
+  exams: ExamResult[],
+  args: { category: LabCategory; windowHours: number | null; snapshotHour: number },
+): ExamResult[] {
+  return exams.filter((exam) =>
+    exam.category === args.category
+    && withinLabWindow(exam.hour, args.windowHours, args.snapshotHour));
+}
 
 export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode } = bundle;
-  const [category, setCategory] = useState<LabCategory>("血常规");
+  const filters = useFilterParams(LAB_FILTER_SPEC);
+  const category = filters.values.labCat as LabCategory;
   const [code, setCode] = useState<string>("platelets");
   const [jointCode, setJointCode] = useState<string>("lactate");
-  const [onlyAbnormal, setOnlyAbnormal] = useState(false);
   if (!detail || !workspace) {
     return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
@@ -30,14 +93,19 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
   const ctx: TimeCtx = { mode, snapshotHour: snapshot.hour, snapshotTime: snapshot.time };
   const fmtHour = hourFormatter(ctx);
 
+  const isExamCategory = category === "培养" || category === "影像";
+  const windowHours = filters.values.labWin === "all"
+    ? null : Number(filters.values.labWin);
   const categoryItems = workspace.labs.filter((l) => l.category === category);
-  const visibleItems = onlyAbnormal
-    ? categoryItems.filter((l) => {
-      const latest = labLatest(l);
-      return latest ? isAbnormal(latest.value, l.ref) : false;
-    })
-    : categoryItems;
-  const selected = workspace.labs.find((l) => l.code === code) ?? categoryItems[0];
+  const visibleItems = filterLabItems(workspace.labs, {
+    category, abnormal: filters.values.labAbn,
+    windowHours, snapshotHour: snapshot.hour,
+  });
+  const categoryExams = workspace.exams.filter((e) => e.category === category);
+  const visibleExams = filterExamItems(workspace.exams, {
+    category, windowHours, snapshotHour: snapshot.hour,
+  });
+  const selected = categoryItems.find((l) => l.code === code) ?? categoryItems[0];
   const joint = workspace.labs.find((l) => l.code === jointCode);
   const abnormalCount = workspace.labs.filter((l) => {
     const latest = labLatest(l);
@@ -46,7 +114,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
   const clearance = lactateClearance(detail.series.lactate ?? []);
 
   const pickCategory = (next: LabCategory) => {
-    setCategory(next);
+    filters.set("labCat", next);
     const first = workspace.labs.find((l) => l.category === next);
     if (first) setCode(first.code);
   };
@@ -93,24 +161,54 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
               </button>
             );
           })}
-          <label className="ml-auto flex items-center gap-1.5 text-[13px] text-host-muted">
-            <input type="checkbox" checked={onlyAbnormal}
-              disabled={category === "培养" || category === "影像"}
-              onChange={(e) => setOnlyAbnormal(e.target.checked)} />
-            只看异常
-          </label>
+        </div>
+        <div className="px-4 pt-3">
+          <FilterBar
+            shown={isExamCategory ? visibleExams.length : visibleItems.length}
+            total={isExamCategory ? categoryExams.length : categoryItems.length}
+            unit="项" activeCount={filters.activeCount} onReset={filters.reset}
+          >
+            {!isExamCategory && (
+              <FilterSelect label="异常" value={filters.values.labAbn}
+                onChange={(v) => filters.set("labAbn", v)}
+                options={[
+                  { value: "all", label: "全部" },
+                  { value: "abnormal", label: "仅异常" },
+                  { value: "normal", label: "仅正常" },
+                  { value: "missing", label: "缺失/未判定" },
+                ]} />
+            )}
+            <FilterSelect label="时间窗" value={filters.values.labWin}
+              onChange={(v) => filters.set("labWin", v)}
+              options={[
+                { value: "all", label: "全部时间" },
+                { value: "6", label: "近 6 小时" },
+                { value: "24", label: "近 24 小时" },
+                { value: "72", label: "近 72 小时" },
+              ]} />
+            {isExamCategory && (
+              <span className="text-[13px] text-host-muted">
+                培养/影像无异常判定，仅按时间窗筛选；无检测时间的不纳入时间窗
+              </span>
+            )}
+          </FilterBar>
         </div>
 
-        {category === "培养" || category === "影像" ? (
-          <ExamList exams={workspace.exams.filter((e) => e.category === category)} ctx={ctx} />
+        {isExamCategory ? (
+          visibleExams.length === 0 && categoryExams.length > 0 ? (
+            <EmptyState inline kind="empty" title="该时间窗内无记录"
+              detail="无检测时间的记录不纳入时间窗，不按已回报处理" />
+          ) : (
+            <ExamList exams={visibleExams} ctx={ctx} />
+          )
         ) : (
           <>
-            <div className="px-4 py-3">
+            <div className="px-4 pb-3">
               <LabTable items={visibleItems} ctx={ctx}
                 selectedCode={selected?.code} onSelect={setCode} />
-              {onlyAbnormal && visibleItems.length === 0 && categoryItems.length > 0 && (
-                <EmptyState inline kind="empty" title="该分类无已知异常"
-                  detail="缺失或未回报的指标不算正常" />
+              {visibleItems.length === 0 && categoryItems.length > 0 && (
+                <EmptyState inline kind="empty" title="当前筛选下无指标"
+                  detail="缺失或未回报的指标不算正常；无检测时间的指标不纳入时间窗" />
               )}
             </div>
             {selected && (
@@ -148,9 +246,14 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
         buttonLabel="生成检验解读" rows={6} />
 
       <section className="panel">
-        <h2 className="panel-title">全部异常指标</h2>
+        <h2 className="panel-title">
+          全部异常指标
+          <span className="ml-auto text-[13px] font-normal text-host-muted">
+            共 {abnormalCount} 项 · 框内滚动看全
+          </span>
+        </h2>
         <div className="px-4 py-3">
-          <LabTable
+          <LabTable scrollClassName="max-h-[440px]"
             items={workspace.labs.filter((l) => {
               const latest = labLatest(l);
               return latest ? isAbnormal(latest.value, l.ref) : false;
@@ -159,7 +262,7 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
             onSelect={(next) => {
               setCode(next);
               const item = workspace.labs.find((l) => l.code === next);
-              if (item) setCategory(item.category);
+              if (item) filters.set("labCat", item.category);
             }}
           />
         </div>

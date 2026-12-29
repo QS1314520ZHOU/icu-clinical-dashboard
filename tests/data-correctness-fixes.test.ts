@@ -16,7 +16,7 @@ import {
 import { computeOverviewStats } from "@/lib/workspace-data";
 import { buildDepartmentStats } from "@/lib/department-stats";
 import {
-  assessmentLevelText, dateTimeText, humanizeClinicalText,
+  assessmentLevelText, dateTimeText, displaySource, humanizeClinicalText,
   localDateTimeInputValue, ruleVersionText,
 } from "@/lib/display-text";
 import { resolveEmbedMode } from "@/lib/embed-mode";
@@ -264,5 +264,15 @@ describe("7 时间轴深链时区", () => {
     expect(localDateTimeInputValue(new Date("bad"))).toBe("");
     expect(src("components/TimelineBoard.tsx"))
       .not.toContain("toISOString().slice(0, 16)");
+  });
+});
+
+describe("8 页面密度收尾：来源标注人话化", () => {
+  it("界面来源只出短中文，不带英文与括注；真实来源原样保留", () => {
+    expect(displaySource("DEMO 派生（由种子时序确定性生成）")).toBe("演示派生");
+    expect(displaySource("种子观测（DEMO）")).toBe("种子观测");
+    expect(displaySource("种子干预记录（DEMO）")).toBe("种子干预记录");
+    expect(displaySource("适配层观测")).toBe("适配层观测");
+    expect(displaySource("规则计算")).toBe("规则计算");
   });
 });

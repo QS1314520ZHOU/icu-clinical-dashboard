@@ -9,6 +9,7 @@ import { useState } from "react";
 import type { Point } from "@/lib/workspace-data";
 import { isAbnormal } from "@/lib/workspace-data";
 import { formatChartTooltip } from "@/lib/chart-tooltip";
+import { displaySource } from "@/lib/display-text";
 import type { ChartEvent } from "@/lib/chart-events";
 
 export interface SeriesChartProps {
@@ -110,7 +111,8 @@ export default function SeriesChart({
   const activePoint = active !== null ? points[active] : null;
   const tooltip = activePoint
     ? formatChartTooltip({
-      label, unit, decimals, refRange, point: activePoint, formatHour: fmtHour, source,
+      label, unit, decimals, refRange, point: activePoint, formatHour: fmtHour,
+      source: source ? displaySource(source) : source,
     })
     : null;
   const onKeyDown = (e: React.KeyboardEvent) => {

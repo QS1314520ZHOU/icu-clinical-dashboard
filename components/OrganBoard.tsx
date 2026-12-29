@@ -64,8 +64,14 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
       </div>
 
       <section className="panel">
-        <h2 className="panel-title">全科评分</h2>
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+        <h2 className="panel-title">
+          全科评分
+          <span className="ml-auto text-[13px] font-normal text-host-muted">
+            {overview.items.length} 人 · 框内滚动看全
+          </span>
+        </h2>
+        <div className="scroll-box max-h-[380px] overflow-x-auto" tabIndex={0} role="region"
+          aria-label={`全科评分，${overview.items.length} 人，可滚动`}>
           <table className="data-table">
             <thead>
               <tr>
@@ -130,7 +136,11 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
               points={detail.scoreHistory.map((h) => ({ hour: h.hour, value: h.sofa }))}
               formatHour={fmtHour} source={demo ? "规则计算（演示）" : "本地规则参考"} />
           </div>
-          <div className="overflow-x-auto px-4 pb-3" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
+          <details className="explain px-4 pb-3">
+            <summary className="cursor-pointer text-[13px] font-semibold text-host-blue">
+              历史评分明细表
+            </summary>
+          <div className="overflow-x-auto pt-2" tabIndex={0} role="region" aria-label="数据表，可横向滚动">
             <table className="data-table">
               <thead>
                 <tr>
@@ -158,18 +168,24 @@ export default function OrganBoard({ bundle }: { bundle: SelectedBundle }) {
               </tbody>
             </table>
           </div>
+          </details>
         </section>
         <section className="panel">
           <h2 className="panel-title">构成指标</h2>
           <div className="px-4 py-3">
             <LabTable items={organLabs} ctx={ctx} />
-            <div className="grid grid-cols-1 gap-x-6 gap-y-4 pt-3 md:grid-cols-2">
-              {organLabs.slice(0, 4).map((lab) => (
-                <SeriesChart key={lab.code} label={lab.label} unit={lab.unit}
-                  decimals={lab.decimals} refRange={lab.ref} points={lab.points}
-                  formatHour={fmtHour} source={lab.source} />
-              ))}
-            </div>
+            <details className="explain pt-2.5">
+              <summary className="cursor-pointer text-[13px] font-semibold text-host-blue">
+                构成指标趋势
+              </summary>
+              <div className="grid grid-cols-1 gap-x-6 gap-y-4 pt-3 md:grid-cols-2">
+                {organLabs.slice(0, 4).map((lab) => (
+                  <SeriesChart key={lab.code} label={lab.label} unit={lab.unit}
+                    decimals={lab.decimals} refRange={lab.ref} points={lab.points}
+                    formatHour={fmtHour} source={lab.source} />
+                ))}
+              </div>
+            </details>
             <p className="pt-2 text-[12.5px] text-host-muted">
               24h 尿量覆盖 {snapshot.urineCoverageHours}/{snapshot.urineExpectedHours}h。
             </p>

@@ -20,8 +20,44 @@ import {
 } from "@/lib/timeline-events";
 import { METRICS, type MetricCode, type RiskLevel } from "@/lib/types";
 import { localDateTimeInputValue } from "@/lib/display-text";
+import { FilterBar, FilterSelect } from "./FilterBar";
+import { useFilterParams } from "./useFilterParams";
+import type { FilterSpec } from "@/lib/filter-params";
 
 const ALL_CATEGORIES = Object.keys(TIMELINE_CATEGORY_LABEL) as TimelineCategory[];
+
+/**
+ * 多条件筛选（事件类型多选 + 时间窗，URL 同步）：
+ * - 事件类型沿用既有多选 chips，选中集以逗号串存 tlCat（空=全部）；
+ *   非法类别丢弃，不猜。
+ * - 时间窗为截面前近 6/24 小时（event.hour 与截面同轴，演示/真实
+ *   一致），与既有起止范围叠加生效（取交集）；回放游标不受筛选影响。
+ */
+export const TIMELINE_FILTER_SPEC: FilterSpec = {
+  tlCat: { defaultValue: "" },
+  tlWin: { defaultValue: "all", allowed: ["all", "6", "24"] },
+};
+
+export function parseTimelineCategories(raw: string): TimelineCategory[] {
+  return raw.split(",").filter(
+    (c): c is TimelineCategory =>
+      (ALL_CATEGORIES as string[]).includes(c));
+}
+
+export function serializeTimelineCategories(
+  categories: TimelineCategory[],
+): string {
+  return ALL_CATEGORIES.filter((c) => categories.includes(c)).join(",");
+}
+
+/** 时间窗换算为 hour 下界；全部时间返回 null（不设下界） */
+export function timelineWindowFromHour(
+  windowValue: string, snapshotHour: number,
+): number | null {
+  if (windowValue === "all") return null;
+  const hours = Number(windowValue);
+  return Number.isFinite(hours) ? snapshotHour - hours : null;
+}
 
 export default function TimelineBoard({
   bundle, initialFromHour, initialToHour,
@@ -37,7 +73,10 @@ export default function TimelineBoard({
   const [cursor, setCursor] = useState(maxHour);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [categories, setCategories] = useState<TimelineCategory[]>([]);
+  const filters = useFilterParams(TIMELINE_FILTER_SPEC);
+  const categories = parseTimelineCategories(filters.values.tlCat);
+  const setCategories = (next: TimelineCategory[]) =>
+    filters.set("tlCat", serializeTimelineCategories(next));
   const [showAllEvents, setShowAllEvents] = useState(false);
   const [fromHour, setFromHour] = useState<string>(
     initialFromHour === null ? "" : String(initialFromHour));
@@ -113,9 +152,15 @@ export default function TimelineBoard({
   const rangeTo = demo
     ? (toHour.trim() === "" ? null : Number(toHour))
     : null;
+  // 时间窗下界与既有起止范围叠加（取交集）：hour 下界取较大者
+  const windowFrom = timelineWindowFromHour(filters.values.tlWin, snapshot.hour);
+  const hourFromCandidates = [
+    rangeFrom !== null && Number.isFinite(rangeFrom) ? rangeFrom : null,
+    windowFrom,
+  ].filter((h): h is number => h !== null);
   const visible = filterTimelineEvents(events, {
     categories: categories.length ? categories : null,
-    fromHour: rangeFrom !== null && Number.isFinite(rangeFrom) ? rangeFrom : null,
+    fromHour: hourFromCandidates.length ? Math.max(...hourFromCandidates) : null,
     toHour: rangeTo !== null && Number.isFinite(rangeTo) ? rangeTo : null,
     fromTime: !demo && fromTime ? new Date(fromTime) : null,
     toTime: !demo && toTime ? new Date(toTime) : null,
@@ -136,7 +181,10 @@ export default function TimelineBoard({
   const eventsAtCursor = visible.filter((e) => e.hour <= cursor).length;
 
   function applyRange() {
-    const params = new URLSearchParams({ patient: patient.id });
+    // 保留 patient/embed 与筛选参数（tlCat/tlWin），只改范围参数
+    const params = new URLSearchParams(window.location.search);
+    params.set("patient", patient.id);
+    for (const key of ["fromHour", "toHour", "from", "to"]) params.delete(key);
     if (demo) {
       if (fromHour.trim()) params.set("fromHour", fromHour.trim());
       if (toHour.trim()) params.set("toHour", toHour.trim());
@@ -147,10 +195,23 @@ export default function TimelineBoard({
     router.push(`/timeline?${params.toString()}`);
   }
 
+  const rangeActive = demo
+    ? Boolean(fromHour.trim() || toHour.trim())
+    : Boolean(fromTime || toTime);
+  const resetFilters = () => {
+    filters.reset();
+    if (rangeActive) {
+      setFromHour(""); setToHour(""); setFromTime(""); setToTime("");
+      const params = new URLSearchParams(window.location.search);
+      for (const key of ["fromHour", "toHour", "from", "to"]) params.delete(key);
+      window.history.replaceState(null, "", `/timeline?${params.toString()}`);
+    }
+  };
+
   const toggleCategory = (category: TimelineCategory) =>
-    setCategories((prev) => prev.includes(category)
-      ? prev.filter((c) => c !== category)
-      : [...prev, category]);
+    setCategories(categories.includes(category)
+      ? categories.filter((c) => c !== category)
+      : [...categories, category]);
 
   return (
     <div className="space-y-3">
@@ -212,12 +273,17 @@ export default function TimelineBoard({
           <button type="button" className="btn btn-ghost" onClick={applyRange}>应用范围</button>
           <button type="button" className="btn btn-ghost" onClick={() => {
             setFromHour(""); setToHour(""); setFromTime(""); setToTime("");
-            router.push(`/timeline?patient=${encodeURIComponent(patient.id)}`);
+            const params = new URLSearchParams(window.location.search);
+            params.set("patient", patient.id);
+            for (const key of ["fromHour", "toHour", "from", "to"]) {
+              params.delete(key);
+            }
+            router.push(`/timeline?${params.toString()}`);
           }}>
             清除范围
           </button>
           <span className="text-host-muted">
-            {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"} · 事件 {visible.length} / 共 {events.length} 条
+            {detail.stay.bed ?? "床位未知"} {patient.name ?? "姓名未知"}
           </span>
         </div>
         <div className="flex flex-wrap gap-1.5 pt-3">
@@ -235,6 +301,19 @@ export default function TimelineBoard({
               </button>
             );
           })}
+        </div>
+        <div className="-mb-3 pt-3">
+          <FilterBar shown={visible.length} total={events.length} unit="条"
+            activeCount={filters.activeCount + (rangeActive ? 1 : 0)}
+            onReset={resetFilters}>
+            <FilterSelect label="时间窗" value={filters.values.tlWin}
+              onChange={(v) => filters.set("tlWin", v)}
+              options={[
+                { value: "all", label: "全部时间" },
+                { value: "6", label: "近 6 小时" },
+                { value: "24", label: "近 24 小时" },
+              ]} />
+          </FilterBar>
         </div>
       </div>
 
@@ -312,11 +391,18 @@ export default function TimelineBoard({
       </section>
 
       <section className="panel">
-        <h2 className="panel-title">事件时间轴</h2>
+        <h2 className="panel-title">
+          事件时间轴
+          <span className="ml-auto text-[13px] font-normal text-host-muted">
+            共 {visible.length} 条 · 框内滚动看全
+          </span>
+        </h2>
         {visible.length === 0 ? (
           <EmptyState inline kind="empty" title="该范围/筛选下暂无事件"
             detail="调整时间范围或事件分类后再看；未接入的数据源事件不会出现在此" />
         ) : (
+          <div className="scroll-box max-h-[560px]" tabIndex={0} role="region"
+            aria-label={`事件时间轴，共 ${visible.length} 条，可滚动`}>
           <ol className="relative ml-4 border-l-2 border-[#c9dbfa] py-2">
             {(showAllEvents ? visible : visible.slice(0, 200)).map((event) => {
               const reached = event.hour <= cursor;
@@ -344,6 +430,7 @@ export default function TimelineBoard({
               );
             })}
           </ol>
+          </div>
         )}
         {visible.length > 200 && !showAllEvents && (
           <p className="px-4 py-2 text-[13px] text-host-muted">

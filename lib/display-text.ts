@@ -194,3 +194,16 @@ export function assessmentLevelText(
   if (map[key]) return map[key];
   return /[A-Za-z]/.test(level) ? "" : level.trim();
 }
+
+/**
+ * 来源标注人话化：数据层保留完整标识（测试/API 口径不变），
+ * 界面只出短中文，不逐行重复英文与括注小字。演示性质由页头统一标。
+ */
+export function displaySource(source: string): string {
+  return source
+    .replace(/DEMO\s*派生（[^）]*）/g, "演示派生")
+    .replace(/DEMO\s*派生/g, "演示派生")
+    .replace(/（DEMO）/g, "")
+    .replace(/\bDEMO\b/g, "演示")
+    .trim();
+}

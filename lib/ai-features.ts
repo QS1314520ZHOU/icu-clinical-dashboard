@@ -82,10 +82,79 @@ export interface AiFeatureRequest {
   qualityReadAllowed?: boolean;
 }
 
+/** 巡查行风险等级：danger 异常 / warn 待复核 / unknown 未知 / ok 无异常 */
+export type AiFeatureRowLevel = "danger" | "warn" | "unknown" | "ok";
+/** 营养巡查达标状态：未启动 / 未达标 / 达标 / 未知（热量+蛋白达标核查派生） */
+export type AiFeatureRowAttainment = "not_started" | "unmet" | "met" | "unknown";
+
 export interface AiFeatureRow {
   bed: string | null;
   name: string | null;
   detail: string;
+  /**
+   * 以下结构化字段仅全科巡查 rows 填写，供前端巡查表筛选；
+   * 不喂模型、不进草稿文本，其他功能 rows 不填、不受影响。
+   */
+  level?: AiFeatureRowLevel;
+  /** 另有未知项：level 为异常/待复核时未知不被掩盖，筛「未知」可命中 */
+  hasUnknown?: boolean;
+  /** 营养巡查达标状态（呼吸巡查不填） */
+  attainment?: AiFeatureRowAttainment;
+}
+
+/** 核查项最重等级：异常 > 待复核 > 未知 > 无异常；无核查项为未知（不等于正常） */
+export function patrolLevelFromChecks(
+  checks: readonly { level: AiFeatureRowLevel }[],
+): AiFeatureRowLevel {
+  if (!checks.length) return "unknown";
+  if (checks.some((c) => c.level === "danger")) return "danger";
+  if (checks.some((c) => c.level === "warn")) return "warn";
+  if (checks.some((c) => c.level === "unknown")) return "unknown";
+  return "ok";
+}
+
+/**
+ * 营养达标状态：途径未开始=未启动；热量/蛋白达标核查任一异常或待复核
+ * （含超 110%）=未达标；任一未知且无未达标证据=未知；两项均达标才算达标。
+ * 途径未知（结构化数据未接入）=未知，不编造。
+ */
+export function nutritionAttainment(
+  route: string | null,
+  checks: readonly { label: string; level: AiFeatureRowLevel }[],
+): AiFeatureRowAttainment {
+  if (route === "未开始") return "not_started";
+  if (route === null) return "unknown";
+  const attain = checks.filter(
+    (c) => c.label === "热量达标" || c.label === "蛋白达标");
+  if (!attain.length) return "unknown";
+  if (attain.some((c) => c.level === "danger" || c.level === "warn")) return "unmet";
+  if (attain.some((c) => c.level === "unknown")) return "unknown";
+  return "met";
+}
+
+/**
+ * 呼吸巡查等级（与巡查排序权重同口径）：氧合指数<200 或血氧<90=异常；
+ * 氧合指数<300、高浓度氧（FiO₂≥60%）或 VAP 预防未记录=待复核；
+ * 氧合指数/血氧缺失且无异常待复核证据=未知（不显无异常）；
+ * 真实模式 VAP 未接入只标 hasUnknown，不把未知算正常。
+ */
+export function respiratoryPatrolLevel(args: {
+  pfRatio: number | null;
+  fio2: number | null;
+  spo2: number | null;
+  vapMiss: number;
+  demo: boolean;
+}): { level: AiFeatureRowLevel; hasUnknown: boolean } {
+  const { pfRatio: pf, fio2, spo2, vapMiss, demo } = args;
+  const hasUnknown = pf === null || fio2 === null || spo2 === null || !demo;
+  if ((pf !== null && pf < 200) || (spo2 !== null && spo2 < 90)) {
+    return { level: "danger", hasUnknown };
+  }
+  if ((pf !== null && pf < 300) || (fio2 !== null && fio2 >= 60) || vapMiss > 0) {
+    return { level: "warn", hasUnknown };
+  }
+  if (pf === null || spo2 === null) return { level: "unknown", hasUnknown };
+  return { level: "ok", hasUnknown };
 }
 
 export interface AiFeatureIntent {
@@ -2028,12 +2097,16 @@ async function assembleNutritionPatrol(
     const unknown = checks.filter((c) => c.level === "unknown").length;
     return { item, input, checks, score: danger * 3 + warn, danger, warn, unknown };
   }).sort((a, b) => b.score - a.score || b.unknown - a.unknown);
-  const rows = scored.map(({ item, input, checks }) => ({
+  const rows: AiFeatureRow[] = scored.map(({ item, input, checks }) => ({
     bed: item.stay.bed, name: item.patient.name,
     detail: input
       ? `${input.route ?? "途径未知"}；${attentionOf(checks).map((c) => `${c.label}待复核`).join("、") || "核查无异常"}`
         + `${unknownOf(checks).length ? `；未知 ${unknownOf(checks).length} 项` : ""}`
       : "营养结构化数据未接入，巡查项未知（不等于正常）",
+    // 结构化筛选字段：只供前端巡查表筛选，不喂模型、不进草稿
+    level: input ? patrolLevelFromChecks(checks) : "unknown",
+    hasUnknown: !input || unknownOf(checks).length > 0,
+    attainment: nutritionAttainment(input?.route ?? null, checks),
   }));
   const dangerTotal = scored.reduce((a, x) => a + x.danger, 0);
   const warnTotal = scored.reduce((a, x) => a + x.warn, 0);
@@ -2444,11 +2517,13 @@ async function assembleRespiratoryPatrol(
       + (spo2 !== null && spo2 < 90 ? 4 : 0) + vapMiss;
     return { item, pf, fio2, spo2, vapMiss, score };
   }).sort((a, b) => b.score - a.score);
-  const rows = scored.map(({ item, pf, fio2, spo2, vapMiss }) => ({
+  const rows: AiFeatureRow[] = scored.map(({ item, pf, fio2, spo2, vapMiss }) => ({
     bed: item.stay.bed, name: item.patient.name,
     detail: `氧合指数 ${pf === null ? "缺失" : Math.round(pf)}、FiO₂ ${fio2 === null ? "缺失" : Math.round(fio2) + "%"}、`
       + `血氧 ${spo2 === null ? "缺失" : Math.round(spo2) + "%"}`
       + `${demo ? `、VAP预防未记录 ${vapMiss} 项` : "、通气参数与VAP记录未接入"}`,
+    // 结构化筛选字段：只供前端巡查表筛选，不喂模型、不进草稿
+    ...respiratoryPatrolLevel({ pfRatio: pf, fio2, spo2, vapMiss, demo }),
   }));
   const severe = scored.filter((x) => x.pf !== null && x.pf < 200).length;
   const factLines = [
