@@ -421,3 +421,34 @@ export function formatDurationMinutes(minutes: number | null): string {
   const restHours = hours % 24;
   return restHours ? `${days} 天 ${restHours} 小时` : `${days} 天`;
 }
+
+/**
+ * 预警处置状态机（服务端强制，演示文件/Mongo/Java 路径共用口径）：
+ * - pending → acknowledged / resolved / ignored；
+ * - acknowledged → resolved / ignored（签收后不得退回未处理，
+ *   与 Java 后端不支持重开一致）；
+ * - resolved / ignored 为终态，不得再流转（重开须后端新预警）；
+ * - 同状态重复提交为幂等，不追加审计。
+ */
+export const ALERT_TRANSITIONS: Record<AlertStatus, AlertStatus[]> = {
+  pending: ["pending", "acknowledged", "resolved", "ignored"],
+  acknowledged: ["acknowledged", "resolved", "ignored"],
+  resolved: ["resolved"],
+  ignored: ["ignored"],
+};
+
+export function canTransitionAlert(from: AlertStatus, to: AlertStatus): boolean {
+  return ALERT_TRANSITIONS[from].includes(to);
+}
+
+export class AlertTransitionError extends Error {
+  readonly code = "alert_transition_invalid";
+  constructor(from: AlertStatus, to: AlertStatus) {
+    super(`预警状态不允许从「${STATUS_TO_LIFECYCLE[from]}」流转到「${STATUS_TO_LIFECYCLE[to]}」`);
+    this.name = "AlertTransitionError";
+  }
+}
+
+export function assertAlertTransition(from: AlertStatus, to: AlertStatus): void {
+  if (!canTransitionAlert(from, to)) throw new AlertTransitionError(from, to);
+}

@@ -42,7 +42,7 @@ export async function GET(request: Request) {
     if (error instanceof DatasourceUnavailableError) {
       return NextResponse.json(
         {
-          error: error.message,
+          error: error.status.detail,
           datasource: error.status,
           report: null,
           integration: integration("fail"),

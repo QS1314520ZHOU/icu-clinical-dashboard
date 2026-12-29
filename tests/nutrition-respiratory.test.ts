@@ -108,7 +108,7 @@ describe("呼吸深入临床", () => {
   });
 });
 
-import { mechanicalPower, proneCheck } from "@/lib/nutrition-respiratory";
+import { proneCheck } from "@/lib/nutrition-respiratory";
 describe("指南口径", () => {
   it("再喂养磷下降分级", () => {
     expect(refeedingCheck([{hour:0,value:1.2},{hour:24,value:1.0}]).level).toBe("warn");
@@ -120,8 +120,8 @@ describe("指南口径", () => {
     expect(proneCheck(null, 70, 10).level).toBe("unknown");
   });
   it("机械功估算缺失未知", () => {
-    expect(mechanicalPower(20, 420, 26, 16)).toBeGreaterThan(0);
-    expect(mechanicalPower(null, 420, 26, 16)).toBeNull();
+    expect(mechanicalPowerEstimate(20, 420, 26, 16)?.value).toBeGreaterThan(0);
+    expect(mechanicalPowerEstimate(null, 420, 26, 16)).toBeNull();
   });
 });
 
@@ -461,8 +461,8 @@ describe("公式修复（2026-12-28 九项）", () => {
     expect(sbtScreen({ ...sbtBase, fio2: 10 }).checks[0].level).toBe("unknown");
     expect(sbtScreen({ ...sbtBase, peep: -1 }).status).toBe("暂不适合");
     expect(sbtScreen({ ...sbtBase, pfRatio: -5 }).status).toBe("待核实");
-    expect(mechanicalPower(20, 420, 10, -5)).toBeNull(); // 负驱动压
-    expect(mechanicalPower(0, 420, 26, 16)).toBeNull();
+    expect(mechanicalPowerEstimate(20, 420, 10, -5)).toBeNull(); // 负驱动压
+    expect(mechanicalPowerEstimate(0, 420, 26, 16)).toBeNull();
     expect(mechanicalPowerEstimate(20, 420, 26, 16, 20)).toBeNull(); // 峰压<平台压
     expect(nonNutritionalKcal({ propofolMlH: -1, dextroseG24: 0, citrateMmol24: 0 })).toBeNull();
     expect(cumulativeGap([{ day: 1, kcalTarget: 1000, kcalDelivered: -500,

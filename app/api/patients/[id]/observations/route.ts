@@ -65,11 +65,32 @@ export async function GET(
       code, from, to: Math.min(to, maxHour), granularity, stayId,
       fromTime: fromTime ?? undefined, toTime: toTime ?? undefined,
     });
-    if (!observations) return NextResponse.json({ error: "患者不存在", code: "not_found" }, { status: 404 });
+    if (!observations) {
+      return NextResponse.json(
+        {
+          error: stayId ? "该住院记录不存在或不属于该患者" : "患者不存在",
+          code: "not_found",
+        },
+        { status: 404 });
+    }
+    // stay 复核：返回行必须全部属于同一 stay；实际 stay 以数据为准
+    // 回显，未指定 stay 时也不得回 null 冒充未知
+    const actualStayIds = [...new Set(observations.map((o) => o.stayId))];
+    if (actualStayIds.length > 1
+      || (stayId && actualStayIds.length === 1 && actualStayIds[0] !== stayId)) {
+      return NextResponse.json(
+        { error: "观测数据住院记录不一致，已拒绝返回", code: "stay_mismatch" },
+        { status: 502 });
+    }
+    const actualStayId = actualStayIds[0] ?? stayId ?? null;
+    if (actualStayId) {
+      const actualScope = scopeGuard(guard.context, id, actualStayId);
+      if (actualScope) return actualScope;
+    }
     const sorted = [...observations].sort((a, b) =>
       a.hour - b.hour || a.code.localeCompare(b.code));
     return NextResponse.json({
-      patientId: id, stayId: stayId ?? null, count: Math.min(size, Math.max(0, sorted.length - page * size)),
+      patientId: id, stayId: actualStayId, count: Math.min(size, Math.max(0, sorted.length - page * size)),
       total: sorted.length, page, size, granularity,
       observations: sorted.slice(page * size, page * size + size),
       datasource: await adapter.status(),

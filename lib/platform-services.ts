@@ -141,6 +141,7 @@ export async function loadDepartment(): Promise<DepartmentLoadResult> {
     })),
     alerts,
     qualityNote,
+    supportKnown: overview.supportKnown,
   });
   return { stats, qualityTrend, qualityTrendLabel };
 }

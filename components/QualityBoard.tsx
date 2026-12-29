@@ -21,17 +21,10 @@ import { FilterBar, FilterSelect } from "./FilterBar";
 import { useFilterParams } from "./useFilterParams";
 import { humanizeErrorText } from "@/lib/empty-state";
 
-const CANDIDATE_LABEL: Record<string, string> = {
-  confirmed: "已确认纳入",
-  high_probability: "已确认纳入（高概率）",
-  probable: "已确认纳入（很可能）",
-  pending_review: "待人工审核",
-  not_candidate: "不纳入",
-  undetermined: "不可评估",
-};
-const CANDIDATE_VALUES = [
-  "all", "confirmed", "high_probability", "probable",
-  "pending_review", "not_candidate", "undetermined",
+const CANDIDATE_KNOWN = [
+  "confirmed", "high_probability", "probable", "septic_shock",
+  "candidate", "included", "pending_review", "not_candidate",
+  "not_met", "undetermined", "not_evaluable", "excluded",
 ] as const;
 
 /**
@@ -43,8 +36,10 @@ export function qualityCompletionStatus(
   patient: Pick<QualityPatientRow, "completedItems" | "totalItems">,
 ): "completed" | "incomplete" | "unknown" {
   const { completedItems, totalItems } = patient;
-  if (completedItems === null || totalItems === null || totalItems <= 0) {
-    return "unknown";
+  if (completedItems === null || totalItems === null || totalItems <= 0
+    || completedItems < 0 || completedItems > totalItems
+    || !Number.isInteger(completedItems) || !Number.isInteger(totalItems)) {
+    return "unknown"; // 非法计数不判完成
   }
   return completedItems >= totalItems ? "completed" : "incomplete";
 }
@@ -80,9 +75,14 @@ export default function QualityBoard({
   // 多条件筛选 URL 同步（保留 patient/embed 等宿主参数）：
   // 纳入状态 × 完成状态（患者明细）+ Bundle 分项指标（分项表）
   const bundleLabels = (summary?.bundleItems ?? []).map((item) => item.label);
+  // 筛选状态集 = 已知状态 ∪ 数据中实际出现的状态，不漏筛
+  const candidateValues = ["all", ...new Set([
+    ...CANDIDATE_KNOWN,
+    ...(summary?.patients ?? []).map((p) => p.candidateStatus),
+  ])];
   const { values: filters, set: setFilter, reset: resetFilters, activeCount } =
     useFilterParams({
-      candidate: { defaultValue: "all", allowed: CANDIDATE_VALUES },
+      candidate: { defaultValue: "all", allowed: candidateValues },
       completion: {
         defaultValue: "all",
         allowed: ["all", "completed", "incomplete", "unknown"],
@@ -156,12 +156,15 @@ export default function QualityBoard({
             </h2>
             <div className="flex flex-wrap gap-2 px-4 py-3">
               {/* 完成率主视觉：大数字 + 进度条，其余指标小瓷砖 */}
-              <div className="w-52 shrink-0 rounded-md border border-[#b9dcf6] bg-[#f4f8ff] px-4 py-2.5">
+              <div className="w-full shrink-0 rounded-md border border-[#b9dcf6] bg-[#f4f8ff] px-4 py-2.5 sm:w-52">
                 <div className="text-[12px] leading-5 text-host-muted">
                   {demo ? "演示完成率" : "正式完成率"}
                 </div>
                 <div className={`text-[36px] font-semibold leading-[42px] tabular-nums ${summary.rateSuppressed ? "text-risk-warn" : "text-host-blue"}`}>
-                  {summary.rateSuppressed ? "暂不展示" : summary.rate === null ? "不可评估" : `${summary.rate}%`}
+                  {summary.rateSuppressed ? "暂不展示"
+                    : summary.rate === null
+                      ? summary.denominator === 0 ? "不可评估（分母为0）" : "不可评估"
+                      : `${summary.rate}%`}
                 </div>
                 {!summary.rateSuppressed && summary.rate !== null && (
                   <div className="mb-1 h-1.5 rounded bg-[#dbe7f8]">
@@ -179,6 +182,8 @@ export default function QualityBoard({
                 {stat(demo ? "演示分母" : "正式分母", numText(summary.denominator))}
                 {stat("正式完成", numText(summary.completed))}
                 {stat("正式未完成", numText(summary.incomplete))}
+                {stat("完成状态未知", numText(summary.unknownCompletion),
+                  "在分母内", (summary.unknownCompletion ?? 0) > 0)}
                 {stat("待人工审核", numText(summary.pendingReview),
                   "不进分母", (summary.pendingReview ?? 0) > 0)}
                 {stat("不可评估", numText(summary.notEvaluable))}
@@ -197,6 +202,11 @@ export default function QualityBoard({
                 数据质量问题：{summary.dataQualityIssues.map((issue) => clean(issue)).join("；")}
               </p>
             )}
+            <p className="px-4 pb-3 text-[13px] text-host-muted">
+              {clean(summary.rateNote)}
+              {summary.denominator === 0
+                ? "。正式分母为0，不可评估（不等于达标，也不等于0%）" : ""}
+            </p>
             {summary.missingFields.length > 0 && (
               <p className="px-4 pb-3 text-[13px] text-risk-warn">
                 规则源未返回字段 {summary.missingFields.length} 项，相关指标按未知处理，不按正常或 0 计算。
@@ -227,8 +237,12 @@ export default function QualityBoard({
                     <thead><tr><th>Bundle 项目</th><th>完成 / 适用</th><th className="w-[38%]">完成情况</th></tr></thead>
                     <tbody>
                       {bundleItems.map((item) => {
-                        const pct = item.completed !== null && item.applicable
-                          ? Math.round((item.completed / item.applicable) * 100) : null;
+                        const invalid = item.completed !== null
+                          && item.applicable !== null
+                          && (item.completed < 0 || item.applicable < 0
+                            || item.completed > item.applicable);
+                        const pct = !invalid && item.completed !== null && item.applicable
+                          ? Math.min(100, Math.round((item.completed / item.applicable) * 100)) : null;
                         return (
                           <tr key={item.label}>
                             <td>{item.label}</td>
@@ -237,7 +251,10 @@ export default function QualityBoard({
                                 ? "未知" : `${item.completed} / ${item.applicable}`}
                             </td>
                             <td>
-                              {pct === null ? <span className="text-host-muted">未知</span> : (
+                              {invalid ? <span className="text-risk-warn">计数不一致，待核对</span>
+                                : item.applicable === 0
+                                  ? <span className="text-host-muted">不适用（分母为0）</span>
+                                  : pct === null ? <span className="text-host-muted">未知</span> : (
                                 <span className="flex items-center gap-2">
                                   <span className="h-1.5 flex-1 rounded bg-[#eef3fa]">
                                     <span
@@ -268,16 +285,19 @@ export default function QualityBoard({
                     <div key={point.label} className="flex items-center gap-2">
                       <span className="w-20 shrink-0 text-host-muted">{point.label}</span>
                       <div className="relative h-2.5 flex-1 rounded bg-[#eef3fa]">
-                        {point.denominator !== null && point.completed !== null && (
+                        {point.rate !== null && (
                           <div className="absolute left-0 top-0 h-2.5 rounded bg-host-blue"
-                            style={{ width: `${point.rate !== null ? Math.min(100, point.rate) : point.denominator ? Math.min(100, (point.completed / point.denominator) * 100) : 0}%` }} />
+                            style={{ width: `${Math.min(100, Math.max(0, point.rate))}%` }} />
                         )}
                       </div>
-                      <span className="w-24 shrink-0 text-right tabular-nums">
+                      <span className="w-32 shrink-0 text-right tabular-nums">
                         {point.completed === null || point.denominator === null
                           ? "未知"
-                          : `${point.completed}/${point.denominator}`}
-                        {point.rate !== null ? ` · ${point.rate}%` : ""}
+                          : point.denominator === 0
+                            ? "不可评估（分母为0）"
+                            : `${point.completed}/${point.denominator}`}
+                        {point.rate !== null ? ` · ${point.rate}%`
+                          : point.denominator ? " · 比率暂不展示" : ""}
                       </span>
                     </div>
                   ))}
@@ -304,8 +324,10 @@ export default function QualityBoard({
                           <td className="tabular-nums">{numText(group.denominator)}</td>
                           <td className="tabular-nums">{numText(group.completed)}</td>
                           <td className="tabular-nums">
-                            {group.completed === null || !group.denominator
-                              ? "未知" : `${Math.round((group.completed / group.denominator) * 100)}%`}
+                            {group.rateSuppressed || group.rate == null
+                              ? group.denominator === 0
+                                ? "不可评估（分母为0）" : "暂不展示"
+                              : `${group.rate}%`}
                           </td>
                           <td className={`tabular-nums ${(group.pendingReview ?? 0) > 0 ? "text-risk-warn" : ""}`}>{numText(group.pendingReview)}</td>
                         </tr>
@@ -450,15 +472,15 @@ export default function QualityBoard({
               </span>
             </h2>
             <div className="flex flex-wrap items-center gap-1.5 px-4 pt-3">
-              {CANDIDATE_VALUES.map((value) => (
+              {candidateValues.map((value) => (
                 <button key={value} type="button"
                   aria-pressed={candidateFilter === value} className={`chip-btn ${candidateFilter === value ? "active" : ""}`}
                   onClick={() => setFilter("candidate", value)}>
                   {value === "all" ? `全部 ${summary.patients.length}`
-                    : `${CANDIDATE_LABEL[value] ?? icu05StatusLabel(value)} ${candidateCounts.get(value) ?? 0}`}
+                    : `${icu05StatusLabel(value)} ${candidateCounts.get(value) ?? 0}`}
                 </button>
               ))}
-              <input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
+              <input type="search" maxLength={100} value={search} onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索床位/姓名/医疗组" aria-label="搜索患者明细"
                 className="ml-auto w-44 max-w-full" />
             </div>
@@ -508,7 +530,7 @@ export default function QualityBoard({
                               ? "border-[#f0dcbb] bg-[#fdf3e3] text-risk-warn"
                               : "border-[#d7d5d2] bg-[#f0efed] text-host-muted"
                         }`}>
-                          {CANDIDATE_LABEL[p.candidateStatus] ?? icu05StatusLabel(p.candidateStatus)}
+                          {icu05StatusLabel(p.candidateStatus)}
                         </span>
                       </td>
 <td>{clean(p.bundleSummary)}</td>

@@ -88,8 +88,10 @@ describe("总览 URL 参数解析与回退", () => {
       OVERVIEW_FILTER_SPEC);
     expect(v).toMatchObject({
       risk: "high", bed: "unknown", support: "all",
-      alert: "pending", sort: "risk", q: "甲", group: "一组",
+      alert: "pending", sort: "risk", group: "一组",
     });
+    // 检索词不入 URL：q 不在筛选 spec 中，解析结果不含 q
+    expect(v).not.toHaveProperty("q");
   });
 
   it("写回 URL 保留 patient/embed，默认值不写入", () => {
@@ -108,7 +110,7 @@ describe("总览 URL 参数解析与回退", () => {
 
   it("activeCount 只数偏离默认的条件", () => {
     expect(countActiveFilters(OVERVIEW_FILTER_SPEC,
-      { ...defaults(OVERVIEW_FILTER_SPEC), risk: "high", q: "甲" })).toBe(2);
+      { ...defaults(OVERVIEW_FILTER_SPEC), risk: "high", group: "一组" })).toBe(2);
   });
 });
 

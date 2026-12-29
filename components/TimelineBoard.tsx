@@ -180,7 +180,30 @@ export default function TimelineBoard({
   };
   const eventsAtCursor = visible.filter((e) => e.hour <= cursor).length;
 
+  const [rangeError, setRangeError] = useState<string | null>(null);
   function applyRange() {
+    // 输入合理性：小时为 0..截面整数且起≤止；时间合法且起≤止
+    if (demo) {
+      const parse = (v: string) => v.trim() === "" ? null
+        : /^\d+$/.test(v.trim()) ? Number(v.trim()) : Number.NaN;
+      const from = parse(fromHour), to = parse(toHour);
+      if ((from !== null && (!Number.isInteger(from) || from > maxHour))
+        || (to !== null && (!Number.isInteger(to) || to > maxHour))
+        || (from !== null && to !== null && from > to)) {
+        setRangeError(`小时须为 0–${maxHour} 的整数且起始不大于结束`);
+        return;
+      }
+    } else {
+      const from = fromTime ? new Date(fromTime).getTime() : null;
+      const to = toTime ? new Date(toTime).getTime() : null;
+      if ((from !== null && !Number.isFinite(from))
+        || (to !== null && !Number.isFinite(to))
+        || (from !== null && to !== null && from > to)) {
+        setRangeError("时间范围不合法：起始时间不得晚于结束时间");
+        return;
+      }
+    }
+    setRangeError(null);
     // 保留 patient/embed 与筛选参数（tlCat/tlWin），只改范围参数
     const params = new URLSearchParams(window.location.search);
     params.set("patient", patient.id);
@@ -239,14 +262,14 @@ export default function TimelineBoard({
             <>
               <label className="text-host-muted">
                 起始小时
-                <input type="number" min={0} value={fromHour}
+                <input type="number" min={0} max={maxHour} step={1} value={fromHour}
                   onChange={(e) => setFromHour(e.target.value)}
                   className="ml-2 w-24 border border-[#b9cde8] bg-white px-2 py-1 tabular-nums"
                   aria-label="起始小时" />
               </label>
               <label className="text-host-muted">
                 结束小时
-                <input type="number" min={0} value={toHour}
+                <input type="number" min={0} max={maxHour} step={1} value={toHour}
                   onChange={(e) => setToHour(e.target.value)}
                   className="ml-2 w-24 border border-[#b9cde8] bg-white px-2 py-1 tabular-nums"
                   aria-label="结束小时" />
@@ -271,6 +294,9 @@ export default function TimelineBoard({
             </>
           )}
           <button type="button" className="btn btn-ghost" onClick={applyRange}>应用范围</button>
+          {rangeError && (
+            <span role="alert" className="text-risk-warn">{rangeError}</span>
+          )}
           <button type="button" className="btn btn-ghost" onClick={() => {
             setFromHour(""); setToHour(""); setFromTime(""); setToTime("");
             const params = new URLSearchParams(window.location.search);

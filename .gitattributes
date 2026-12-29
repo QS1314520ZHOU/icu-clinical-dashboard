@@ -1,0 +1,13 @@
+# 行尾口径：脚本在 Linux/Windows 检出后均可直接运行
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.mjs text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.jar binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

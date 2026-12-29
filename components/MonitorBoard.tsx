@@ -3,7 +3,8 @@
 /** 多参数监护：选患者、参数同屏趋势、异常标识/事件、时间范围、缺失与来源。 */
 import Link from "next/link";
 import EmptyState, { PatientEmptyState } from "./EmptyState";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useFilterParams } from "./useFilterParams";
 import SeriesChart from "./SeriesChart";
 import {
   PatientPicker, UnavailableNote, formatDateTime, hourFormatter, type TimeCtx,
@@ -23,7 +24,11 @@ const RANGES = [6, 12, 24, 48];
 
 export default function MonitorBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode } = bundle;
-  const [range, setRange] = useState(24);
+  const rangeFilter = useFilterParams({
+    range: { defaultValue: "24", allowed: RANGES.map(String) },
+  });
+  const range = Number(rangeFilter.values.range);
+  const setRange = (r: number) => rangeFilter.set("range", String(r));
   const events = useMemo(() => {
     if (!detail || !workspace) return [];
     const from = detail.snapshot.hour - range + 1;

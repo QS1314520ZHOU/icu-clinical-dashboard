@@ -75,7 +75,9 @@ export const AI_SYSTEM_PROMPT =
   + "筛查/规则结果不是诊断。缺失项明说缺失，不得按正常处理。"
   + "只输出中文临床表述：禁止英文单词、英文缩写以外的字段名、编码、"
   + "集合名、环境变量名与状态代码，指标一律用中文名；仅 SOFA、qSOFA、"
-  + "Bundle、ICU-05、MAP、GCS、SpO₂、PaO₂/FiO₂、FiO₂、CRRT 及计量单位可保留。"
+  + "Bundle、ICU-05、MAP、GCS、SpO₂、PaO₂/FiO₂、FiO₂、PEEP、VAP、SBT、"
+  + "RASS、EN、PN、BMI、APACHE、NEWS、HFNC、NIV、ARDS、AKI、COPD、"
+  + "ECMO、IABP、CRRT 及计量单位可保留。"
   + "待人工审核、已确认等状态必须写中文。"
   + "输出为待人工审核的草稿，医疗判断由医护负责。";
 
@@ -110,7 +112,19 @@ export class AiProviderError extends Error {
  * 不让标识样式文本进模型。临床短数字（评分/指标）不受影响。
  */
 export function scrubSensitiveText(text: string): string {
-  return text
+  // 全角数字/字母先归一，避免全角手机号/身份证绕过样式清洗
+  const normalized = text.replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) =>
+    String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  return normalized
+    // 邮箱
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[已脱敏]")
+    // 带标签姓名/联系人/地址/微信：值取到分隔符为止
+    .replace(
+      /(患者姓名|姓名|联系人|家属姓名|微信号?|微信|住址|地址|家庭住址)\s*[:：]\s*[^\s，,；;。\n]{1,40}/g,
+      "$1：[已脱敏]")
+    // 带标签床号与「N床」样式（床头抬高/床旁等临床词不误伤）
+    .replace(/(床号|床位)\s*[:：]?\s*[A-Za-z0-9-]{1,12}/g, "$1：[已脱敏]")
+    .replace(/\b\d{1,3}\s*床(?!头|旁|边)/g, "[已脱敏]床")
     // 带标签编号：住院号/病案号/诊疗号/门诊号/医保号/身份证号/电话等
     .replace(
       /(住院号|病案号|诊疗号|门诊号|医保号|身份证号?|护照号|电话|手机|联系方式|联系电话)\s*[:：]?\s*[A-Za-z0-9][A-Za-z0-9-]{2,}/g,
@@ -301,6 +315,7 @@ export class HttpAiProvider implements AiProvider {
             question: scrubSensitiveText(request.question),
             context: sanitizeAiContext(request.context ?? {}),
           }),
+          redirect: "error",
           signal: controller.signal,
         });
     } catch (error) {
@@ -308,8 +323,7 @@ export class HttpAiProvider implements AiProvider {
         || (error instanceof Error && error.name === "AbortError")) {
         throw new AiTimeoutError(this.timeoutMs);
       }
-      throw new AiProviderError(
-        `临床 AI Agent 调用失败：${error instanceof Error ? error.message : "网络错误"}`);
+      throw new AiProviderError("临床 AI Agent 调用失败（网络错误）");
     } finally {
       clearTimeout(timer);
     }
@@ -318,8 +332,17 @@ export class HttpAiProvider implements AiProvider {
     }
     let body: Partial<AiResult>;
     try {
-      body = (await response.json()) as Partial<AiResult>;
-    } catch {
+      if (typeof response.text === "function") {
+        const text = await response.text();
+        if (text.length > 1_000_000) {
+          throw new AiProviderError("AI Agent 响应过大，已拒绝");
+        }
+        body = JSON.parse(text) as Partial<AiResult>;
+      } else {
+        body = (await response.json()) as Partial<AiResult>;
+      }
+    } catch (error) {
+      if (error instanceof AiProviderError) throw error;
       throw new AiProviderError("AI Agent 响应不是合法 JSON");
     }
     if (typeof body.answer !== "string" || !body.answer.trim()) {
@@ -398,6 +421,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
           max_tokens: opts.maxTokens ?? 1500,
           stream: false,
         }),
+        redirect: "error",
         signal: controller.signal,
       });
     } catch (error) {
@@ -417,8 +441,17 @@ export class OpenAiCompatibleProvider implements AiProvider {
       choices?: { message?: { content?: unknown } }[];
     };
     try {
-      body = (await response.json()) as typeof body;
-    } catch {
+      if (typeof response.text === "function") {
+        const text = await response.text();
+        if (text.length > 2_000_000) {
+          throw new AiProviderError("AI 服务响应过大，已拒绝");
+        }
+        body = JSON.parse(text) as typeof body;
+      } else {
+        body = (await response.json()) as typeof body;
+      }
+    } catch (error) {
+      if (error instanceof AiProviderError) throw error;
       throw new AiProviderError("AI 服务响应不是合法 JSON");
     }
     const raw = body.choices?.[0]?.message?.content;
@@ -632,6 +665,3 @@ export function getAiProvider(opts: GetAiProviderOptions = {}): AiProvider {
   return new UnconfiguredAiProvider();
 }
 
-export function aiProviderStatus(): AiStatus {
-  return getAiProvider().status();
-}

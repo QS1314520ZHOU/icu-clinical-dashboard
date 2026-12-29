@@ -133,7 +133,7 @@ const ITEM_DEFS: ItemDef[] = [
     code: "vasopressor", label: "血管活性药（MAP<65 时）", windowHours: 1,
     evaluate: (c) => {
       const doneHour = firstAtOrAfter(
-        interventionHours(c, ["norepinephrine", "epinephrine", "dopamine", "dobutamine"]),
+        interventionHours(c, ["norepinephrine", "epinephrine", "dopamine"]),
         c.episodeHour!, c.nowHour);
       return {
         applicable: doneHour !== null || (c.mapLatest !== null && c.mapLatest < 65),

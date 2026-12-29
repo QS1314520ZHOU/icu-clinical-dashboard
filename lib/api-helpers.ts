@@ -3,17 +3,119 @@ import { DatasourceUnavailableError } from "./datasource";
 import { MongoConfigError, MongoUnavailableError } from "./mongo";
 import { MongoConcurrencyError, MongoMirrorError } from "./mongo-repository";
 import { IdentityConflictError } from "./identity";
+import { AlertTransitionError } from "./alert-lifecycle";
 import type { HostAuthorizationContext, HostPermission } from "./host-bridge";
 import {
   authorizeHostRequest, patientScopeAccess, type AuthorizeHostOptions,
 } from "./host-session";
 
+/** 敏感/状态接口禁缓存头（next.config 对 /api/* 全局下发，此处供路由显式复用） */
+export const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
 export function badRequest(message: string) {
-  return NextResponse.json({ error: message, code: "bad_request" }, { status: 400 });
+  return NextResponse.json(
+    { error: message, code: "bad_request" },
+    { status: 400, headers: NO_STORE_HEADERS });
 }
 
 export function jsonError(message: string, status: number, code: string) {
-  return NextResponse.json({ error: message, code }, { status });
+  return NextResponse.json(
+    { error: message, code }, { status, headers: NO_STORE_HEADERS });
+}
+
+/**
+ * 公开接口限流（固定窗口，进程内）：health/datasource/host-session
+ * 等无需授权的状态接口防刷。IP 取代理头首段（部署在宿主/反代后时
+ * 为客户端地址；直连时无头归入同一桶，限额按分钟给足正常轮询）。
+ * 超限 429 + Retry-After，不泄露内部状态。
+ */
+const rateBuckets = new Map<string, { windowStart: number; count: number }>();
+
+export function publicRateLimit(
+  request: Request, bucket: string, limitPerMinute: number,
+): NextResponse | null {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const ip = forwarded || request.headers.get("x-real-ip")?.trim() || "direct";
+  const key = `${bucket}:${ip}`;
+  const now = Date.now();
+  const entry = rateBuckets.get(key);
+  if (!entry || now - entry.windowStart >= 60_000) {
+    rateBuckets.set(key, { windowStart: now, count: 1 });
+    if (rateBuckets.size > 4096) {
+      for (const [k, v] of rateBuckets) {
+        if (now - v.windowStart >= 60_000) rateBuckets.delete(k);
+      }
+    }
+    return null;
+  }
+  entry.count += 1;
+  if (entry.count <= limitPerMinute) return null;
+  const retryAfter = Math.max(1, Math.ceil((entry.windowStart + 60_000 - now) / 1000));
+  return NextResponse.json(
+    { error: "请求过于频繁，请稍后再试", code: "rate_limited" },
+    { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": String(retryAfter) } },
+  );
+}
+
+/** 测试隔离：清空限流桶（生产代码不调用） */
+export function resetRateLimitsForTest(): void {
+  rateBuckets.clear();
+}
+
+export type JsonBodyResult =
+  | { body: unknown; error?: undefined }
+  | { body?: undefined; error: NextResponse };
+
+/**
+ * 有界 JSON 请求体读取：先看 Content-Length，再流式累计字节数，
+ * 超限 413、非法 JSON 400。禁止先全量解析再校验字段长度，
+ * 防大体积请求体打满内存。空体按 {} 处理（与既有路由口径一致）。
+ */
+export async function readJsonBody(
+  request: Request, maxBytes = 32 * 1024,
+): Promise<JsonBodyResult> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { error: jsonError("请求体过大", 413, "payload_too_large") };
+  }
+  let text: string;
+  try {
+    if (!request.body) {
+      text = await request.text();
+      if (new TextEncoder().encode(text).length > maxBytes) {
+        return { error: jsonError("请求体过大", 413, "payload_too_large") };
+      }
+    } else {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return { error: jsonError("请求体过大", 413, "payload_too_large") };
+        }
+        chunks.push(value);
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+      text = new TextDecoder().decode(merged);
+    }
+  } catch {
+    return { error: badRequest("请求体读取失败") };
+  }
+  if (!text.trim()) return { body: {} };
+  try {
+    return { body: JSON.parse(text) as unknown };
+  } catch {
+    return { error: badRequest("请求体不是合法 JSON") };
+  }
 }
 
 /** 未知 query 参数显式 400，防拼写错误静默落默认值 */
@@ -24,25 +126,41 @@ export function unknownParams(params: URLSearchParams, allowed: string[]): strin
   return null;
 }
 
-export function parseHour(raw: string | null, fallback: number): number | null {
-  if (raw === null) return fallback;
+/** 严格非负整数解析：空串/十六进制/科学计数/正负号/小数一律非法，
+ * 不让 Number() 的宽松语义把拼写错误静默落成合法值 */
+function parseStrictInt(raw: string, max: number): number | null {
+  if (!/^\d{1,7}$/.test(raw)) return null;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value < 0 || value > 24 * 30) return null;
-  return value;
+  return value <= max ? value : null;
 }
 
+export function parseHour(raw: string | null, fallback: number): number | null {
+  if (raw === null) return fallback;
+  return parseStrictInt(raw, 24 * 30);
+}
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})$/;
+
+/** 截面时间只认完整 ISO 8601（含时区）：日期串/自然语言日期不猜时区 */
 export function parseAsOf(raw: string | null): Date | null | "invalid" {
   if (raw === null) return null;
+  if (!ISO_TIME.test(raw)) return "invalid";
   const time = new Date(raw).getTime();
   if (!Number.isFinite(time)) return "invalid";
-  return new Date(time);
+  // 拒绝 2026-02-31 这类被 Date 静默进位的非法日期
+  const d = new Date(time);
+  const [y, m, day] = raw.slice(0, 10).split("-").map(Number);
+  const utc = raw.endsWith("Z");
+  const check = utc
+    ? [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]
+    : null;
+  if (check && (check[0] !== y || check[1] !== m || check[2] !== day)) return "invalid";
+  return d;
 }
 
 export function parsePage(raw: string | null, fallback: number): number | null {
   if (raw === null) return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 0 || value > 100000) return null;
-  return value;
+  return parseStrictInt(raw, 100000);
 }
 
 export function handleAdapterError(error: unknown) {
@@ -51,19 +169,35 @@ export function handleAdapterError(error: unknown) {
     // 统一 502（未配置 503、状态冲突 409 保留语义），防误报掩盖故障
     const status = error.httpStatus === 503 || error.httpStatus === 409
       ? error.httpStatus : 502;
+    console.error("[api] datasource error:", scrubForLog(error));
     return NextResponse.json(
-      { error: error.message, code: "datasource_unavailable", datasource: error.status },
-      { status },
+      {
+        error: error.status.detail,
+        code: "datasource_unavailable", datasource: error.status,
+      },
+      { status, headers: NO_STORE_HEADERS },
+    );
+  }
+  if (error instanceof AlertTransitionError) {
+    return NextResponse.json(
+      { error: error.message, code: error.code },
+      { status: 409, headers: NO_STORE_HEADERS },
     );
   }
   if (error instanceof IdentityConflictError) {
+    console.error("[api] identity conflict:", scrubForLog(error));
     return NextResponse.json(
-      { error: error.message, code: "identity_conflict" }, { status: 502 },
+      {
+        error: "患者身份映射冲突，数据不可用，请联系管理员核对映射",
+        code: "identity_conflict",
+      },
+      { status: 502, headers: NO_STORE_HEADERS },
     );
   }
   if (error instanceof MongoConcurrencyError) {
     return NextResponse.json(
-      { error: error.message, code: "version_conflict" }, { status: 409 },
+      { error: "预警已被其他操作更新（版本冲突），请刷新后重试", code: "version_conflict" },
+      { status: 409, headers: NO_STORE_HEADERS },
     );
   }
   if (
@@ -71,8 +205,15 @@ export function handleAdapterError(error: unknown) {
     || error instanceof MongoConfigError
     || error instanceof MongoMirrorError
   ) {
+    console.error("[api] database error:", scrubForLog(error));
     return NextResponse.json(
-      { error: error.message, code: "database_unavailable" }, { status: 503 },
+      {
+        error: error instanceof MongoMirrorError
+          ? "处置已在后端生效，但审计镜像写入失败，请人工核对"
+          : "本系统数据库不可用，请稍后重试",
+        code: "database_unavailable",
+      },
+      { status: 503, headers: NO_STORE_HEADERS },
     );
   }
   // 未知异常：日志只记错误类型与脱敏摘要（连接串/令牌/地址不进日志），
@@ -80,7 +221,7 @@ export function handleAdapterError(error: unknown) {
   console.error("[api] unhandled error:", scrubForLog(error));
   return NextResponse.json(
     { error: "服务内部错误，请稍后重试", code: "internal_error" },
-    { status: 500 },
+    { status: 500, headers: NO_STORE_HEADERS },
   );
 }
 
@@ -102,10 +243,17 @@ export function scrubForLog(error: unknown): string {
 export function mutationGuard(request: Request): NextResponse | null {
   const token = process.env.DASHBOARD_MUTATION_TOKEN?.trim();
   if (!token) return null;
-  if (request.headers.get("x-dashboard-token") === token) return null;
+  const provided = request.headers.get("x-dashboard-token") ?? "";
+  // 常量时间比较（长度不同也走完整比较，防时序猜测）
+  let diff = provided.length ^ token.length;
+  const len = Math.max(provided.length, token.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (provided.charCodeAt(i) || 0) ^ (token.charCodeAt(i) || 0);
+  }
+  if (diff === 0) return null;
   return NextResponse.json(
     { error: "写操作未授权：缺少或错误的 x-dashboard-token", code: "unauthorized" },
-    { status: 401 },
+    { status: 401, headers: NO_STORE_HEADERS },
   );
 }
 
@@ -125,7 +273,7 @@ export async function writeGuard(
   if (result.error) {
     return NextResponse.json(
       { error: result.error.message, code: result.error.code },
-      { status: result.error.status },
+      { status: result.error.status, headers: NO_STORE_HEADERS },
     );
   }
   return { context: result.context };
@@ -145,7 +293,7 @@ export async function readGuard(
   if (result.error) {
     return NextResponse.json(
       { error: result.error.message, code: result.error.code },
-      { status: result.error.status },
+      { status: result.error.status, headers: NO_STORE_HEADERS },
     );
   }
   return { context: result.context };
@@ -166,6 +314,6 @@ export function scopeGuard(
   }
   return NextResponse.json(
     { error: scope.reason, code: "host_patient_scope_denied" },
-    { status: 403 },
+    { status: 403, headers: NO_STORE_HEADERS },
   );
 }

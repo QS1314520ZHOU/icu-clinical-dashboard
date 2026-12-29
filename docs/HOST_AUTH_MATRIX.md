@@ -23,9 +23,15 @@
 - stay 限定授权：只许该住院记录；未传 `stay` 时强制落到授权 stay；
   加载后复核实际 stay；不透出其他住院记录元数据。
 - `agent:use` 仅表示可使用 AI 问答/草稿生成功能（`/api/agent` POST、
-  `/api/ai/features` POST）：不含质控查看（质控数据另需
-  `quality:read`），不扩大科室/患者/stay 范围，不含医嘱、处置或
+  `/api/ai/features` POST），最小权限叠加：问答与普通功能另需
+  `page:read`，预警解释另需 `alert:read`，质控数据另需
+  `quality:read`；不扩大科室/患者/stay 范围，不含医嘱、处置或
   数据写权限；AI 草稿恒待人工审核。
+- 宿主授权更新（AUTH_UPDATED）为全量替换：未携带的令牌/患者/
+  stay/主体标签一律清除旧值，不残留旧授权。校验响应严格 schema
+  （未知字段/重复权限/脏科室编码拒绝），重定向拒绝跟随。
+- 聚合接口患者限定与 stay-only 限定授权均拒绝（stay-only 不旁路）；
+  `/api/patients` 的 wardPriority/dataQuality 按授权范围过滤/抑制。
 - DEMO 模式用明确标识的模拟宿主预设（全权限/预警处置/只读/
   质控查看/其他科室/会话过期）；真实模式忽略模拟预设，不回退 DEMO。
 - 错误响应中文，不回显令牌与校验地址。
@@ -39,7 +45,8 @@
 | `/api/patients/[id]/scores` | GET | 受保护只读 | `page:read` | 科室 + 患者 + stay |
 | `/api/patients/[id]/observations` | GET | 受保护只读 | `page:read` | 科室 + 患者 + stay |
 | `/api/alerts` | GET | 受保护只读 | `alert:read` | 科室；列表按患者/stay 过滤 |
-| `/api/alerts/[id]` | PATCH | 受保护写 | `alert:write` | 科室 + 预警归属患者/stay；mutation token 配置时叠加 |
+| `/api/alerts/[id]` | GET | 受保护只读 | `alert:read` | 科室 + 预警归属范围；越界与不存在同为 404 |
+| `/api/alerts/[id]` | PATCH | 受保护写 | `alert:write` | 科室 + 预警归属患者/stay；处置人只认宿主上下文（请求体 handledBy 拒绝），状态机防终态重开；mutation token 配置时叠加 |
 | `/api/risk` | GET | 受保护只读 | `page:read` | 科室；单患者校验范围，列表按范围过滤 |
 | `/api/timeline` | GET | 受保护只读 | `page:read` | 科室 + 患者 + stay |
 | `/api/replay` | GET | 受保护只读 | `page:read` | 科室；条目/预警按范围过滤，计数按范围重算 |

@@ -6,7 +6,10 @@ import {
 import { validateLlmDraft } from "@/lib/ai-features";
 import { agentStatus } from "@/lib/agent";
 import { getAdapter } from "@/lib/adapters";
-import { handleAdapterError, scopeGuard, writeGuard } from "@/lib/api-helpers";
+import {
+  handleAdapterError, publicRateLimit, readJsonBody, scopeGuard, writeGuard,
+} from "@/lib/api-helpers";
+import { hasHostPermission } from "@/lib/host-bridge";
 import { METRICS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -27,22 +30,26 @@ export const dynamic = "force-dynamic";
  * 输出过 validateLlmDraft 同等校验（数字须在服务端事实中、无剂量/
  * 处置/确诊指令、无患者标识），不合格拒绝返回并明示原因，不回原文。
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const limited = publicRateLimit(request, "agent-status", 60);
+  if (limited) return limited;
   return NextResponse.json(agentStatus());
 }
 
 export async function POST(request: NextRequest) {
   const guard = await writeGuard(request, "agent:use");
   if (guard instanceof NextResponse) return guard;
-  let body: {
+  // 最小权限：AI 问答读取患者截面，agent:use 之外还须 page:read
+  if (!hasHostPermission(guard.context, "page:read")) {
+    return NextResponse.json(
+      { error: "宿主未授予「page:read」权限", code: "host_permission_denied" },
+      { status: 403 });
+  }
+  const parsedBody = await readJsonBody(request, 32 * 1024);
+  if (parsedBody.error) return parsedBody.error;
+  const body = parsedBody.body as {
     patientId?: unknown; stayId?: unknown; question?: unknown; context?: unknown;
   };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "请求体不是合法 JSON", code: "bad_request" }, { status: 400 });
-  }
   if (typeof body.patientId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(body.patientId)
     || typeof body.question !== "string" || !body.question.trim()
     || body.question.length > 2000) {
@@ -146,22 +153,22 @@ export async function POST(request: NextRequest) {
         .filter((c) => !forbiddenStrings.some((f) => f && c.includes(f))),
     });
   } catch (error) {
+    // error.message 不直回：只回状态类安全文案，细节不进响应
     if (error instanceof AiNotConfiguredError) {
       return NextResponse.json(
-        { error: error.message, configured: false, state: error.state },
+        {
+          error: "AI 未开通（未配置大模型或旧 Agent 路径），不生成假结果",
+          configured: false, state: error.state,
+        },
         { status: 503 },
       );
     }
     if (error instanceof AiTimeoutError) {
       return NextResponse.json(
-        { error: error.message, state: error.state }, { status: 504 });
-    }
-    if (error instanceof AiProviderError) {
-      return NextResponse.json(
-        { error: error.message, state: error.state }, { status: 502 });
+        { error: "AI 调用超时，请稍后重试", state: error.state }, { status: 504 });
     }
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Agent 调用失败", state: "failed" },
+      { error: "AI 调用失败，请稍后重试", state: "failed" },
       { status: 502 },
     );
   }

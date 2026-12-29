@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildDataQualityReport, dataQualityStateText,
 } from "@/lib/data-quality";
-import type { IcuStay, Observation, Patient } from "@/lib/types";
+import { emptyDataQuality, type IcuStay, type Observation, type Patient } from "@/lib/types";
 
 /**
  * 数据质量状态展示文案：四状态区分，issues 为空不一律「无异常」，
@@ -28,7 +28,7 @@ describe("dataQualityStateText 四状态", () => {
   it("ok：检查通过且注明不等于临床正常", () => {
     const report = buildDataQualityReport({
       mode: "real", patients: [patient], stays: [stay],
-      observations: coreObs, asOf: AS_OF,
+      observations: coreObs, asOf: AS_OF, mapping: emptyDataQuality(),
     });
     expect(report.state).toBe("ok");
     expect(report.issues).toEqual([]);

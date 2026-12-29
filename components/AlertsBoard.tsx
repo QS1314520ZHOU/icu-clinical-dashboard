@@ -61,7 +61,6 @@ export function alertsFilterSpec(initialPatientId?: string | null): FilterSpec {
     },
     source: { defaultValue: "all" },
     patient: { defaultValue: initialPatientId ?? "all" },
-    q: { defaultValue: "" },
     sort: {
       defaultValue: "pending-longest",
       allowed: ALERT_SORT_MODES.map((m) => m.value),
@@ -149,9 +148,12 @@ export default function AlertsBoard({
   const resetFilters = () => {
     const sort = values.sort;
     reset();
+    setSearchText("");
     set("patient", "all"); // 重置清掉深链患者初值，不只回默认
     if (sort !== "pending-longest") set("sort", sort);
   };
+  // 检索词只存本地状态，永不入 URL
+  const [searchText, setSearchText] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(initialAlertId ?? null);
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
@@ -299,7 +301,8 @@ export default function AlertsBoard({
   }
 
   const visible = useMemo(
-    () => filterAlerts(alerts, values, now), [alerts, values, now]);
+    () => filterAlerts(alerts, { ...values, q: searchText }, now),
+    [alerts, values, searchText, now]);
 
   return (
     <div>
@@ -358,8 +361,8 @@ export default function AlertsBoard({
             <FilterSelect label="排序" value={values.sort}
               onChange={(v) => set("sort", v)}
               options={ALERT_SORT_MODES} />
-            <input type="search" value={values.q}
-              onChange={(e) => set("q", e.target.value)}
+            <input type="search" maxLength={100} value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
               placeholder="检索床位/姓名/预警/证据" aria-label="检索预警" />
             <button type="button" className="btn btn-quiet" disabled={refreshing}
               onClick={() => void refresh()}>

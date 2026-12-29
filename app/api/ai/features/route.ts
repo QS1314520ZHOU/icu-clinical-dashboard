@@ -4,7 +4,7 @@ import {
   runAiFeature, type AiFeature, type AiFeatureRequest,
 } from "@/lib/ai-features";
 import { getAdapter } from "@/lib/adapters";
-import { handleAdapterError, scopeGuard, writeGuard } from "@/lib/api-helpers";
+import { handleAdapterError, readJsonBody, scopeGuard, writeGuard } from "@/lib/api-helpers";
 import { hasHostPermission } from "@/lib/host-bridge";
 
 export const dynamic = "force-dynamic";
@@ -148,12 +148,9 @@ export async function POST(request: NextRequest) {
   if (guard instanceof NextResponse) return guard;
   const context = guard.context;
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return badRequest("请求体不是合法 JSON");
-  }
+  const parsedBody = await readJsonBody(request, 16 * 1024);
+  if (parsedBody.error) return parsedBody.error;
+  const rawBody: unknown = parsedBody.body;
   const parsed = parseBody(rawBody);
   if (parsed instanceof NextResponse) return parsed;
 
@@ -172,6 +169,19 @@ export async function POST(request: NextRequest) {
   // 质控数据另需 quality:read：quality-attribution 与含质控趋势的
   // dept-report 恒要求；nl-query 规则命中的质控意图先行拒绝，
   // 模型分类命中的由 runAiFeature 按 qualityReadAllowed 再拦
+  // 最小权限矩阵：agent:use 之外，患者/聚合类须 page:read，
+  // 预警解释须 alert:read，质控类另须 quality:read（下）
+  const extraPermission = parsed.feature === "alert-explain"
+    ? "alert:read" as const : "page:read" as const;
+  if (!hasHostPermission(context, extraPermission)) {
+    return NextResponse.json(
+      {
+        error: `宿主未授予「${extraPermission}」权限`,
+        code: "host_permission_denied",
+      },
+      { status: 403 },
+    );
+  }
   const qualityRead = hasHostPermission(context, "quality:read");
   parsed.qualityReadAllowed = qualityRead;
   const nlRuleIntent = parsed.feature === "nl-query" && parsed.question
@@ -244,8 +254,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof AiFeatureError) {
+      // 只回白名单安全文案（AiFeatureError 文案均为服务端构造的
+      // 中文说明，不含上游原文）；未知 code 归一为通用失败
+      const safe = /^[a-z_]+$/.test(error.code) && error.message.length <= 200
+        && !/https?:\/\/|Bearer|token=/i.test(error.message);
       return NextResponse.json(
-        { error: error.message, code: error.code },
+        {
+          error: safe ? error.message : "AI 功能执行失败，请稍后重试",
+          code: error.code,
+        },
         { status: error.status },
       );
     }

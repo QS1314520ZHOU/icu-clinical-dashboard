@@ -10,7 +10,8 @@ import Link from "next/link";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
 import { assessmentLevelText, ruleVersionText } from "@/lib/display-text";
 import { interventionLabel } from "@/lib/types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useFilterParams } from "./useFilterParams";
 import RiskBadge from "./RiskBadge";
 import FoldPanel from "./FoldPanel";
 import { AiDraftBlock, AlertExplainInline } from "./AiFeaturesPanel";
@@ -84,10 +85,20 @@ export default function PatientWorkspace({
   const [tab, setTab] = useState<TabId>(
     TABS.some((t) => t.id === initialTab) ? (initialTab as TabId) : "overview",
   );
-  const [labCategory, setLabCategory] = useState<LabCategory>("血常规");
-  const [labCode, setLabCode] = useState<string>("platelets");
-  const [jointCode, setJointCode] = useState<string>("lactate");
-  const [examFilter, setExamFilter] = useState<string>("全部");
+  const labFilters = useFilterParams({
+    labCat: { defaultValue: "血常规", allowed: LAB_CATEGORIES },
+    labCode: { defaultValue: "platelets" },
+    labJoint: { defaultValue: "lactate" },
+    examCat: { defaultValue: "全部" },
+  });
+  const labCategory = labFilters.values.labCat as LabCategory;
+  const labCode = labFilters.values.labCode;
+  const jointCode = labFilters.values.labJoint;
+  const examFilter = labFilters.values.examCat;
+  const setLabCategory = (v: LabCategory) => labFilters.set("labCat", v);
+  const setLabCode = (v: string) => labFilters.set("labCode", v);
+  const setJointCode = (v: string) => labFilters.set("labJoint", v);
+  const setExamFilter = (v: string) => labFilters.set("examCat", v);
   const [aiPanel, setAiPanel] = useState<"handover" | "rounds" | null>(null);
   // 深链落在折叠页签时自动展开，当前页签可见高亮
   const [moreOpen, setMoreOpen] = useState<boolean>(
@@ -115,6 +126,19 @@ export default function PatientWorkspace({
       ? detail.backendAssessment.sepsis
       : (!demo && detail.isHistorical ? null : undefined),
   });
+
+  // tab 跟随浏览器前进/后退与外部深链变化
+  useEffect(() => {
+    const onPopState = () => {
+      const next = new URLSearchParams(window.location.search).get("tab");
+      if (next && TABS.some((t) => t.id === next)) {
+        setTab(next as TabId);
+        if (isSecondaryTab(next)) setMoreOpen(true);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   const selectTab = (next: TabId) => {
     setTab(next);

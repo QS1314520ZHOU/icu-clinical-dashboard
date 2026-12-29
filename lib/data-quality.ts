@@ -57,7 +57,7 @@ export interface DataQualityReport {
    * 新鲜度状态：current=最新观测在核心体征时效阈值内；
    * stale=滞后超阈值（旧记录不冒充当前）；no_data=无观测无法判断。
    */
-  freshnessState: "current" | "stale" | "no_data";
+  freshnessState: "current" | "stale" | "future" | "no_data";
   freshnessLabel: string;
   checks: DataQualityCheck[];
   /** 映射层剔除/降级计数（真实模式）；演示为 null */
@@ -184,11 +184,22 @@ export function checkFreshness(
   const stale = latest.filter((o) =>
     (asOf.getTime() - new Date(o.time).getTime()) / 60_000
       > FRESHNESS_MINUTES[o.code]);
+  // 未来时间观测：时钟/映射错误，不得钳制为「当前」判正常
+  const future = latest.filter((o) =>
+    new Date(o.time).getTime() > asOf.getTime() + 5 * 60_000);
+  const count = stale.length + future.length;
   return check(
-    "freshness", "数据时效", stale.length, latest.length,
+    "freshness", "数据时效", count, latest.length,
     latest.length === 0 ? "无观测，无法检查时效"
-      : stale.length
-        ? `${stale.length} 项最新观测超过时效阈值（生命体征 2h/GCS 4h/乳酸 8h/检验 24h，与引擎时效口径一致），旧值不作当前值`
+      : count
+        ? [
+            stale.length
+              ? `${stale.length} 项最新观测超过时效阈值（生命体征 2h/GCS 4h/乳酸 8h/检验 24h），旧值不作当前值`
+              : null,
+            future.length
+              ? `${future.length} 项观测时间在截面之后（未来时间，时钟或映射异常），不按当前值处理`
+              : null,
+          ].filter(Boolean).join("；")
         : "最新观测均在时效阈值内",
   );
 }
@@ -250,11 +261,16 @@ export function checkLinkage(
 }
 
 /** 映射层剔除汇总：未知编码/单位/作废/未来时间等不得静默消失。 */
-export function checkMappingDrops(mapping: DataQuality | null): DataQualityCheck {
+export function checkMappingDrops(
+  mapping: DataQuality | null, mode: "demo" | "real" = "demo",
+): DataQualityCheck {
   if (!mapping) {
     return {
       key: "mapping-drops", label: "映射剔除", status: "no_data",
-      count: 0, total: 0, detail: "演示模式无映射层剔除计数",
+      count: 0, total: 0,
+      detail: mode === "real"
+        ? "映射层剔除计数未返回，剔除情况未知（不默认无剔除）"
+        : "演示模式无映射层剔除计数",
     };
   }
   const dropped = mapping.droppedUnknownCode + mapping.droppedUnknownUnit
@@ -279,7 +295,7 @@ export function checkMappingDrops(mapping: DataQuality | null): DataQualityCheck
   const count = dropped + mapping.suspectQuality + mapping.linkageFailures
     + mapping.conflictingDuplicates + mapping.delayedObservations
     + mapping.droppedNonAdmittedRows + mapping.unknownAdmissionStatusRows
-    + mapping.dirtyDeptRows;
+    + mapping.dirtyDeptRows + mapping.assumedUnit;
   return {
     key: "mapping-drops", label: "映射剔除/降级",
     status: count === 0 ? "ok" : "warn",
@@ -302,10 +318,13 @@ export function buildDataQualityReport(input: DataQualityInput): DataQualityRepo
       input.patients, input.stays, input.observations,
       input.interventions ?? [],
     ),
-    checkMappingDrops(input.mapping ?? null),
+    checkMappingDrops(input.mapping ?? null, input.mode),
   ];
   const issues = checks
-    .filter((c) => c.status === "warn" || c.status === "fail")
+    .filter((c) => c.status === "warn" || c.status === "fail"
+      // 真实模式有在科患者时，某项无法检查（no_data）是未知，
+      // 汇总不得判正常；无患者时整体已是 no_data 不重复计
+      || (input.mode === "real" && current.length > 0 && c.status === "no_data"))
     .map((c) => `${c.label}：${c.detail}`);
   if (input.mapping?.warnings.length) issues.push(...input.mapping.warnings);
 
@@ -332,17 +351,20 @@ export function buildDataQualityReport(input: DataQualityInput): DataQualityRepo
     )
     : null;
   const lagMinutes = latestObsMs !== null && Number.isFinite(latestObsMs)
-    ? Math.max(0, Math.round((asOf.getTime() - latestObsMs) / 60_000))
+    ? Math.round((asOf.getTime() - latestObsMs) / 60_000)
     : null;
   const freshnessState: DataQualityReport["freshnessState"] =
     lagMinutes === null ? "no_data"
-      : lagMinutes > FRESHNESS_MINUTES.hr ? "stale" : "current";
+      : lagMinutes < -5 ? "future"
+        : lagMinutes > FRESHNESS_MINUTES.hr ? "stale" : "current";
   const freshnessLabel = freshnessState === "no_data"
     ? "无观测，数据新鲜度未知"
-    : freshnessState === "stale"
-      ? `数据陈旧：最新观测滞后 ${lagMinutes} 分钟，不作当前值`
-      : `数据新鲜：最新观测滞后 ${lagMinutes} 分钟`;
-  if (input.mode === "real" && freshnessState === "stale"
+    : freshnessState === "future"
+      ? `观测时间异常：最新观测在截面之后 ${-lagMinutes!} 分钟（未来时间），不按当前值处理`
+      : freshnessState === "stale"
+        ? `数据陈旧：最新观测滞后 ${lagMinutes} 分钟，不作当前值`
+        : `数据新鲜：最新观测滞后 ${Math.max(0, lagMinutes ?? 0)} 分钟`;
+  if (input.mode === "real" && (freshnessState === "stale" || freshnessState === "future")
     && !issues.some((i) => i.includes("数据陈旧"))) {
     issues.push(freshnessLabel);
     if (state === "ok") {

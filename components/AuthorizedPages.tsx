@@ -442,10 +442,21 @@ export function AlertsPageClient({
       // 预警与截面时间并行；截面取总览（需 page:read），无权限时为未知
       // （不退回当前时间，超时档位不可统计由页面明示）
       const [result, asOfTime] = await Promise.all([
-        hostFetchJson<{
-          alerts: Alert[]; total?: number;
-          datasource: OverviewResult["datasource"];
-        }>("/api/alerts?size=100", { signal, grantToken }),
+        (async () => {
+          const page = await hostFetchJson<{
+            alerts: Alert[]; total?: number;
+            datasource: OverviewResult["datasource"];
+          }>("/api/alerts?size=100", { signal, grantToken });
+          // 深链 alertId 直查合并：不在首屏 100 条/筛选内也能定位高亮
+          if (initialAlertId
+            && !page.alerts.some((a) => a.id === initialAlertId)) {
+            const direct = await hostFetchJson<{ alert: Alert }>(
+              `/api/alerts/${encodeURIComponent(initialAlertId)}`,
+              { signal, grantToken }).catch(() => null);
+            if (direct?.alert) page.alerts = [direct.alert, ...page.alerts];
+          }
+          return page;
+        })(),
         hostFetchJson<PatientsResponse>(
           "/api/patients?size=1", { signal, grantToken })
           .then((o) => o.asOf ?? o.time)

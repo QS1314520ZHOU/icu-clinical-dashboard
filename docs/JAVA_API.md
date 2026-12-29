@@ -12,7 +12,10 @@ Controller/Service/DTO/权限代码核对，非文档猜测。未接医院环境
 - 认证：`/api/**` 全部需认证。HTTP Basic 三角色 `DOCTOR/NURSE/QUALITY`
   或 Bearer 嵌入令牌（`config/SecurityConfig.java`、
   `embed/EmbedBearerFilter.java`）。科室范围由令牌/部署配置决定，
-  **服务端无科室参数**，适配器不传科室。
+  **服务端无科室参数**，适配器不传科室。dashboard 侧
+  `CLINICAL_API_TOKEN` 在 real+sepsis-java 为必填（`/api/**` 全需
+  认证，缺令牌探活 401/403 自检报错）；`CLINICAL_DEPT_CODE` 为
+  本部署科室编码（宿主授权比对基准，非前端可选范围），real 必填。
 - 分页：`page`（0 起，默认 0）、`size`（默认 20，1–100），
   响应 `data={items,total,page,size}`，无 totalPages/游标
   （`application/QueryService.java#page`）。
@@ -32,6 +35,20 @@ Controller/Service/DTO/权限代码核对，非文档猜测。未接医院环境
 | `GET /api/v1/patients/{id}/icu05-bundle` | ICU-05 Bundle 窗口判定 | 已认证+患者范围 | `sepsis/Icu05Service.java`、`sepsis/Icu05Rules.java` |
 | `GET /api/v1/quality/ward-priority` | 科室优先级队列 | DOCTOR/NURSE/QUALITY | `alerting/WardPriorityController.java` |
 | `GET /api/v1/models/status` | 模型状态 | 已认证 | `api/ApiController.java#models` |
+| `GET /api/v1/quality/icu05-summary?days=7` | ICU-05 严格口径汇总（Java 内算） | 已认证（与临床同令牌） | dashboard `lib/quality-adapter.ts#mapJavaIcu05Summary` 契约 |
+| `GET /api/v1/system/health` | Java 健康/身份探活 | 已认证（`/api/**` 全需认证） | dashboard 探活契约：200 且 envelope `code="OK"` 或含 `data` 才算就绪；401/403=令牌问题不算健康；404/5xx/非 JSON/重定向=不可用 |
+
+`icu05-summary` 参数：`days` 整数 1–31（dashboard `QUALITY_DAYS`
+钳制，非法回默认 7 并在自检明示）。响应 `data` 关键字段：
+`strictDenominator/formalCompleted/formalIncomplete/unknownCompletion/
+pendingReview/notEvaluable/dataMissing/rawDenominator/excluded/
+denominatorComplete/ruleVersion/days/cases[]/windows[]`。
+dashboard 只认 `strictDenominator` 为正式分母，禁止回退通用
+`denominator`；分项不自洽（完成+未完成+未知≠分母）或
+`denominatorComplete≠true` 时抑制完成率；pending_review 单独
+统计不进分母；分母 0 不可评估不显 0%。无副作用（只读汇总）。
+`system/health` 无副作用；dashboard 启动就绪与 `/api/health`
+探活均验身份结构，防其他服务占端口假健康。
 
 注意：`sepsis-assessment` 与 `icu05-bundle` 是 GET 带写副作用
 （可能落盘筛查预警），只在详情页按需调用，不轮询。两接口无 asOf

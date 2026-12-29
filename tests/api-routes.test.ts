@@ -179,7 +179,7 @@ describe("mutation token 守卫（宿主授权上下文下）", () => {
     new NextRequest("http://x/api/alerts/zz-no-such-alert", {
       method: "PATCH",
       headers: { "x-dashboard-host-context": "demo-host-authorized", ...headers },
-      body: JSON.stringify({ status: "acknowledged", handledBy: "测试医生" }),
+      body: JSON.stringify({ status: "acknowledged" }),
     }),
     { params: Promise.resolve({ id: "zz-no-such-alert" }) },
   );

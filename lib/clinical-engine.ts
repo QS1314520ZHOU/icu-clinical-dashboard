@@ -167,8 +167,9 @@ export class ClinicalEngine {
     return Math.max(...active.map((i) => i.dose as number));
   }
 
+  /** 升压药在用（不含强心药多巴酚丁胺，口径见 lib/types.ts） */
   onVasopressorAt(stayId: string, hour: number): boolean {
-    return (["norepinephrine", "epinephrine", "dopamine", "dobutamine"] as const)
+    return (["norepinephrine", "epinephrine", "dopamine"] as const)
       .some((t) => (this.doseAt(stayId, t, hour) ?? 0) > 0);
   }
 

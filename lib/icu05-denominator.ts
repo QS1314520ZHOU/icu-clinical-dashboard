@@ -38,13 +38,15 @@ const NOT_EVALUABLE = new Set([
   "undetermined", "not_evaluable", "notevaluable", "insufficient_data",
   "unavailable", "no_t0", "unknown",
 ]);
-const EXCLUDED = new Set(["not_candidate", "notcandidate", "excluded", "not_met_candidate"]);
+const EXCLUDED = new Set(["not_candidate", "notcandidate", "excluded", "not_met_candidate", "not_met"]);
 // quality 候选分级：high_probability/probable 为已确认纳入侧，
   // pending_review 待人工审核，not_candidate 不纳入（candidate_rules.py）
 const CONFIRMED = new Set([
   "confirmed", "septic_shock", "candidate", "included",
   "high_probability", "probable",
 ]);
+/** 已确认纳入侧状态集（NL Bundle 未完成等共用，与分类口径一致） */
+export const ICU05_CONFIRMED_STATUSES: ReadonlySet<string> = CONFIRMED;
 
 function norm(value: string | null | undefined): string {
   return (value ?? "").trim().toLowerCase();
@@ -156,11 +158,15 @@ export interface Icu05AggregateInput {
   completedIncludesPending?: boolean | null;
   /** pending 中 Bundle 已完成数（completed 含 pending 时区隔必需） */
   pendingCompleted?: number | null;
+  /** 已确认纳入但完成状态未知数（在分母内；规则源返回时透传校验） */
+  unknownCompletion?: number | null;
 }
 
 function validCount(v: number | null | undefined): number | null {
-  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+  // 计数必须为非负整数：小数/负数/非有限一律视为未返回（抑制而非展示）
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
 }
+export { validCount as validIcu05Count };
 
 /**
  * 由规则源聚合计数区隔严格口径。分项不足时抑制，不冒充。
@@ -230,14 +236,31 @@ export function reconcileIcu05Aggregate(
     missingFields.push("分项计数不一致：正式完成数大于严格分母，抑制完成率");
     completed = null;
   }
+  let unknownCompletion = validCount(input.unknownCompletion);
+  if (denominator !== null && completed !== null
+    && incomplete !== null && unknownCompletion !== null
+    && completed + incomplete + unknownCompletion !== denominator) {
+    missingFields.push(
+      "分项计数不一致：完成+未完成+完成状态未知不等于严格分母，抑制完成率");
+    completed = null;
+  }
+  if (unknownCompletion !== null && denominator !== null
+    && unknownCompletion > denominator) {
+    missingFields.push("分项计数不一致：完成状态未知数大于严格分母");
+    unknownCompletion = null;
+  }
   if (incomplete === null && denominator !== null && completed !== null) {
-    incomplete = denominator - completed;
+    // 未知完成数已知时扣除；未知时差值含未知完成，标注口径不冒充纯未完成
+    incomplete = denominator - completed - (unknownCompletion ?? 0);
+    if (unknownCompletion === null && incomplete > 0) {
+      basis += "；未完成数为分母减完成数（含完成状态未知，规则源未单独返回）";
+    }
   }
 
   const { rate, suppressed, note } = rateOf(completed, denominator);
   return {
     denominator, completed, incomplete,
-    unknownCompletion: null,
+    unknownCompletion,
     pendingReview, notEvaluable, missingData, excluded,
     unknownStatus: null,
     rate, rateSuppressed: suppressed, rateNote: note,
@@ -249,6 +272,14 @@ export function reconcileIcu05Aggregate(
 /** 候选/评估状态 → 中文临床展示（未知不映射正常）。 */
 export const ICU05_STATUS_LABEL: Record<string, string> = {
   confirmed: "已确认纳入",
+  candidate: "已确认纳入",
+  included: "已确认纳入",
+  pendingreview: "待人工审核",
+  not_evaluable: "不可评估",
+  notevaluable: "不可评估",
+  excluded: "不纳入",
+  notcandidate: "不纳入",
+  not_met_candidate: "未达到判定标准",
   high_probability: "已确认纳入（高概率）",
   probable: "已确认纳入（很可能）",
   septic_shock: "感染性休克（已确认）",

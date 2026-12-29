@@ -13,6 +13,9 @@ import {
 import { RISK_LABEL, type Intervention, type RiskLevel } from "@/lib/types";
 import type { SubScore } from "@/lib/sofa";
 import { displaySource } from "@/lib/display-text";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+import { preservableFilterKeys, preservedHref } from "@/lib/filter-params";
 
 export { displaySource };
 
@@ -54,9 +57,11 @@ export interface PatientOption {
   id: string; bed: string | null; name: string | null; risk: RiskLevel;
 }
 
-export function PatientPicker({
+function PatientPickerInner({
   basePath, patients, selectedId,
 }: { basePath: string; patients: PatientOption[]; selectedId: string }) {
+  const searchParams = useSearchParams();
+  const search = searchParams.toString();
   const [query, setQuery] = useState("");
   const visible = patients.filter((p) => !query.trim()
     || `${p.bed ?? ""} ${p.name ?? ""}`.includes(query.trim())
@@ -65,7 +70,7 @@ export function PatientPicker({
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="mr-1 text-[13px] text-host-muted">患者</span>
       {patients.length > 8 && (
-        <input type="search" value={query} aria-label="检索患者"
+        <input type="search" maxLength={100} value={query} aria-label="检索患者"
           placeholder="检索床位/姓名"
           className="border border-[#b9cde8] px-2 py-1 text-[12.5px]"
           onChange={(e) => setQuery(e.target.value)} />
@@ -74,7 +79,10 @@ export function PatientPicker({
         <Link prefetch={false}
           key={p.id}
           aria-current={p.id === selectedId ? "page" : undefined}
-          href={`${basePath}?patient=${encodeURIComponent(p.id)}`}
+          href={preservedHref(basePath, search, {
+            preserve: preservableFilterKeys(search),
+            overrides: { patient: p.id, stay: null, alertId: null },
+          })}
           className={`border px-2 py-1 text-[12.5px] tabular-nums ${
             p.id === selectedId
               ? "border-host-blue bg-host-blue font-semibold text-white"
@@ -89,6 +97,16 @@ export function PatientPicker({
         </Link>
       ))}
     </div>
+  );
+}
+
+export function PatientPicker(props: {
+  basePath: string; patients: PatientOption[]; selectedId: string;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <PatientPickerInner {...props} />
+    </Suspense>
   );
 }
 

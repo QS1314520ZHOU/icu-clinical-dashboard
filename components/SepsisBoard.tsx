@@ -8,7 +8,7 @@
 import Link from "next/link";
 import EmptyState, { PatientEmptyState } from "./EmptyState";
 import { icu05StatusLabel } from "@/lib/icu05-denominator";
-import { useState } from "react";
+import { useFilterParams } from "./useFilterParams";
 import SeriesChart from "./SeriesChart";
 import {
   ExamList, InterventionTimeline, MedTable, PatientPicker, RiskCell,
@@ -31,7 +31,12 @@ const STATUS_FILTERS: (SepsisStatus | "all")[] = [
 
 export default function SepsisBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode } = bundle;
-  const [statusFilter, setStatusFilter] = useState<SepsisStatus | "all">("all");
+  const filters = useFilterParams({
+    sepsisStatus: { defaultValue: "all", allowed: STATUS_FILTERS },
+  });
+  const statusFilter = filters.values.sepsisStatus as SepsisStatus | "all";
+  const setStatusFilter = (v: SepsisStatus | "all") =>
+    filters.set("sepsisStatus", v);
   if (!detail || !workspace) {
     return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }

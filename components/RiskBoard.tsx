@@ -7,7 +7,7 @@
  */
 import Link from "next/link";
 import EmptyState, { PatientEmptyState } from "./EmptyState";
-import { useState } from "react";
+import { useFilterParams } from "./useFilterParams";
 import SeriesChart, { MultiSeriesChart } from "./SeriesChart";
 import {
   PatientPicker, formatDateTime, hourFormatter, type TimeCtx,
@@ -47,8 +47,15 @@ const TASK_SERIES: Record<RiskTaskCode, MetricCode[]> = {
 
 export default function RiskBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, mode } = bundle;
-  const [taskFilter, setTaskFilter] = useState<RiskTaskCode | "all">("all");
-  const [selectedTask, setSelectedTask] = useState<RiskTaskCode>("sepsis");
+  const taskCodes = RISK_TASKS.map((t) => t.code);
+  const filters = useFilterParams({
+    task: { defaultValue: "all", allowed: ["all", ...taskCodes] },
+    taskDetail: { defaultValue: "sepsis", allowed: taskCodes },
+  });
+  const taskFilter = filters.values.task as RiskTaskCode | "all";
+  const selectedTask = filters.values.taskDetail as RiskTaskCode;
+  const setTaskFilter = (v: RiskTaskCode | "all") => filters.set("task", v);
+  const setSelectedTask = (v: RiskTaskCode) => filters.set("taskDetail", v);
   if (!detail) {
     return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }

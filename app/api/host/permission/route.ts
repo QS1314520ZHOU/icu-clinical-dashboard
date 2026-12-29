@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { HOST_PERMISSIONS, type HostPermission } from "@/lib/host-bridge";
 import { authorizeHostRequest } from "@/lib/host-session";
-import { badRequest } from "@/lib/api-helpers";
+import { badRequest, publicRateLimit, readJsonBody } from "@/lib/api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -13,12 +13,11 @@ export const dynamic = "force-dynamic";
  * 未传按资源科室校验，资源科室未知拒绝（不默认放行）。
  */
 export async function POST(request: NextRequest) {
-  let body: { permission?: unknown; deptCode?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return badRequest("请求体不是合法 JSON");
-  }
+  const limited = publicRateLimit(request, "host-permission", 120);
+  if (limited) return limited;
+  const parsed = await readJsonBody(request, 4 * 1024);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body as { permission?: unknown; deptCode?: unknown };
   if (!(HOST_PERMISSIONS as string[]).includes(body.permission as string)) {
     return badRequest(`permission 必须是 ${HOST_PERMISSIONS.join(" / ")} 之一`);
   }

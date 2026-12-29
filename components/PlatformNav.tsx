@@ -2,7 +2,9 @@
 
 /** 平台主导航。AI 已嵌各工作页面，导航不再单列（/ai 路由保留为次级入口）。 */
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+import { preservedHref } from "@/lib/filter-params";
 
 const NAV = [
   { href: "/", label: "总览" },
@@ -19,8 +21,10 @@ const NAV = [
   { href: "/department", label: "科室分析" },
 ];
 
-export default function PlatformNav() {
+function PlatformNavInner() {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const search = searchParams.toString();
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" || pathname.startsWith("/patients")
       : pathname === href || pathname.startsWith(`${href}/`);
@@ -29,7 +33,9 @@ export default function PlatformNav() {
       {NAV.map((item) => (
         <Link
           key={item.href}
-          href={item.href}
+          href={preservedHref(item.href, search, {
+            preserve: ["patient", "embed", "stay"],
+          })}
           // 不预取：未授权时不提前请求页面 RSC（骨架虽无患者数据仍避免）
           prefetch={false}
           aria-current={isActive(item.href) ? "page" : undefined}
@@ -43,5 +49,13 @@ export default function PlatformNav() {
         </Link>
       ))}
     </nav>
+  );
+}
+
+export default function PlatformNav() {
+  return (
+    <Suspense fallback={null}>
+      <PlatformNavInner />
+    </Suspense>
   );
 }

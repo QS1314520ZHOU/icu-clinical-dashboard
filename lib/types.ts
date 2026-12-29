@@ -135,6 +135,17 @@ export type InterventionType =
   | "fluid" // 液体复苏
   | "rrt"; // 连续肾脏替代治疗
 
+/**
+ * 血管药口径（全站统一）：升压药=去甲肾/肾上腺素/多巴胺；
+ * 多巴酚丁胺为强心药，不计入升压药（Bundle 升压项、SBT 循环、
+ * 总览「升压」标签均按此口径；SOFA 心血管项四药分别计分不变）。
+ * dose 统一 µg/kg/min（映射层按 doseUnit 换算，未知单位剂量为 null）。
+ */
+export const VASOPRESSOR_TYPES: InterventionType[] = [
+  "norepinephrine", "epinephrine", "dopamine",
+];
+export const INOTROPE_TYPES: InterventionType[] = ["dobutamine"];
+
 /** 干预类型中文名：上游未给 label 或 label 就是英文 type 时用它，不直出英文 */
 export const INTERVENTION_TYPE_LABEL: Record<InterventionType, string> = {
   ventilation: "有创机械通气",

@@ -8,6 +8,7 @@
  * - 处置使用 {_id, version} 条件更新防并发覆盖，成功后 version 递增。
  */
 import type { IdentityMapping } from "./identity";
+import { assertAlertTransition } from "./alert-lifecycle";
 import {
   MONGO_COLLECTIONS,
   type AlertAuditDocument,
@@ -168,6 +169,21 @@ export async function mirrorAuthoritativeAlerts(
   const mirrored: Alert[] = [];
   for (const alert of alerts) {
     const existing = await collection.findOne({ _id: alert.id });
+    // 镜像 version 防回退：后端版本更旧的快照（并发加载/缓存）不得
+    // 覆盖已镜像的更新处置；同版本同状态跳过写入，避免每次加载
+    // 都递增镜像版本并与处置镜像互相冲突。
+    if (existing && existing.backendVersion != null && alert.version != null) {
+      if (alert.version < existing.backendVersion) {
+        mirrored.push(documentToAlert(existing));
+        continue;
+      }
+      if (alert.version === existing.backendVersion
+        && existing.status === alert.status
+        && existing.handledBy === alert.handledBy) {
+        mirrored.push({ ...alert, version: alert.version });
+        continue;
+      }
+    }
     const doc = alertToDocument(alert, "real", existing, false);
     // 镜像版本独立递增，避免与后端 version 混淆；后端版本存 backendVersion。
     doc.version = existing ? existing.version + 1 : 1;
@@ -199,6 +215,23 @@ export async function updateAlertStatusInMongo(
     current = synced;
   }
 
+  assertAlertTransition(existing.status, status);
+  if (existing.status === status) {
+    // 同状态幂等：不重复追加历史/审计（与本地文件存储同口径）
+    const audit: AlertAuditDocument = {
+      _id: `${existing._id}:idempotent:${existing.version}`,
+      alertId: existing._id,
+      actor: existing.handledBy ?? actor,
+      at: existing.handledAt ?? existing.updatedAt,
+      fromStatus: existing.status,
+      toStatus: status,
+      origin: "demo",
+      sourceMode: "demo",
+      createdAt: existing.updatedAt,
+      updatedAt: existing.updatedAt,
+    };
+    return { alert: documentToAlert(existing), audit };
+  }
   const at = nowIso();
   const historyEntry: AlertHistoryEntry = {
     hour: existing.hour,

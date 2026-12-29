@@ -247,7 +247,7 @@ export function databaseConfigStatus(env: Env = process.env): DatabaseStatus {
       database: null,
       persistence: "mongodb",
       label: "MongoDB 配置错误",
-      detail: error instanceof Error ? error.message : "MongoDB 配置错误",
+      detail: "MongoDB 配置错误（连接串格式非法，不回显配置值）",
       checkedAt,
     };
   }
@@ -272,7 +272,7 @@ export async function databaseStatus(env: Env = process.env): Promise<DatabaseSt
       ...base,
       connected: false,
       label: "MongoDB 不可用",
-      detail: error instanceof Error ? error.message : "MongoDB 连接失败，不降级",
+      detail: "MongoDB 连接失败，不降级（不回显地址与凭据）",
       checkedAt: new Date().toISOString(),
     };
   }

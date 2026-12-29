@@ -37,3 +37,40 @@ export function countActiveFilters(
     .filter(([key, rule]) => (values[key] ?? rule.defaultValue) !== rule.defaultValue)
     .length;
 }
+
+/** 检索词类参数永不保留/入 URL（隐私与分享链接安全） */
+export const SEARCH_PARAM_KEYS = ["q", "search", "keyword", "question", "query"];
+
+/**
+ * 构造保留参数的链接：导航保留 patient/embed/stay；
+ * 患者切换保留筛选与 embed、丢 stay/alertId（属旧患者）。
+ */
+export function preservedHref(
+  basePath: string,
+  currentSearch: string,
+  options: {
+    preserve: readonly string[];
+    overrides?: Record<string, string | null>;
+  },
+): string {
+  const current = new URLSearchParams(currentSearch);
+  const next = new URLSearchParams();
+  for (const key of options.preserve) {
+    if (SEARCH_PARAM_KEYS.includes(key)) continue;
+    const value = current.get(key);
+    if (value) next.set(key, value);
+  }
+  for (const [key, value] of Object.entries(options.overrides ?? {})) {
+    if (value === null || value === "") next.delete(key);
+    else next.set(key, value);
+  }
+  const query = next.toString();
+  return query ? `${basePath}?${query}` : basePath;
+}
+
+/** 当前 URL 中可保留的筛选参数键（排除检索词与患者专属参数） */
+export function preservableFilterKeys(currentSearch: string): string[] {
+  const drop = new Set([...SEARCH_PARAM_KEYS, "patient", "stay", "alertId"]);
+  return [...new URLSearchParams(currentSearch).keys()]
+    .filter((key) => !drop.has(key));
+}

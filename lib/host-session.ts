@@ -17,6 +17,7 @@
  *   列表按范围过滤，科室聚合对患者限定授权拒绝。
  */
 import { dataMode, timeoutEnvMs } from "./datasource";
+import { isDirtyDeptCode } from "./dept-code";
 import {
   DEMO_HOST_COOKIE, DEMO_HOST_DEFAULT_PRESET, DEMO_HOST_HEADER,
   HOST_GRANT_HEADER, HOST_PERMISSIONS, demoHostContext, demoHostPreset,
@@ -43,6 +44,7 @@ export function hostVerifyUrl(): string | null {
   try {
     const url = new URL(raw);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.username || url.password) return null;
   } catch { return null; }
   return raw;
 }
@@ -109,6 +111,7 @@ export async function verifyHostGrant(
           : {}),
       },
       body: JSON.stringify({ grantToken }),
+      redirect: "error",
       signal: controller.signal,
     });
   } catch {
@@ -123,21 +126,48 @@ export async function verifyHostGrant(
     return fail(502, "host_auth_verify_failed",
       `宿主授权校验服务返回 ${response.status}，拒绝访问`);
   }
+  // 响应体上限：校验接口被劫持/配错时不把大体积响应读进内存
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > 64 * 1024) {
+    return fail(502, "host_auth_verify_failed", "宿主授权校验响应过大，拒绝访问");
+  }
   let body: unknown;
   try {
-    body = await response.json();
+    const text = await response.text();
+    if (text.length > 64 * 1024) {
+      return fail(502, "host_auth_verify_failed", "宿主授权校验响应过大，拒绝访问");
+    }
+    body = JSON.parse(text) as unknown;
   } catch {
     return fail(502, "host_auth_verify_failed", "宿主授权校验响应不是合法 JSON");
   }
-  if (!isRecord(body) || !Array.isArray(body.permissions)
-    || (body.patientId !== undefined && body.patientId !== null
-      && (typeof body.patientId !== "string" || body.patientId.length > 128))
-    || (body.stayId !== undefined && body.stayId !== null
-      && (typeof body.stayId !== "string" || body.stayId.length > 128))
+  // 严格结构：未知字段、空权限/空科室、脏科室、超长标签、非法
+  // expiresAt 类型一律拒绝，不靠归一化把配错的响应洗成可用授权
+  const ALLOWED_KEYS = new Set([
+    "permissions", "deptCodes", "patientId", "stayId",
+    "subjectLabel", "roleLabel", "expiresAt",
+  ]);
+  const optId = (v: unknown) => v === undefined || v === null
+    || (typeof v === "string" && v.trim().length > 0 && v.length <= 128);
+  const optLabel = (v: unknown) => v === undefined || v === null
+    || (typeof v === "string" && v.length <= 64);
+  if (!isRecord(body)
+    || Object.keys(body).some((k) => !ALLOWED_KEYS.has(k))
+    || !Array.isArray(body.permissions)
+    || body.permissions.length === 0 || body.permissions.length > HOST_PERMISSIONS.length
     || !body.permissions.every(
-      (p) => (HOST_PERMISSIONS as string[]).includes(p as string))
+      (p) => typeof p === "string" && (HOST_PERMISSIONS as string[]).includes(p))
+    || new Set(body.permissions).size !== body.permissions.length
     || !Array.isArray(body.deptCodes)
-    || !body.deptCodes.every((d) => typeof d === "string" && d.length <= 32)) {
+    || body.deptCodes.length === 0 || body.deptCodes.length > 64
+    || !body.deptCodes.every(
+      (d) => typeof d === "string" && d.trim().length > 0 && d.length <= 32
+        && !isDirtyDeptCode(d))
+    || new Set(body.deptCodes).size !== body.deptCodes.length
+    || !optId(body.patientId) || !optId(body.stayId)
+    || !optLabel(body.subjectLabel) || !optLabel(body.roleLabel)
+    || (body.expiresAt !== undefined && body.expiresAt !== null
+      && typeof body.expiresAt !== "string")) {
     return fail(502, "host_auth_verify_failed", "宿主授权校验响应结构不合法");
   }
   const expiresAt = typeof body.expiresAt === "string" ? body.expiresAt : null;
@@ -182,7 +212,10 @@ export async function resolveRequestHostContext(
 export function resourceDeptCode(): string | null {
   const mode = dataMode();
   if (mode === "demo") return "ICU";
-  if (mode === "real") return process.env.CLINICAL_DEPT_CODE?.trim() || null;
+  if (mode === "real") {
+    const code = process.env.CLINICAL_DEPT_CODE?.trim() || null;
+    return code && !isDirtyDeptCode(code) ? code : null;
+  }
   return null;
 }
 
@@ -266,9 +299,9 @@ export async function authorizeHostRequest(
   if (!decision.allowed) {
     return fail(403, "host_department_denied", decision.reason);
   }
-  if (opts.aggregate && context.patientId) {
+  if (opts.aggregate && (context.patientId || context.stayId)) {
     return fail(403, "host_patient_scope_denied",
-      "宿主授权仅限指定患者，不能读取科室聚合数据");
+      "宿主授权仅限指定患者/住院记录，不能读取科室聚合数据");
   }
   if (opts.patientId !== undefined) {
     const scope = patientScopeAccess(context, opts.patientId, opts.stayId);

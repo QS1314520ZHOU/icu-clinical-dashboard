@@ -204,7 +204,7 @@ describe("AI Provider 四状态", () => {
     expect(readonly.status).toBe(403);
 
     vi.stubEnv("AI_DEMO_PROVIDER", "");
-    const status = await (await agentGET()).json();
+    const status = await (await agentGET(new NextRequest("http://x/api/agent"))).json();
     // GET 无参数：状态与 Provider 选择一致
     expect(status).toMatchObject({ configured: false, state: "unconfigured" });
     const unconfigured = await agentPOST(new NextRequest("http://x/api/agent", {

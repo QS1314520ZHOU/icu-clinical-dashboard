@@ -19,11 +19,19 @@ export async function GET(request: NextRequest) {
   const guard = await readGuard(request, "alert:read");
   if (guard instanceof NextResponse) return guard;
   const params = request.nextUrl.searchParams;
-  const unknown = unknownParams(params, ["status", "level", "asOf", "page", "size", "sort"]);
+  const unknown = unknownParams(params, ["status", "level", "asOf", "page", "size", "sort", "alertId", "patientId"]);
   if (unknown) return badRequest(`未知参数：${unknown}`);
   const sort = params.get("sort") ?? "level";
   if (!["level", "time", "bed"].includes(sort)) {
     return badRequest("sort 必须是 level / time / bed 之一");
+  }
+  const alertId = params.get("alertId") ?? undefined;
+  if (alertId !== undefined && !/^[A-Za-z0-9_.:-]{1,160}$/.test(alertId)) {
+    return badRequest("alertId 格式不合法");
+  }
+  const patientId = params.get("patientId") ?? undefined;
+  if (patientId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(patientId)) {
+    return badRequest("patientId 格式不合法");
   }
   const status = params.get("status") ?? undefined;
   const level = params.get("level") ?? undefined;
@@ -42,8 +50,12 @@ export async function GET(request: NextRequest) {
   }
   try {
     const adapter = getAdapter();
+    // alertId 直查：深链预警不在首屏分页/筛选内也能定位；
+    // 范围过滤仍在服务端执行，范围外与不存在同为未找到
     const fetched = (await adapter.getAlerts({ status, level, asOf: asOf ?? undefined }))
-      .filter((a) => inPatientScope(guard.context, a.patientId, a.stayId));
+      .filter((a) => inPatientScope(guard.context, a.patientId, a.stayId))
+      .filter((a) => !alertId || a.id === alertId)
+      .filter((a) => !patientId || a.patientId === patientId);
     const rank = { high: 3, warn: 2, watch: 1, stable: 0 } as const;
     const all = [...fetched].sort((a, b) =>
       sort === "time"

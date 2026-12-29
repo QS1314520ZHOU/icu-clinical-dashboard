@@ -16,6 +16,7 @@ import type {
 } from "./types";
 import { METRICS, interventionLabel } from "./types";
 import { cleanGroupLabel } from "./dept-code";
+import { demoVentParams } from "./nutrition-respiratory";
 
 export interface Point {
   hour: number; value: number;
@@ -274,6 +275,15 @@ function buildLabs(input: WorkspaceInput): LabItem[] {
   const hours = labHours(input);
   for (const def of LAB_DEFS) {
     const points = hours.map((hour) => {
+      // PaO₂ 与氧合指数/FiO₂ 同源派生：PaO₂ ≈ 氧合指数 × FiO₂，
+      // 保证复算 PaO₂/FiO₂ 与种子氧合指数一致，不各派生一套
+      if (def.code === "pao2") {
+        const pf = valueAt(input.series.pfRatio, hour);
+        const fio2 = valueAt(input.series.fio2, hour);
+        if (pf !== null && fio2 !== null && fio2 >= 21 && fio2 <= 100) {
+          return { hour, value: Math.round(pf * fio2 / 100) };
+        }
+      }
       const sev = drivers(input, hour)[def.driver];
       const jitter = Math.sin(seed % 17 + hour * 1.7 + def.code.length)
         * Math.abs(def.sick - def.normal) * 0.025;
@@ -557,12 +567,13 @@ function buildVent(input: WorkspaceInput): VentSupport {
     };
   }
   const resp = drivers(input, latest).resp;
+  const ventParams = demoVentParams(valueAt(input.series.pfRatio, latest));
   return {
     mode: resp >= 0.5 ? "SIMV + PS（DEMO）" : "PSV（DEMO）",
     params: [
       { label: "FiO₂", value: fio2 === null ? "缺失" : `${Math.round(fio2)}%` },
-      { label: "PEEP", value: `${Math.round(5 + resp * 8)} cmH₂O` },
-      { label: "潮气量", value: `${Math.round(420 - resp * 60)} mL` },
+      { label: "PEEP", value: `${ventParams.peep} cmH₂O` },
+      { label: "潮气量", value: `${ventParams.vtMl} mL` },
       { label: "呼吸频率", value: rr === null ? "缺失" : `${Math.round(rr)} /min` },
       { label: "压力支持", value: `${Math.round(10 + resp * 6)} cmH₂O` },
     ],

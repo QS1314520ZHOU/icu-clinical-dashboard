@@ -70,6 +70,8 @@ export function buildDepartmentStats(args: {
   patients: DepartmentPatientInput[];
   alerts: Alert[];
   qualityNote: string;
+  /** 干预数据源完整性；未知时通气/升压计数不显 0 */
+  supportKnown?: { ventilation: boolean; vasopressor: boolean };
 }): DepartmentStats {
   const { mode, totalBeds, patients, alerts } = args;
   const occupied = patients.length;
@@ -92,9 +94,19 @@ export function buildDepartmentStats(args: {
   const tagCount = (label: string) =>
     patients.filter((p) => p.tags.some((t) => t.label === label)).length;
   const crrtCount = tagCount("CRRT");
+  const supportOp = (label: string, tag: string, known: boolean | undefined) => {
+    const count = tagCount(tag);
+    if (mode === "real" && known === false) {
+      return count > 0
+        ? { label, count, note: "已记录下限，干预数据源未完整接入" }
+        : { label, count: null, note: "干预数据源未接入，未知（不显 0）" };
+    }
+    return { label, count, note: "当前截面使用中" };
+  };
   const operations = [
-    { label: "有创机械通气", count: tagCount("通气"), note: "当前截面使用中" },
-    { label: "血管活性药", count: tagCount("升压"), note: "当前截面使用中" },
+    supportOp("有创机械通气", "通气", args.supportKnown?.ventilation),
+    supportOp("升压药", "升压", args.supportKnown?.vasopressor),
+    supportOp("强心药", "强心", args.supportKnown?.vasopressor),
     // CRRT 专有治疗数据未接入（M11）：真实模式无记录时未知不显 0，
     // 有标签记录时只作下限；演示派生照常计数。
     mode === "demo"

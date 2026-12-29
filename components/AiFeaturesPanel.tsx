@@ -573,7 +573,7 @@ export function AiQueryBlock({
       </h2>
       <div className="flex flex-wrap gap-2 px-4 pb-3 pt-1">
         <input
-          type="search" value={question} placeholder={placeholder}
+          type="search" maxLength={500} value={question} placeholder={placeholder}
           aria-label={title} className="min-w-[240px] flex-1"
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => {

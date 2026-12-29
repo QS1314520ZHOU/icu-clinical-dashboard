@@ -5,7 +5,7 @@
  * 异常体征与风险标签；正常体征不显示，详情进患者工作台看。
  */
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import RiskBadge, { RISK_BAR } from "./RiskBadge";
 import EmptyState from "./EmptyState";
@@ -60,7 +60,6 @@ export const OVERVIEW_FILTER_SPEC: FilterSpec = {
   bed: { defaultValue: "all", allowed: ["all", "known", "unknown"] },
   support: { defaultValue: "all", allowed: ["all", "any", "vent", "vaso", "crrt"] },
   alert: { defaultValue: "all", allowed: ["all", "pending", "none"] },
-  q: { defaultValue: "" },
   sort: { defaultValue: "risk", allowed: ["risk", "sofa", "bed", "los"] },
 };
 
@@ -150,6 +149,8 @@ export default function OverviewBoard({
 }) {
   const router = useRouter();
   const { values, set, reset, activeCount } = useFilterParams(OVERVIEW_FILTER_SPEC);
+  // 检索词只存本地状态，永不入 URL（姓名/住院号不进分享链接）
+  const [searchText, setSearchText] = useState("");
   const groups = useMemo(() => {
     const list = [...new Set(cards.map((c) => c.medicalGroup ?? "医疗组未知"))];
     // URL 里的医疗组当前数据中不存在时保留为选项，筛选结果为 0 可重置，不静默换组
@@ -162,11 +163,13 @@ export default function OverviewBoard({
   const resetFilters = () => {
     const sort = values.sort;
     reset();
+    setSearchText("");
     if (sort !== "risk") set("sort", sort);
   };
 
   const visible = useMemo(
-    () => filterOverviewCards(cards, values), [cards, values]);
+    () => filterOverviewCards(cards, { ...values, q: searchText }),
+    [cards, values, searchText]);
 
   return (
     <div>
@@ -212,7 +215,8 @@ export default function OverviewBoard({
         <input
           type="search" className="w-44" placeholder="姓名 / 住院号 / 床号"
           aria-label="检索患者"
-          value={values.q} onChange={(e) => set("q", e.target.value)}
+          maxLength={100} value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
         />
         <FilterSelect label="排序" value={values.sort}
           onChange={(v) => set("sort", v)}

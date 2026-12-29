@@ -28,6 +28,8 @@ import {
   MongoMirrorError, mirrorAlertDisposition, mirrorAuthoritativeAlerts,
 } from "../mongo-repository";
 import { createHash } from "node:crypto";
+import { assertAlertTransition } from "../alert-lifecycle";
+import { probeJavaBackend } from "../backend-probe";
 import { pickCurrentStay, stableHash } from "../identity";
 import type { Alert, AlertStatus, BackendAssessment, ModelStatus } from "../types";
 import {
@@ -111,10 +113,13 @@ function mongoFailure(error: unknown): DatasourceUnavailableError | null {
       ...base,
       state: base.mode === "real" ? "unavailable" : base.state,
       label: "MongoDB 不可用",
-      detail: error.message,
+      detail: error instanceof MongoMirrorError
+        ? "处置审计镜像写入失败，请人工核对"
+        : "本系统 MongoDB 不可用（连接/配置问题），不降级冒充持久化成功",
       database: {
         ...databaseConfigStatus(), connected: false,
-        label: "MongoDB 不可用", detail: error.message,
+        label: "MongoDB 不可用",
+        detail: "本系统 MongoDB 不可用（连接/配置问题）",
       },
     });
   }
@@ -205,7 +210,17 @@ class DemoAdapter implements ClinicalDataAdapter {
 
 export class HttpClinicalAdapter implements ClinicalDataAdapter {
   private engineCache: { engine: ClinicalEngine; alerts: Alert[]; at: number } | null = null;
-  private engineInFlight: Promise<{ engine: ClinicalEngine; alerts: Alert[] }> | null = null;
+  private engineInFlight: {
+    generation: number;
+    promise: Promise<{ engine: ClinicalEngine; alerts: Alert[] }>;
+  } | null = null;
+  /** 缓存代次：处置失效后递增，失效前已在飞的旧加载不得回填缓存 */
+  private generation = 0;
+
+  private invalidateCache(): void {
+    this.generation += 1;
+    this.engineCache = null;
+  }
 
   constructor(
     private baseUrl: string,
@@ -221,6 +236,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     try {
       const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         ...init,
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
@@ -239,6 +255,27 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
         throw new DatasourceUnavailableError(
           realDatasourceStatus("unavailable", detail), response.status,
         );
+      }
+      const declared = Number(response.headers?.get?.("content-length"));
+      if (Number.isFinite(declared) && declared > 32 * 1024 * 1024) {
+        throw new DatasourceUnavailableError(realDatasourceStatus(
+          "unavailable", "真实后端响应过大，拒绝处理，不回退演示数据",
+        ), 502);
+      }
+      if (typeof response.text === "function") {
+        const text = await response.text();
+        if (text.length > 32 * 1024 * 1024) {
+          throw new DatasourceUnavailableError(realDatasourceStatus(
+            "unavailable", "真实后端响应过大，拒绝处理，不回退演示数据",
+          ), 502);
+        }
+        try {
+          return JSON.parse(text) as unknown;
+        } catch {
+          throw new DatasourceUnavailableError(realDatasourceStatus(
+            "unavailable", "真实后端响应不是合法 JSON，不回退演示数据",
+          ), 502);
+        }
       }
       return await response.json();
     } catch (error) {
@@ -264,14 +301,24 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       return this.engineCache;
     }
     // singleflight：缓存过期瞬间并发请求合并为一次全量拉取，
-    // 防重复镜像写与旧截面覆盖新缓存
-    if (this.engineInFlight) return this.engineInFlight;
-    this.engineInFlight = this.loadEngineFresh()
-      .finally(() => { this.engineInFlight = null; });
-    return this.engineInFlight;
+    // 防重复镜像写与旧截面覆盖新缓存；处置失效（代次变化）后
+    // 不再加入旧代次的在飞加载，避免拿到处置前截面
+    if (this.engineInFlight
+      && this.engineInFlight.generation === this.generation) {
+      return this.engineInFlight.promise;
+    }
+    const generation = this.generation;
+    const promise = this.loadEngineFresh(generation)
+      .finally(() => {
+        if (this.engineInFlight?.promise === promise) this.engineInFlight = null;
+      });
+    this.engineInFlight = { generation, promise };
+    return promise;
   }
 
-  private async loadEngineFresh(): Promise<{ engine: ClinicalEngine; alerts: Alert[] }> {
+  private async loadEngineFresh(
+    generation: number,
+  ): Promise<{ engine: ClinicalEngine; alerts: Alert[] }> {
     const kind = clinicalApiKind();
     let engine: ClinicalEngine;
     if (kind === "sepsis-java") {
@@ -344,8 +391,9 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
         ));
       }
       await this.mirrorAlerts(alerts);
-      this.engineCache = { engine, alerts, at: Date.now() };
-      return this.engineCache;
+      const loaded = { engine, alerts, at: Date.now() };
+      if (generation === this.generation) this.engineCache = loaded;
+      return loaded;
     }
     if (kind === "patient-card") {
       if (!this.deptCode) {
@@ -381,8 +429,9 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       }
     }
     await this.mirrorAlerts(alerts);
-    this.engineCache = { engine, alerts, at: Date.now() };
-    return this.engineCache;
+    const loaded = { engine, alerts, at: Date.now() };
+    if (generation === this.generation) this.engineCache = loaded;
+    return loaded;
   }
 
   private async mirrorAlerts(alerts: Alert[]): Promise<void> {
@@ -412,13 +461,17 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
   }
 
   async status(): Promise<DatasourceStatus> {
-    try {
-      await this.loadEngine();
-      return withDatabase(realDatasourceStatus("connected", "真实后端已连接"));
-    } catch (error) {
-      if (error instanceof DatasourceUnavailableError) return withDatabase(error.status);
-      return withDatabase(realDatasourceStatus("unavailable", "真实后端不可用，不回退演示数据"));
+    // 轻量探活：只验后端身份/鉴权，不全量加载患者与预警、
+    // 不触发镜像写。数据接口本身的可用性由各接口错误暴露。
+    const probe = await probeJavaBackend({
+      CLINICAL_API_BASE_URL: this.baseUrl,
+      CLINICAL_API_KIND: clinicalApiKind(),
+      CLINICAL_API_TOKEN: this.token ?? undefined,
+    }, this.fetchImpl);
+    if (probe.state === "reachable") {
+      return withDatabase(realDatasourceStatus("connected", probe.detail));
     }
+    return withDatabase(realDatasourceStatus("unavailable", probe.detail));
   }
 
   async maxHour(): Promise<number> {
@@ -573,6 +626,8 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       const { alerts } = await this.loadEngine();
       const current = alerts.find((a) => a.id === id);
       if (!current) return null;
+      assertAlertTransition(current.status, status);
+      if (current.status === status) return current;
       const body = await this.request(`/api/v1/alerts/${encodeURIComponent(id)}/review`, {
         method: "POST",
         headers: { "Idempotency-Key": stableIdempotencyKey(id, action, current.version ?? 0, actor) },
@@ -581,7 +636,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
           expectedVersion: current.version ?? 0,
         }),
       });
-      this.engineCache = null;
+      this.invalidateCache();
       const mapped = mapSepsisJavaAlerts({ code: "OK", data: { items: [unwrapEnvelope(body)] } });
       const updated = mapped[0] ?? null;
       if (updated) await this.mirrorDisposition(updated, actor, current.status);
@@ -590,12 +645,13 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
     const { alerts } = await this.loadEngine();
     const current = alerts.find((a) => a.id === id);
     if (!current) return null;
+    assertAlertTransition(current.status, status);
     if (current.status === status) return current; // 同状态重复处置幂等
     const body = await this.request(`/api/clinical/alerts/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify({ status, handledBy: actor, reason: reason?.trim() || undefined }),
     }) as Alert;
-    this.engineCache = null;
+    this.invalidateCache();
     await this.mirrorDisposition(
       { ...current, ...body, status: body.status ?? status }, actor, current.status,
     );
@@ -629,7 +685,11 @@ export function getAdapter(): ClinicalDataAdapter {
   const key = [
     mode, base ?? "", mode === "real" ? clinicalApiKind() : "",
     process.env.CLINICAL_DEPT_CODE?.trim() ?? "",
-    process.env.CLINICAL_API_TOKEN?.trim() ? "token" : "notoken",
+    // 令牌指纹（哈希非原文）：令牌轮换必须换适配器实例
+    process.env.CLINICAL_API_TOKEN?.trim()
+      ? createHash("sha256").update(process.env.CLINICAL_API_TOKEN.trim())
+        .digest("hex").slice(0, 16)
+      : "notoken",
   ].join("|");
   if (globalThis.__icuAdapterCache?.key === key) {
     return globalThis.__icuAdapterCache.adapter;

@@ -4,7 +4,9 @@ import {
   DEMO_HOST_COOKIE, DEMO_HOST_PRESETS, demoHostPreset,
 } from "@/lib/host-bridge";
 import { hostSessionStatus } from "@/lib/host-session";
-import { badRequest, jsonError, unknownParams } from "@/lib/api-helpers";
+import {
+  badRequest, jsonError, publicRateLimit, readJsonBody, unknownParams,
+} from "@/lib/api-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +17,8 @@ export const dynamic = "force-dynamic";
  * DELETE 仅 DEMO：清除模拟宿主预设，回到默认模拟授权。
  */
 export async function GET(request: NextRequest) {
+  const limited = publicRateLimit(request, "host-session", 120);
+  if (limited) return limited;
   const unknown = unknownParams(request.nextUrl.searchParams, []);
   if (unknown) return badRequest(`未知参数 ${unknown}`);
   const status = await hostSessionStatus(request);
@@ -31,12 +35,11 @@ export async function POST(request: NextRequest) {
     return jsonError(
       "真实模式不可模拟宿主：身份与权限由 ICU 宿主确认", 403, "demo_host_forbidden");
   }
-  let body: { preset?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return badRequest("请求体不是合法 JSON");
-  }
+  const limited = publicRateLimit(request, "host-session-write", 30);
+  if (limited) return limited;
+  const parsed = await readJsonBody(request, 4 * 1024);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body as { preset?: unknown };
   const preset = typeof body.preset === "string"
     ? demoHostPreset(body.preset) : null;
   if (!preset) return badRequest("preset 必须是 DEMO 模拟宿主预设 id");
@@ -50,7 +53,9 @@ export async function POST(request: NextRequest) {
   return response;
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  const limited = publicRateLimit(request, "host-session-write", 30);
+  if (limited) return limited;
   if (dataMode() !== "demo") {
     return jsonError(
       "真实模式不可模拟宿主：身份与权限由 ICU 宿主确认", 403, "demo_host_forbidden");

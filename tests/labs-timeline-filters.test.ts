@@ -109,7 +109,10 @@ describe("检验筛选组合", () => {
     const values = parseFilterParams(
       "?patient=p1&embed=1&labCat=肾功能&labAbn=abnormal&labWin=99",
       LAB_FILTER_SPEC);
-    expect(values).toEqual({ labCat: "肾功能", labAbn: "abnormal", labWin: "all" });
+    expect(values).toEqual({
+      labCat: "肾功能", labAbn: "abnormal", labWin: "all",
+      labCode: "platelets", labJoint: "lactate",
+    });
     expect(countActiveFilters(LAB_FILTER_SPEC, values)).toBe(2);
     const href = applyFilterParams(
       "http://x/labs?patient=p1&embed=1", LAB_FILTER_SPEC,

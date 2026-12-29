@@ -6,13 +6,14 @@
  * 两条路径严格隔离，真实模式失败时禁止回退到这里的种子数据。
  */
 import { applyPersistedAlertState, persistAlertStatus } from "./alert-store";
+import { assertAlertTransition } from "./alert-lifecycle";
 import { getMongoDb, mongoConfigured } from "./mongo";
 import { syncGeneratedAlerts, updateAlertStatusInMongo } from "./mongo-repository";
 import { ClinicalEngine, type Snapshot } from "./clinical-engine";
 import { pickCurrentStay } from "./identity";
 import { generateSeed, TOTAL_BEDS, WINDOW_HOURS } from "./seed";
 import {
-  METRICS,
+  INOTROPE_TYPES, METRICS, VASOPRESSOR_TYPES,
   type Alert, type AlertStatus, type IcuStay, type MetricCode, type Patient,
 } from "./types";
 
@@ -93,6 +94,8 @@ export function overviewFromEngine(
   dataQuality: import("./types").DataQuality | null;
   modelStatus: import("./types").ModelStatus | null;
   wardPriority: ClinicalEngine["dataset"]["wardPriority"];
+  /** 干预数据源是否完整：false 时通气/升压计数为下限或未知，不显 0 冒充无 */
+  supportKnown: { ventilation: boolean; vasopressor: boolean };
 } {
   const asOf = typeof point === "object" && "asOf" in point ? point.asOf : null;
   const hour = typeof point === "number" ? point
@@ -123,8 +126,11 @@ export function overviewFromEngine(
     if (active.some((i) => i.type === "ventilation")) {
       tags.push({ label: "通气", level: "medium", tooltip: "有创机械通气中" });
     }
-    if (active.some((i) => ["norepinephrine", "epinephrine", "dopamine", "dobutamine"].includes(i.type))) {
-      tags.push({ label: "升压", level: "high", tooltip: "血管活性药使用中" });
+    if (active.some((i) => VASOPRESSOR_TYPES.includes(i.type))) {
+      tags.push({ label: "升压", level: "high", tooltip: "升压药使用中" });
+    }
+    if (active.some((i) => INOTROPE_TYPES.includes(i.type))) {
+      tags.push({ label: "强心", level: "medium", tooltip: "强心药（多巴酚丁胺）使用中" });
     }
     if (active.some((i) => i.type === "rrt")) {
       tags.push({ label: "CRRT", level: "medium", tooltip: "连续肾脏替代治疗中" });
@@ -166,6 +172,10 @@ export function overviewFromEngine(
     dataQuality: engine.dataset.dataQuality ?? null,
     modelStatus: engine.dataset.modelStatus ?? null,
     wardPriority: engine.dataset.wardPriority ?? null,
+    supportKnown: {
+      ventilation: engine.dataset.ventilationKnown,
+      vasopressor: engine.dataset.vasoKnown,
+    },
   };
 }
 
@@ -385,6 +395,7 @@ export function allDemoAlerts(): Alert[] {
 export function updateAlertStatus(id: string, status: AlertStatus, handledBy = "演示用户", reason?: string): Alert | null {
   const alert = getStore().alerts.find((a) => a.id === id);
   if (!alert) return null;
+  assertAlertTransition(alert.status, status);
   persistAlertStatus(alert, status, handledBy, undefined, reason);
   return alert;
 }
@@ -417,6 +428,7 @@ export async function updateDemoAlertStatus(
   const store = getStore();
   const alert = store.alerts.find((a) => a.id === id);
   if (!alert) return null;
+  assertAlertTransition(alert.status, status);
   if (mongoConfigured()) {
     const db = await getMongoDb();
     const { alert: updated } = await updateAlertStatusInMongo(db, alert, status, handledBy, reason);

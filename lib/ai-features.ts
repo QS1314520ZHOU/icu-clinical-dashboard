@@ -28,17 +28,19 @@ import {
 import { dataMode, DatasourceUnavailableError, datasourceStatus } from "./datasource";
 import { loadDepartment, loadQuality, type DepartmentLoadResult, type QualityLoadResult } from "./platform-services";
 import type { QualitySummary } from "./quality-adapter";
+import { ICU05_CONFIRMED_STATUSES } from "./icu05-denominator";
 import { METRICS, RISK_LABEL, type Alert, type MetricCode } from "./types";
 import { antibioticTimeliness } from "./antibiotic-timeliness";
 import {
   airwayChecks, demoAirway, demoHeightCm, demoNutrition, demoNutritionDetail,
   demoRespExtras, demoVapRecorded, demoVentSeries,
   cumulativeGap, dosingWeight, enReadinessChecks, extubationRiskChecks,
-  idealBodyWeightDevine, intolerancePathwayChecks, mechanicalPower,
+  idealBodyWeightDevine, intolerancePathwayChecks, mechanicalPowerEstimate,
   mnutricScore, nonNutritionalKcal, nrs2002, nutritionChecks,
   nutritionTargets, pnDecisionCheck, proneCheck, refeedingCheck,
   refeedingRiskCheck, respiratoryProcessSteps, sbtFullChecks, sbtScreen,
-  specialPopulationChecks, vapChecks,
+  specialPopulationChecks, vapChecks, electrolytesLowFlag,
+  nutritionAttainmentRates, sbtFullAssessment,
   REAL_AIRWAY_MISSING, REAL_NUTRITION_MISSING,
   type RuleCheck,
 } from "./nutrition-respiratory";
@@ -277,7 +279,11 @@ export function humanizeGeneratedText(text: string): string {
     [/[A-Za-z]+(?:_[A-Za-z]+)+/g, "相关字段"],
     [/[a-z]+(?:[A-Z][a-z]+)+/g, "相关字段"],
   ];
-  const PROTECTED = ["mmHg", "mmol/L", "mg/dL", "mL/h", "qSOFA", "SpO₂", "PaO₂", "FiO₂"];
+  const PROTECTED = [
+    "mmHg", "mmol/L", "mg/dL", "mL/h", "qSOFA", "SpO₂", "PaO₂", "FiO₂",
+    "PEEP", "VAP", "SBT", "RASS", "APACHE", "NEWS", "HFNC", "NIV",
+    "ARDS", "AKI", "COPD", "ECMO", "IABP", "cmH₂O", "kPa",
+  ];
   let out = text;
   PROTECTED.forEach((token, i) => { out = out.split(token).join(`\uE000${i}\uE001`); });
   out = MAP.reduce((acc, [re, rep]) => acc.replace(re, rep), out);
@@ -286,19 +292,113 @@ export function humanizeGeneratedText(text: string): string {
 }
 
 /**
- * 提取文本数字并归一化：去千分位逗号、小数尾零；百分号同时登记
- * 原值与 /100 两种形态（如 40% 登记 40 与 0.4），使 0.4 与 40% 互认。
+ * 数字文本归一化：全角数字/标点转半角；中文数字仅在数字语境
+ * （后接单位/量词/% 或标签冒号后）转阿拉伯数字，避免「一般/两侧」
+ * 等习语误转。校验与 NL 解析共用，防全角/中文数字绕过。
+ */
+export function normalizeNumericText(text: string): string {
+  const half = text
+    .replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/％/g, "%").replace(/．/g, ".").replace(/，(?=\d)/g, ",")
+    .replace(/cmH₂O/g, "cmH2O").replace(/₂/g, "");
+  const CN_DIGIT: Record<string, number> = {
+    零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4,
+    五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+  };
+  const parseCn = (raw: string): number | null => {
+    if (raw === "半") return 0.5;
+    const [intPart, decPart] = raw.split("点");
+    let total = 0;
+    let section = 0;
+    let current: number | null = null;
+    const units: Record<string, number> = {
+      十: 10, 百: 100, 千: 1000, 万: 10000, 亿: 100000000,
+    };
+    for (const ch of intPart) {
+      if (ch in CN_DIGIT) { current = CN_DIGIT[ch]; continue; }
+      if (ch === "半") { current = 0.5; continue; }
+      const unit = units[ch];
+      if (!unit) return null;
+      if (unit >= 10000) {
+        section = (section + (current ?? 0)) * unit;
+        total += section; section = 0;
+      } else {
+        section += (current ?? 1) * unit;
+      }
+      current = null;
+    }
+    let value = total + section + (current ?? 0);
+    if (decPart !== undefined) {
+      if (!decPart || ![...decPart].every((c) => c in CN_DIGIT)) return null;
+      value += Number(`0.${[...decPart].map((c) => CN_DIGIT[c]).join("")}`);
+    }
+    return Number.isFinite(value) ? value : null;
+  };
+  const unitAfter = "(?=%|分|岁|天|日|小时|分钟|秒|次|人|例|床|毫克|毫升|微克|单位|片|粒|mmHg|mmol|mg|mL|kg|cmH|/min|bpm|℃|度|个百分点|[，。；、\\s]|$)";
+  return half.replace(
+    new RegExp(`[零〇一二两三四五六七八九十百千万亿点半]+${unitAfter}`, "g"),
+    (raw) => {
+      const value = parseCn(raw);
+      return value === null ? raw : String(value);
+    });
+}
+
+/**
+ * 提取文本数字并归一化：先过全角/中文数字归一，去千分位逗号；
+ * 百分号同时登记原值与 /100（如 40% 登记 40 与 0.4）。
+ * 标签语义绑定另见 labeledNumbers，百分/小数互认只在同标签内成立。
  */
 export function extractNumbers(text: string): Set<string> {
   const out = new Set<string>();
   const pattern = /-?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|-?\d+(?:\.\d+)?%?/g;
-  for (const match of text.matchAll(pattern)) {
+  for (const match of normalizeNumericText(text).matchAll(pattern)) {
     const raw = match[0];
     const percent = raw.endsWith("%");
     const value = Number(raw.replace(/,/g, "").replace(/%$/, ""));
     if (!Number.isFinite(value)) continue;
     out.add(String(value));
     if (percent) out.add(String(value / 100));
+  }
+  return out;
+}
+
+/** 指标标签别名：语义绑定校验（数字不得张冠李戴到别的指标） */
+const NUMBER_LABELS: [string, string[]][] = [
+  ["心率", ["心率"]], ["平均动脉压", ["平均动脉压", "MAP"]],
+  ["收缩压", ["收缩压"]], ["舒张压", ["舒张压"]],
+  ["呼吸频率", ["呼吸频率"]], ["血氧饱和度", ["血氧饱和度", "血氧", "SpO₂", "SpO2"]],
+  ["体温", ["体温"]], ["乳酸", ["乳酸"]], ["肌酐", ["肌酐"]],
+  ["胆红素", ["胆红素"]], ["血小板", ["血小板"]], ["尿量", ["尿量"]],
+  ["SOFA", ["SOFA"]], ["qSOFA", ["qSOFA"]], ["GCS", ["GCS"]],
+  ["氧合指数", ["氧合指数", "PaO₂/FiO₂", "PaO2/FiO2"]],
+  ["FiO₂", ["FiO₂", "FiO2", "吸入氧浓度"]], ["PEEP", ["PEEP", "呼气末正压"]],
+  ["完成率", ["完成率"]], ["达标率", ["达标率"]],
+  ["分母", ["正式分母", "分母"]], ["完成数", ["正式完成数", "完成数"]],
+  ["待人工审核", ["待人工审核", "待复核"]], ["年龄", ["年龄"]],
+  ["住院天数", ["入科天数", "住院天数"]],
+];
+
+function labeledNumbers(text: string): Map<string, Set<string>> {
+  const normalized = normalizeNumericText(text);
+  const out = new Map<string, Set<string>>();
+  for (const [canonical, aliases] of NUMBER_LABELS) {
+    for (const alias of aliases) {
+      let from = 0;
+      for (;;) {
+        const idx = normalized.indexOf(alias, from);
+        if (idx < 0) break;
+        from = idx + alias.length;
+        const tail = normalized.slice(from, from + 16);
+        const m = tail.match(
+          /^\s*(?:是|为|：|:|约|达|升至|降至)?\s*(-?\d+(?:\.\d+)?)(%?)/);
+        if (!m) continue;
+        const value = Number(m[1]);
+        if (!Number.isFinite(value)) continue;
+        const set = out.get(canonical) ?? new Set<string>();
+        set.add(m[2] ? `${value}%` : String(value));
+        out.set(canonical, set);
+      }
+    }
   }
   return out;
 }
@@ -316,6 +416,11 @@ const FORBIDDEN_PATTERNS: { pattern: RegExp; reason: string }[] = [
   {
     // 中文数字剂量：十单位 / 五百毫克 / 二十毫升 / 两片 等绕过数字校验的写法
     pattern: new RegExp(`${CN_NUM}\\s*(个)?(单位|毫克|毫升|微克|片)`),
+    reason: "出现用药剂量指令",
+  },
+  {
+    // 归一化后阿拉伯数字剂量（中文/全角数字转换而来同拦）
+    pattern: /\d+(?:\.\d+)?\s*(个)?(单位|毫克|微克|片|粒)|(?<![不勿])(输注|注射|口服|给予|予以|服用|静滴|静推)[^。；\n]{0,12}\d+(?:\.\d+)?\s*毫升/,
     reason: "出现用药剂量指令",
   },
   {
@@ -362,7 +467,7 @@ const FORBIDDEN_PATTERNS: { pattern: RegExp; reason: string }[] = [
 export function validateLlmDraft(
   draft: string, factsText: string, forbiddenStrings: string[] = [],
 ): { ok: true } | { ok: false; reason: string } {
-  const text = draft.trim();
+  const text = normalizeNumericText(draft.trim()).replace(/cmH₂O/g, "cmH2O").replace(/₂/g, "");
   if (!text) return { ok: false, reason: "AI 输出为空" };
   if (text.length > 8000) return { ok: false, reason: "AI 输出过长" };
   for (const { pattern, reason } of FORBIDDEN_PATTERNS) {
@@ -376,11 +481,32 @@ export function validateLlmDraft(
   }
   const ALLOWED_ENGLISH = new Set([
     "SOFA", "qSOFA", "Bundle", "ICU", "MAP", "GCS", "SpO", "PaO", "FiO",
-    "CRRT", "mmHg", "mmol", "mg", "dL", "mL", "bpm", "L", "h",
+    "CRRT", "PEEP", "VAP", "SBT", "RASS", "EN", "PN", "BMI", "APACHE",
+    "NEWS", "HFNC", "NIV", "ARDS", "AKI", "COPD", "ECMO", "IABP",
+    "mmHg", "mmol", "mg", "dL", "mL", "bpm", "L", "h", "kg", "g",
+    "cmH", "cmH2O", "kPa", "min",
   ]);
   for (const match of text.matchAll(/[A-Za-z][A-Za-z0-9_-]*/g)) {
     if (!ALLOWED_ENGLISH.has(match[0])) {
       return { ok: false, reason: "AI 输出校验未通过：出现英文或字段名" };
+    }
+  }
+  // 语义绑定：草稿中带标签的数字必须与事实中同标签数值一致
+  // （百分/小数互认仅限同标签），防把乳酸值安到心率等张冠李戴
+  const factLabeled = labeledNumbers(factsText);
+  for (const [label, values] of labeledNumbers(text)) {
+    const factValues = factLabeled.get(label);
+    if (!factValues) continue;
+    for (const v of values) {
+      const variants = v.endsWith("%")
+        ? [v, String(Number(v.slice(0, -1)) / 100)]
+        : [v, `${Number(v) * 100}%`];
+      if (!variants.some((x) => factValues.has(x))) {
+        return {
+          ok: false,
+          reason: `AI 输出校验未通过：${label}数值与系统事实不一致`,
+        };
+      }
     }
   }
   const factNumbers = extractNumbers(factsText);
@@ -878,7 +1004,7 @@ const NL_SUPPORTED_TEXT =
   + "待处理预警、脓毒症筛查触发、SOFA≥某分、乳酸>某值、质控完成率。";
 
 const WRITE_PATTERN =
-  /删除|删掉|修改|改成|更新|新增|添加|下医嘱|开医嘱|医嘱|处置掉|忽略预警|(?<!待)确认预警|(?<!待)签收|标记为|设置为|调整剂量|停药|给药|发药|写入|保存到|导出全部|清空/;
+  /删除|删掉|修改|改成|更新|新增|添加|下医嘱|开医嘱|处置掉|忽略预警|(?<!待|已)确认预警|(?<!待|已)签收|标记为|设置为|调整剂量|停药|给药|发药|写入|保存到|导出全部|清空/;
 
 export function isWriteQuestion(question: string): boolean {
   return WRITE_PATTERN.test(question);
@@ -906,9 +1032,18 @@ function thresholdFrom(
   if (!match) return null;
   const rest = question.slice((match.index ?? 0) + match[0].length)
     .replace(/\s+/g, "");
-  const num = rest.match(/(>=|≥|>|大于等于|不低于|至少|超过|大于|高于)?(\d+(?:\.\d+)?)(分|mmol\/l)?/i);
+  // 向下方向（以下/低于/小于/不超过）不支持，禁止误读为 ≥ 阈值
+  if (/^(以下|低于|小于|不超过|至多|最多)/.test(rest)
+    || /\d+(?:\.\d+)?(分|mmol\/l)?(以下|以内|之下)/i.test(rest.slice(0, 16))) {
+    return null;
+  }
+  const num = rest.match(
+    /^(?:是|为|达到|达)?(>=|≥|>|大于等于|不低于|至少|超过|大于|高于)?(\d+(?:\.\d+)?)(分|mmol\/l)?/i);
   if (!num) return null;
-  const threshold = Number(num[2] ?? num[1]);
+  // 数字后接时间单位（8 小时/3 天）是时限不是阈值
+  const after = rest.slice(num[0].length);
+  if (/^(小时|天|日|分钟|秒)/.test(after)) return null;
+  const threshold = Number(num[2]);
   if (!Number.isFinite(threshold)) return null;
   const opText = num[1] ?? "";
   const op = /^(>|超过|大于|高于)$/.test(opText.trim()) ? ">" : ">=";
@@ -917,7 +1052,11 @@ function thresholdFrom(
 
 /** 规则解析意图（白名单）；无法识别返回 null，写操作由调用方先行拒绝 */
 export function parseNlIntentByRules(question: string): ParsedIntent | null {
-  const q = question.trim();
+  const q = normalizeNumericText(question.trim());
+  // 否定查询（未触发/非高风险等）不支持，禁止按肯定意图返回名单
+  if (/(未触发|没有触发|非高风险|不是高风险|无脓毒症|未升高|没有升高)/.test(q)) {
+    return null;
+  }
   if (/bundle/i.test(q) && /未完成|没完成|未达标| incomplete/i.test(q)) {
     return { code: "bundle_incomplete", params: {} };
   }
@@ -959,14 +1098,23 @@ export function parseNlIntentByRules(question: string): ParsedIntent | null {
 export function validateClassifiedIntent(raw: unknown): ParsedIntent | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
+  if (!Object.keys(record).every((k) => k === "code" || k === "params")) {
+    return null;
+  }
   const code = typeof record.code === "string" ? record.code : "";
   if (!NL_INTENT_DEFS.some((d) => d.code === code)) return null;
   const paramsRaw = record.params && typeof record.params === "object"
     && !Array.isArray(record.params)
-    ? record.params as Record<string, unknown> : {};
+    ? record.params as Record<string, unknown> : null;
   if (code === "sofa_above" || code === "lactate_above") {
-    const threshold = Number(paramsRaw.threshold);
-    const op = paramsRaw.op === ">" ? ">" : ">=";
+    if (!paramsRaw
+      || !Object.keys(paramsRaw).every((k) => k === "threshold" || k === "op")
+      || typeof paramsRaw.threshold !== "number"
+      || (paramsRaw.op !== ">=" && paramsRaw.op !== ">")) {
+      return null;
+    }
+    const threshold = paramsRaw.threshold;
+    const op = paramsRaw.op;
     if (code === "sofa_above"
       && (!Number.isInteger(threshold) || threshold < 0 || threshold > 24)) {
       return null;
@@ -977,6 +1125,7 @@ export function validateClassifiedIntent(raw: unknown): ParsedIntent | null {
     }
     return { code, params: { threshold, op } };
   }
+  if (paramsRaw && Object.keys(paramsRaw).length > 0) return null;
   return { code, params: {} };
 }
 
@@ -1047,10 +1196,9 @@ async function executeNlIntent(
       };
     }
     const incomplete = summary.patients.filter((p) =>
-      p.candidateStatus === "confirmed"
-      && ((p.completedItems !== null && p.totalItems !== null
-        && p.completedItems < p.totalItems)
-        || /未完成/.test(p.bundleSummary)));
+      ICU05_CONFIRMED_STATUSES.has((p.candidateStatus ?? "").trim().toLowerCase())
+      && p.completedItems !== null && p.totalItems !== null
+      && p.totalItems > 0 && p.completedItems < p.totalItems);
     const rows = incomplete.map((p) => ({
       bed: p.bed,
       name: p.name,
@@ -1688,14 +1836,10 @@ async function nutritionContext(req: AiFeatureRequest,
   const checks = nutritionChecks(input);
   const icuDays = detail.snapshot.hour === null ? null
     : Math.max(1, Math.ceil(detail.snapshot.hour / 24));
-  const attainPct = (() => {
-    const m = checks.find((c) => c.label === "热量达标")?.detail.match(/达标 (\d+)%/);
-    return m ? Number(m[1]) : null;
-  })();
-  const proteinPct = (() => {
-    const m = checks.find((c) => c.label === "蛋白达标")?.detail.match(/达标 (\d+)%/);
-    return m ? Number(m[1]) : null;
-  })();
+  // 结构化达标率（禁止从核查文案正则反解析）
+  const rates = nutritionAttainmentRates(input);
+  const attainPct = rates.kcalRate === null ? null : Math.round(rates.kcalRate);
+  const proteinPct = rates.proteinRate === null ? null : Math.round(rates.proteinRate);
   const active = (types: string[]) => detail.interventions.filter((i) =>
     types.includes(i.type)
     && (i.endHour === null || i.endHour >= detail.snapshot.hour));
@@ -1719,10 +1863,8 @@ async function nutritionContext(req: AiFeatureRequest,
     bilirubinMgDl: detail.snapshot.latest.bilirubin ?? null,
   });
   const pathway = intolerancePathwayChecks(det?.tolerance ?? null, det?.interruptions ?? null);
-  const electrolytesLow = [input.phosphate, input.potassium, input.magnesium]
-    .some((v) => v !== null && v < 0.8) ? true
-    : [input.phosphate, input.potassium, input.magnesium].every((v) => v !== null)
-      ? false : null;
+  const electrolytesLow = electrolytesLowFlag(
+    input.phosphate, input.potassium, input.magnesium);
   const refeedingRisk = det
     ? refeedingRiskCheck(det.nrs, electrolytesLow)
     : { label: "再喂养风险分层", level: "unknown" as const, detail: "筛查要素未接入，分层待核实" };
@@ -2090,7 +2232,14 @@ async function assembleNutritionPatrol(
 ): Promise<AssembledFacts> {
   const overview = await deps.adapter.getOverview();
   const scored = overview.items.map((item) => {
-    const input = demo ? demoNutrition(item.patient.id, item.snapshot.hour) : null;
+    const base = demo ? demoNutrition(item.patient.id, item.snapshot.hour) : null;
+    // 巡查与详情同口径注入计重体重（校正/蛋白体重），禁止巡查按实际体重
+    const dosing = base ? dosingWeight(
+      base.weightKg, demoHeightCm(item.patient.id),
+      item.patient.sex === "未知" ? null : item.patient.sex) : null;
+    const input = base && dosing
+      ? { ...base, dosingKg: dosing.dosingKg, proteinKg: dosing.proteinKg }
+      : base;
     const checks = input ? nutritionChecks(input) : [];
     const danger = checks.filter((c) => c.level === "danger").length;
     const warn = checks.filter((c) => c.level === "warn").length;
@@ -2126,8 +2275,12 @@ async function assembleNutritionPatrol(
         ? [`草稿仅列前 20 人，共 ${rows.length} 人，完整清单见结果列表。`] : []),
       REVIEW_LINE].join("\n"),
     citations: [demo ? "演示派生聚合" : "真实截面聚合", "巡查清单标识不喂模型"],
-    missing: demo ? [] : ["营养结构化数据未接入，全科巡查项未知"],
-    intent: null, rows,
+    missing: [
+      ...(demo ? [] : ["营养结构化数据未接入，全科巡查项未知"]),
+      ...(rows.length > ROW_CAP
+        ? [`巡查清单共 ${rows.length} 人，仅返回风险排序前 ${ROW_CAP} 人`] : []),
+    ],
+    intent: null, rows: rows.slice(0, ROW_CAP),
     instruction: "整理成全科营养巡查摘要，只用聚合数字，不要列举患者姓名床号；",
     forbiddenStrings: unique(rows.flatMap((r) => [r.name ?? "", r.bed ?? ""])),
   };
@@ -2165,6 +2318,10 @@ async function respiratoryContext(req: AiFeatureRequest,
     onVasopressor: detail.interventions.some((i) =>
       ["norepinephrine", "epinephrine", "dopamine"].includes(i.type)
       && (i.endHour === null || i.endHour >= detail.snapshot.hour)),
+    // 剂量经映射层按单位换算为 µg/kg/min，未知单位为 null（不假设）
+    vasopressorDoseUgKgMin: detail.interventions.find((i) =>
+      i.type === "norepinephrine"
+      && (i.endHour === null || i.endHour >= detail.snapshot.hour))?.dose ?? null,
   };
   const fio2Pts = detail.series.fio2 ?? [];
   const pfPts = detail.series.pfRatio ?? [];
@@ -2204,7 +2361,7 @@ async function respiratoryContext(req: AiFeatureRequest,
   return {
     ctx, detail, workspace, vent, input, airway, ventSeries, lastVent,
     sex, heightCm, vtMl, extras, sbtFullInput, steps,
-    sbt: sbtScreen(input),
+    sbt: sbtFullAssessment(sbtFullInput),
     sbtFull: sbtFullChecks(sbtFullInput),
     vap: vapChecks(ventilated, demo ? demoVapRecorded(detail.patient.id) : null),
     airwayChecksList: airwayChecks(airway),
@@ -2214,7 +2371,7 @@ async function respiratoryContext(req: AiFeatureRequest,
       fluidBalance24: workspace.fluidTotals.balance24, pfRatio: input.pfRatio,
     }),
     pbw: idealBodyWeightDevine(sex, heightCm),
-    mp: mechanicalPower(input.rr, lastVent?.vtMl ?? null,
+    mp: mechanicalPowerEstimate(input.rr, lastVent?.vtMl ?? null,
       lastVent?.pplat ?? null, lastVent?.driving ?? null),
     missing: demo ? ["镇静评分（RASS）未接入", "呼吸机波形未接入，人机不同步不评估"]
       : ["呼吸机参数接口未接入", "镇静评分（RASS）未接入", "呼吸机波形未接入，人机不同步不评估"],
@@ -2253,7 +2410,7 @@ async function assembleRespiratoryComprehensive(req: AiFeatureRequest,
     + `。能不能脱机：初筛${r.sbt.status}，已通气 ${r.input.ventHours === null ? "未知" : Math.round(r.input.ventHours) + " 小时"}`,
     [`氧合维：${seriesLine("氧合指数", "mmHg", r.detail.series.pfRatio ?? [], 0)}；`
       + `${seriesLine("FiO₂", "%", r.detail.series.fio2 ?? [], 0)}。`,
-     `通气维：${checkText(stepChecks(r, "通气启动与肺保护"))}；机械功估算 ${r.mp ?? "未接入"}（观察性，无验证阈值）。`,
+     `通气维：${checkText(stepChecks(r, "通气启动与肺保护"))}；机械功弹性下限估算 ${r.mp ? `${r.mp.value} 焦耳每分钟（${r.mp.label}）` : "未接入"}（观察性，无验证阈值）。`,
      `脱机维：${checkText(r.sbtFull)}。`,
      `VAP维：${checkText(r.vap)}。气道：${checkText(r.airwayChecksList)}。`],
     [...attentionOf(r.steps.flatMap((s) => s.checks)).map((c) => `复核${c.label}：${c.detail}`)],
@@ -2541,8 +2698,12 @@ async function assembleRespiratoryPatrol(
         ? [`草稿仅列前 20 人，共 ${rows.length} 人，完整清单见结果列表。`] : []),
       REVIEW_LINE].join("\n"),
     citations: [demo ? "演示派生聚合" : "真实截面聚合", "巡查清单标识不喂模型"],
-    missing: demo ? [] : ["呼吸机参数与VAP结构化记录未接入"],
-    intent: null, rows,
+    missing: [
+      ...(demo ? [] : ["呼吸机参数与VAP结构化记录未接入"]),
+      ...(rows.length > ROW_CAP
+        ? [`巡查清单共 ${rows.length} 人，仅返回风险排序前 ${ROW_CAP} 人`] : []),
+    ],
+    intent: null, rows: rows.slice(0, ROW_CAP),
     instruction: "整理成全科呼吸巡查摘要，只用聚合数字，不要列举患者姓名床号；",
     forbiddenStrings: unique(rows.flatMap((r) => [r.name ?? "", r.bed ?? ""])),
   };
@@ -2906,7 +3067,10 @@ export async function runAiFeature(
           })
         : null;
       throw new AiFeatureError(
-        "AI 未开通，真实模式不生成模板冒充 AI 结果", 503, "ai_unconfigured");
+        resolution?.state === "unconfigured"
+          ? `AI 未开通：${resolution.detail}；真实模式不生成模板冒充 AI 结果`
+          : "AI 未开通（大模型未启用；旧 Agent 仅支持问答路径），真实模式不生成模板冒充 AI 结果",
+        503, "ai_unconfigured");
     }
     const resolution = deps.llm === undefined
       ? resolveLlmConfig({
@@ -2918,7 +3082,10 @@ export async function runAiFeature(
           AI_ALLOW_EXTERNAL_ENDPOINT: process.env.AI_ALLOW_EXTERNAL_ENDPOINT,
         })
       : null;
-    return templateResult(null);
+    return templateResult(
+      resolution?.state === "unconfigured"
+        ? `AI 未开通：${resolution.detail}，演示模式使用模板生成`
+        : "AI 未开通，演示模式使用模板生成（非真实模型）");
   }
 
   try {

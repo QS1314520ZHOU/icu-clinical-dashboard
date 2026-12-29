@@ -66,6 +66,9 @@ export interface QualityGroupRow {
   completed: number | null;
   pendingReview: number | null;
   note: string | null;
+  /** 分组完成率（适配层按严格口径算；抑制/分母0为 null，前端禁止重算） */
+  rate?: number | null;
+  rateSuppressed?: boolean;
 }
 
 export interface QualitySummary {
@@ -142,9 +145,13 @@ export function qualityConfigured(): boolean {
   // 不再依赖 quality Python；QUALITY_API_BASE_URL 仅旧部署兼容可选。
   // 仅 sepsis-java 后端有 Java 内算接口；clinical/patient-card 后端
   // 无此接口，不能因配了临床地址就声称质控已配置。
-  return Boolean(process.env.QUALITY_API_BASE_URL?.trim()
-    || (clinicalApiKind() === "sepsis-java"
-      && process.env.CLINICAL_API_BASE_URL?.trim()));
+  if (process.env.QUALITY_API_BASE_URL?.trim()) return true;
+  try {
+    return clinicalApiKind() === "sepsis-java"
+      && Boolean(process.env.CLINICAL_API_BASE_URL?.trim());
+  } catch {
+    return false; // CLINICAL_API_KIND 非法：状态接口不抛错，自检另行报错
+  }
 }
 
 export class QualityUnavailableError extends Error {
@@ -176,29 +183,45 @@ function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-/** 在嵌套对象中按候选键名查找数值（容忍规则源字段命名差异，不推算） */
+const SKIP_DEEP_KEYS = new Set([
+  "patients", "cases", "groups", "medicalGroups", "byGroup", "trend",
+  "bundleItems", "windows", "rows", "items", "details",
+]);
+/**
+ * 按候选键名查找数值：只查根与一层嵌套汇总对象，禁止深搜患者/
+ * 分组/趋势子对象（防把子行 denominator 冒充汇总分母）。
+ */
 function pickNum(root: unknown, keys: string[], depth = 0): number | null {
   const record = asRecord(root);
-  if (!record || depth > 3) return null;
+  if (!record || depth > 1) return null;
   for (const key of keys) {
     const value = num(record[key]);
     if (value !== null) return value;
   }
-  for (const value of Object.values(record)) {
+  if (depth === 1) return null;
+  for (const [key, value] of Object.entries(record)) {
+    if (SKIP_DEEP_KEYS.has(key) || Array.isArray(value)) continue;
     const found = pickNum(value, keys, depth + 1);
     if (found !== null) return found;
   }
   return null;
 }
+/** 计数校验：非负整数才认，否则 null（抑制/未知，不展示非法计数） */
+function count(value: unknown): number | null {
+  const v = num(value);
+  return v !== null && Number.isInteger(v) && v >= 0 ? v : null;
+}
 
 function pickStr(root: unknown, keys: string[], depth = 0): string | null {
   const record = asRecord(root);
-  if (!record || depth > 3) return null;
+  if (!record || depth > 1) return null;
   for (const key of keys) {
     const value = str(record[key]);
     if (value) return value;
   }
-  for (const value of Object.values(record)) {
+  if (depth === 1) return null;
+  for (const [key, value] of Object.entries(record)) {
+    if (SKIP_DEEP_KEYS.has(key) || Array.isArray(value)) continue;
     const found = pickStr(value, keys, depth + 1);
     if (found) return found;
   }
@@ -207,11 +230,13 @@ function pickStr(root: unknown, keys: string[], depth = 0): string | null {
 
 function pickBool(root: unknown, keys: string[], depth = 0): boolean | null {
   const record = asRecord(root);
-  if (!record || depth > 3) return null;
+  if (!record || depth > 1) return null;
   for (const key of keys) {
     if (typeof record[key] === "boolean") return record[key] as boolean;
   }
-  for (const value of Object.values(record)) {
+  if (depth === 1) return null;
+  for (const [key, value] of Object.entries(record)) {
+    if (SKIP_DEEP_KEYS.has(key) || Array.isArray(value)) continue;
     const found = pickBool(value, keys, depth + 1);
     if (found !== null) return found;
   }
@@ -274,6 +299,7 @@ export function mapQualitySummary(args: {
   const formalCompleted = diag(["formalCompleted", "formal_completed"]);
   const formalIncomplete = diag(["formalIncomplete", "formal_incomplete"]);
   const rawDenominator = diag(["rawDenominator", "raw_denominator", "raw_den"]);
+  const unknownCompletionRaw = diag(["unknownCompletion", "unknown_completion"]);
   const hasPassthrough = denominatorComplete !== null
     || strictDenominator !== null || formalCompleted !== null;
 
@@ -364,8 +390,10 @@ export function mapQualitySummary(args: {
         ?? (finish === true ? "Bundle 已完成（规则源 finish）"
           : finish === false ? "Bundle 未完成（规则源 finish）"
             : "规则源未返回 Bundle 明细"),
-      completedItems: pickNum(row, ["completedItems", "metCount", "completed"]),
-      totalItems: pickNum(row, ["totalItems", "itemCount", "total"]),
+      completedItems: count(row.completedItems) ?? count(row.metCount)
+        ?? count(v3.completedItems),
+      totalItems: count(row.totalItems) ?? count(row.itemCount)
+        ?? count(v3.totalItems),
       issue: str(row.issue) ?? str(row.problem) ?? str(row.reason),
     };
   });
@@ -390,6 +418,7 @@ export function mapQualitySummary(args: {
     completedIncludesPending: mode === "active" ? true
       : mode === "shadow" ? false : null,
     pendingCompleted,
+    unknownCompletion: unknownCompletionRaw,
   });
   // 新透传严格口径解析：只展示上游分项，不二次计算临床判定；
   // 仅做自洽性校验（完成+未完成=严格分母），不一致抑制比率。
@@ -397,6 +426,7 @@ export function mapQualitySummary(args: {
     denominator: number | null; completed: number | null;
     incomplete: number | null; pendingReview: number | null;
     notEvaluable: number | null; missingData: number | null;
+    unknownCompletion: number | null;
     rate: number | null; rateSuppressed: boolean; rateNote: string;
     basis: string;
   }
@@ -423,6 +453,7 @@ export function mapQualitySummary(args: {
       strict = {
         denominator: null, completed: null, incomplete: null,
         pendingReview, notEvaluable, missingData,
+        unknownCompletion: count(unknownCompletionRaw),
         rate: null, rateSuppressed: true,
         rateNote: "完成率暂不展示：规则源严格口径分项不全（denominatorComplete≠true）",
         basis,
@@ -435,17 +466,20 @@ export function mapQualitySummary(args: {
       strict = {
         denominator: null, completed: null, incomplete: null,
         pendingReview, notEvaluable, missingData,
+        unknownCompletion: count(unknownCompletionRaw),
         rate: null, rateSuppressed: true,
         rateNote: "完成率暂不展示：透传分项缺失/非法，与 denominatorComplete 不一致",
         basis,
       };
-    } else if (formalCompleted! + formalIncomplete! !== strictDenominator) {
+    } else if (formalCompleted! + formalIncomplete!
+      + (count(unknownCompletionRaw) ?? 0) !== strictDenominator) {
       missingFields.push(
         "透传分项不一致：formalCompleted+formalIncomplete≠strictDenominator，抑制完成率",
       );
       strict = {
         denominator: strictDenominator, completed: formalCompleted,
         incomplete: formalIncomplete, pendingReview, notEvaluable, missingData,
+        unknownCompletion: count(unknownCompletionRaw),
         rate: null, rateSuppressed: true,
         rateNote: "完成率暂不展示：透传分项计数不一致，待规则源核对",
         basis,
@@ -454,6 +488,7 @@ export function mapQualitySummary(args: {
       strict = {
         denominator: 0, completed: formalCompleted,
         incomplete: formalIncomplete, pendingReview, notEvaluable, missingData,
+        unknownCompletion: count(unknownCompletionRaw),
         rate: null, rateSuppressed: false,
         rateNote: "正式分母为 0，完成率不可评估（不等于质量达标）",
         basis,
@@ -462,6 +497,7 @@ export function mapQualitySummary(args: {
       strict = {
         denominator: strictDenominator, completed: formalCompleted,
         incomplete: formalIncomplete, pendingReview, notEvaluable, missingData,
+        unknownCompletion: count(unknownCompletionRaw),
         rate: Math.round((formalCompleted! / strictDenominator!) * 1000) / 10,
         rateSuppressed: false,
         rateNote: "严格口径：pending_review 不进正式分母、单独统计（规则源透传分项）",
@@ -490,8 +526,8 @@ export function mapQualitySummary(args: {
     .filter((row) => str(row.label) ?? str(row.name) ?? str(row.code))
     .map((row) => ({
       label: str(row.label) ?? str(row.name) ?? str(row.code) ?? "未命名指标",
-      completed: pickNum(row, ["completed", "numerator", "metCount"]),
-      applicable: pickNum(row, ["applicable", "denominator", "total"]),
+      completed: count(row.completed) ?? count(row.numerator) ?? count(row.metCount),
+      applicable: count(row.applicable) ?? count(row.denominator) ?? count(row.total),
       note: str(row.note),
     }));
   if (!bundleItems.length) missingFields.push("Bundle 分项指标（规则源未返回）");
@@ -504,8 +540,8 @@ export function mapQualitySummary(args: {
     label: str(row.label) ?? str(row.period) ?? str(row.month) ?? str(row.date) ?? "未知周期",
     // 规则源趋势比率含 pending 口径，严格口径下抑制比率，只展示计数
     rate: null,
-    denominator: pickNum(row, ["denominator", "denom"]),
-    completed: pickNum(row, ["completed", "numerator"]),
+    denominator: count(row.denominator) ?? count(row.denom),
+    completed: count(row.completed) ?? count(row.numerator),
   }));
   if (!trend.length && trendRoot
     && Array.isArray(trendRoot.months) && Array.isArray(trendRoot.values)) {
@@ -519,25 +555,34 @@ export function mapQualitySummary(args: {
 
   const groupRows = pickArray(detailRoot, ["groups", "medicalGroups", "byGroup"]);
   const groups: QualityGroupRow[] = groupRows.map((row) => {
-    const gPending = pickNum(row, ["pendingReview", "pending_review"]);
-    const gDen = pickNum(row, ["denominator", "denom"]);
-    const gConfirmed = pickNum(row, ["confirmed", "confirmedCount"]);
+    const gPending = count(row.pendingReview) ?? count(row.pending_review);
+    const gDen = count(row.denominator) ?? count(row.denom);
+    const gConfirmed = count(row.confirmed) ?? count(row.confirmedCount);
+    const groupLabel = cleanGroupLabel(row.group)
+      ?? cleanGroupLabel(row.medicalGroup) ?? cleanGroupLabel(row.name);
     const gRec = reconcileIcu05Aggregate({
       sourceDenominator: gDen,
-      completed: pickNum(row, ["completed", "numerator"]),
+      completed: count(row.completed) ?? count(row.numerator),
       pendingReview: gPending,
       confirmed: gConfirmed,
-      denominatorIncludesPending: mode === "active" ? true
+      // 与汇总同条件：active 且无人工排除才可区隔；完成数口径未知时抑制
+      denominatorIncludesPending: mode === "active" && excludedDen === 0 ? true
         : mode === "shadow" ? false : null,
-      completedIncludesPending: null,
+      completedIncludesPending: mode === "active" ? true
+        : mode === "shadow" ? false : null,
+      pendingCompleted: count(row.pendingCompleted)
+        ?? count(row.pending_completed),
     });
     return {
-      group: cleanGroupLabel(row.group) ?? cleanGroupLabel(row.medicalGroup)
-        ?? cleanGroupLabel(row.name) ?? "医疗组未知",
+      group: groupLabel ?? "医疗组未知",
       denominator: gRec.denominator,
       completed: gRec.completed,
       pendingReview: gPending,
-      note: str(row.note) ?? gRec.basis,
+      rate: groupLabel ? gRec.rate : null,
+      rateSuppressed: !groupLabel || gRec.rateSuppressed,
+      note: str(row.note)
+        ?? (groupLabel ? gRec.basis
+          : "医疗组未知/脏值聚合，不展示分组完成率"),
     };
   });
   if (!groups.length) missingFields.push("医疗组对比（规则源未返回）");
@@ -590,7 +635,7 @@ export function mapQualitySummary(args: {
     pendingReview: strict ? strict.pendingReview : reconciled.pendingReview,
     notEvaluable: strict ? strict.notEvaluable : reconciled.notEvaluable,
     missingData: strict ? strict.missingData : reconciled.missingData,
-    unknownCompletion: strict ? null : reconciled.unknownCompletion,
+    unknownCompletion: strict ? strict.unknownCompletion : reconciled.unknownCompletion,
     sourceDenominator,
     sourceCompleted: strict ? strict.completed : sourceCompleted,
     candidateMode,
@@ -657,16 +702,24 @@ export class QualityAdapter {
             ...(this.options.token
               ? { Authorization: `Bearer ${this.options.token}` } : {}),
           },
+          redirect: "error",
           signal: controller.signal,
         },
       );
       if (!response.ok) {
         throw new QualityUnavailableError(
-          `质控规则源 ${path} 返回 ${response.status}，不回退演示数据`,
+          `质控规则源接口返回 ${response.status}，不回退演示数据`,
           response.status === 401 || response.status === 403 ? 502 : 503,
         );
       }
-      return await response.json();
+      if (typeof response.text === "function") {
+        const text = await response.text();
+        if (text.length > 16_000_000) {
+          throw new QualityUnavailableError("质控规则源响应过大，已拒绝");
+        }
+        return JSON.parse(text) as unknown;
+      }
+      return await response.json() as unknown;
     } catch (error) {
       if (error instanceof QualityUnavailableError) throw error;
       const timedOut = error instanceof Error && error.name === "AbortError";
@@ -685,21 +738,25 @@ export class QualityAdapter {
     const period = this.options.period
       ?? process.env.QUALITY_PERIOD?.trim()
       ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    if (!/^\d{4}-\d{2}$/.test(period)) {
-      throw new QualityUnavailableError("QUALITY_PERIOD 须为 YYYY-MM 格式");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+      throw new QualityUnavailableError("QUALITY_PERIOD 须为 YYYY-MM 格式（月份 01–12）");
     }
     const icuUnit = this.options.icuUnit
       ?? process.env.QUALITY_ICU_UNIT?.trim() ?? "all";
     const code = this.options.indicatorCode ?? "ICU-05-1h";
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(icuUnit)
+      || !/^[A-Za-z0-9_-]{1,64}$/.test(code)) {
+      throw new QualityUnavailableError("质控单元/指标编码格式非法");
+    }
     const year = period.slice(0, 4);
     const q = (params: Record<string, string>) =>
       `?${new URLSearchParams(params).toString()}`;
     const [indicators, detail, trend] = await Promise.all([
       this.request(`/api/indicators/list${q({ period, icu_unit: icuUnit })}`),
-      this.request(`/api/indicators/${code}/detail${q({
+      this.request(`/api/indicators/${encodeURIComponent(code)}/detail${q({
         period, part: "denominator", icu_unit: icuUnit, limit: "1000",
       })}`),
-      this.request(`/api/indicators/${code}/trend${q({ year, icu_unit: icuUnit })}`),
+      this.request(`/api/indicators/${encodeURIComponent(code)}/trend${q({ year, icu_unit: icuUnit })}`),
     ]);
     const summary = mapQualitySummary({ indicators, detail, trend });
     if (summary.periodLabel === "统计周期未返回") summary.periodLabel = period;
@@ -716,16 +773,18 @@ export class QualityAdapter {
 export function mapJavaIcu05Summary(body: unknown): QualitySummary {
   const root = asRecord(body);
   const data = asRecord(root?.data) ?? root ?? {};
-  const denominator = num(data.strictDenominator) ?? num(data.denominator);
-  const completed = num(data.formalCompleted);
-  const incomplete = num(data.formalIncomplete);
-  const unknownCompletion = num(data.unknownCompletion);
+  // 严格分母只认 strictDenominator，禁止回退通用 denominator 冒充
+  const denominator = count(data.strictDenominator);
+  const completed = count(data.formalCompleted);
+  const incomplete = count(data.formalIncomplete);
+  const unknownCompletion = count(data.unknownCompletion);
   const denominatorComplete = typeof data.denominatorComplete === "boolean"
     ? data.denominatorComplete : null;
   const coherent = denominator !== null && completed !== null
     && incomplete !== null && unknownCompletion !== null
     && completed + incomplete + unknownCompletion === denominator;
-  const days = num(data.days);
+  const daysRaw = count(data.days);
+  const days = daysRaw !== null && daysRaw >= 1 && daysRaw <= 31 ? daysRaw : null;
   let rate: number | null = null;
   let rateStatus: QualitySummary["rateStatus"] = "incomplete_breakdown";
   let rateNote = "Java 后端分项不全或来源不完整，完成率抑制展示；待复核不进分母。";
@@ -762,12 +821,16 @@ export function mapJavaIcu05Summary(body: unknown): QualitySummary {
           ? `未达标：${(c.failReasons as unknown[]).join("、")}` : null,
     };
   });
-  const bundleItems: QualityBundleItem[] = pickArray(data, ["windows"]).map((w) => ({
-    label: `${str(w.key) ?? "窗口"} 窗口达标`,
-    completed: num(w.met),
-    applicable: (num(w.met) ?? 0) + (num(w.notMet) ?? 0) || null,
-    note: `未知 ${num(w.unknown) ?? "—"}、进行中 ${num(w.inProgress) ?? "—"} 单列`,
-  }));
+  const bundleItems: QualityBundleItem[] = pickArray(data, ["windows"]).map((w) => {
+    const met = count(w.met);
+    const notMet = count(w.notMet);
+    return {
+      label: `${str(w.key) ?? "窗口"} 窗口达标`,
+      completed: met,
+      applicable: met !== null && notMet !== null ? met + notMet : null,
+      note: `未知 ${count(w.unknown) ?? "—"}、进行中 ${count(w.inProgress) ?? "—"} 单列`,
+    };
+  });
   return {
     source: "sepsis-java",
     ruleVersion: str(data.ruleVersion),
@@ -775,17 +838,17 @@ export function mapJavaIcu05Summary(body: unknown): QualitySummary {
     denominator,
     completed,
     incomplete,
-    pendingReview: num(data.pendingReview) ?? num(data.suspected),
-    notEvaluable: num(data.notEvaluable),
-    missingData: num(data.dataMissing) ?? num(data.unavailable),
+    pendingReview: count(data.pendingReview) ?? count(data.suspected),
+    notEvaluable: count(data.notEvaluable),
+    missingData: count(data.dataMissing) ?? count(data.unavailable),
     unknownCompletion,
-    sourceDenominator: num(data.rawDenominator) ?? num(data.screened),
+    sourceDenominator: count(data.rawDenominator) ?? count(data.screened),
     sourceCompleted: completed,
     candidateMode: null,
-    rawDenominator: num(data.rawDenominator) ?? num(data.screened),
+    rawDenominator: count(data.rawDenominator) ?? count(data.screened),
     denominatorComplete,
     denominatorBasis: "Java 后端严格口径：确认纳入进分母，待复核单独统计不进分母",
-    excluded: num(data.excluded),
+    excluded: count(data.excluded),
     rate,
     rateSuppressed: rate === null,
     rateNote,
@@ -798,7 +861,11 @@ export function mapJavaIcu05Summary(body: unknown): QualitySummary {
     groups: [],
     issues: patients.filter((x) => x.issue)
       .map((x) => `${x.bed ?? "床位未知"} ${x.name ?? "姓名未知"}：${x.issue}`),
-    missingFields: ["月度趋势（Java 后端未提供，不编造）", "医疗组分组（未返回）"],
+    missingFields: [
+      "月度趋势（Java 后端未提供，不编造）", "医疗组分组（未返回）",
+      ...(denominator === null
+        ? ["严格分母（Java 未返回 strictDenominator，不回退通用分母）"] : []),
+    ],
     bundleReview: null,
   };
 }
@@ -830,6 +897,7 @@ export class JavaQualityAdapter {
             ...(this.options.token
               ? { Authorization: `Bearer ${this.options.token}` } : {}),
           },
+          redirect: "error",
           signal: controller.signal,
         },
       );
@@ -838,6 +906,13 @@ export class JavaQualityAdapter {
           `Java 后端 ICU-05 汇总返回 ${response.status}，不回退演示数据`,
           response.status === 401 || response.status === 403 ? 502 : 503,
         );
+      }
+      if (typeof response.text === "function") {
+        const text = await response.text();
+        if (text.length > 16_000_000) {
+          throw new QualityUnavailableError("Java 后端 ICU-05 响应过大，已拒绝");
+        }
+        return mapJavaIcu05Summary(JSON.parse(text) as unknown);
       }
       return mapJavaIcu05Summary(await response.json());
     } catch (error) {
@@ -854,7 +929,10 @@ export function getQualityAdapter(period?: string): QualityAdapter | JavaQuality
   if (!base) {
     // 单服务：质控走 Java 临床后端同址内算，不再依赖 quality Python
     const clinical = process.env.CLINICAL_API_BASE_URL?.trim();
-    if (!clinical || clinicalApiKind() !== "sepsis-java") return null;
+    if (!clinical) return null;
+    try {
+      if (clinicalApiKind() !== "sepsis-java") return null;
+    } catch { return null; }
     return new JavaQualityAdapter({
       baseUrl: clinical,
       token: process.env.CLINICAL_API_TOKEN?.trim() || null,
@@ -911,7 +989,7 @@ const BUNDLE_DEFS: { label: string; check: (p: DemoQualityPatientInput) => boole
     label: "血管活性药（MAP<65 时）",
     check: (p) => (p.map !== null && p.map < 65
       ? p.interventions.some((i) => [
-        "norepinephrine", "epinephrine", "dopamine", "dobutamine",
+        "norepinephrine", "epinephrine", "dopamine",
       ].includes(i.type))
       : null), // 不适用
   },
@@ -997,15 +1075,20 @@ export function buildDemoQuality(
     groupMap.set(group, row);
   });
 
-  // DEMO 趋势：以当前演示完成率为终点确定性回推 6 个周期，明确模拟
-  const currentRate = denominator > 0 ? Math.round((completed / denominator) * 100) : null;
+  // DEMO 趋势：以当前演示完成数为终点确定性回推 6 个周期，明确模拟；
+  // 完成率一位小数且与完成/分母计数自洽（先定计数再算率）
+  const currentRate = denominator > 0
+    ? Math.round((completed / denominator) * 1000) / 10 : null;
   const trend: QualityTrendPoint[] = currentRate === null ? [] : [0, 1, 2, 3, 4, 5].map((i) => {
-    const rate = Math.max(0, Math.min(100, currentRate - (5 - i) * 4 + (i % 2) * 3));
+    const targetRate = Math.max(0, Math.min(100, currentRate - (5 - i) * 4 + (i % 2) * 3));
+    const trendCompleted = i === 5 ? completed
+      : Math.round((targetRate / 100) * denominator);
     return {
       label: `演示周期 ${i + 1}`,
-      rate,
+      rate: denominator > 0
+        ? Math.round((trendCompleted / denominator) * 1000) / 10 : null,
       denominator,
-      completed: Math.round((rate / 100) * denominator),
+      completed: trendCompleted,
     };
   });
 
@@ -1040,7 +1123,12 @@ export function buildDemoQuality(
     patients,
     bundleItems,
     trend,
-    groups: [...groupMap.values()],
+    groups: [...groupMap.values()].map((g) => ({
+      ...g,
+      rate: g.group !== "医疗组未知" && g.denominator
+        ? Math.round(((g.completed ?? 0) / g.denominator) * 1000) / 10 : null,
+      rateSuppressed: g.group === "医疗组未知" || !g.denominator,
+    })),
     issues: patients.filter((p) => p.issue)
       .map((p) => `${p.bed} ${p.name}：${p.issue}`),
     missingFields: [],

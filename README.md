@@ -40,11 +40,12 @@ DATA_MODE=demo npm run db:seed-demo -- --confirm-demo  # 显式写演示种子�
 
 | 环境变量 | 说明 |
 | --- | --- |
-| `DATA_MODE=demo`（默认） | 模拟种子，界面标注「演示数据」 |
+| `DATA_MODE=demo`（须显式声明；未设置默认 demo 并警告） | 模拟种子，界面标注「演示数据」；单包另需 `DEMO_MODE`/`CLINICAL_SOURCE_MODE` 与之同切一致 |
 | `DATA_MODE=real` | 只走真实后端适配器；未配置/连接失败明确报错，**禁止回退演示数据** |
 | `CLINICAL_API_BASE_URL` | 真实模式必填，Java 后端地址；单包部署填本机地址 |
-| `CLINICAL_API_TOKEN` | 可选，Bearer 鉴权头 |
-| `CLINICAL_DEPT_CODE` | 科室编码（patient-card 兼容模式必填） |
+| `CLINICAL_API_TOKEN` | real+sepsis-java 必填，Bearer 鉴权头（Java 全接口需认证） |
+| `CLINICAL_DEPT_CODE` | 本部署科室编码（宿主授权比对基准，非前端可选范围），real 必填 |
+| `PORT` / `HOSTNAME` | dashboard 端口/监听地址，默认 3000 / 0.0.0.0 |
 | `CLINICAL_API_KIND=sepsis-java` | 单包部署显式设此值：icu-sepsis-intelligence Java 后端 `/api/v1` 同源；`patient-card`/`clinical` 仅显式配置时兼容 |
 | `QUALITY_DAYS` | 可选，ICU-05 汇总天数（Java 内算 `icu05-summary?days=`，同址同令牌），默认 7；旧 `QUALITY_API_*` 不再需要 |
 | `CLINICAL_API_TIMEOUT_MS` | 后端请求超时，默认 8000 |
@@ -71,8 +72,12 @@ DATA_MODE=demo npm run db:seed-demo -- --confirm-demo  # 显式写演示种子�
 
 API：`/api/patients?asOf&page&size`、`/api/patients/[id]?asOf`、
 `.../observations?code&from&to&fromTime&toTime&granularity=hour|2h|6h`、
-`.../scores?asOf`、`/api/alerts?asOf&page&size`、`PATCH /api/alerts/[id]`、
-`/api/replay`、`/api/datasource`、`/api/agent`、`/api/ai/features`
+`.../scores?asOf`、`/api/alerts?asOf&page&size&alertId&patientId`、
+`GET/PATCH /api/alerts/[id]`（处置人只认宿主上下文，状态机防重开）、
+`/api/quality`、`/api/department`、`/api/data-quality`、`/api/risk`、
+`/api/timeline`、`/api/replay`、`/api/realtime/stream`、
+`/api/host/session`、`/api/host/permission`、
+`/api/health`、`/api/datasource`、`/api/agent`、`/api/ai/features`
 （AI 嵌入工作流：病情摘要/交班/查房/预警解释/检验解读/自然语言查询及营养呼吸核查，
 草稿待人工审核，数字以系统事实为准、校验失败回退模板）。真实模式全科快照用统一
 绝对时间 `asOf` 截面（未传用当前时刻），演示回放保留相对小时。
@@ -121,7 +126,10 @@ tests/          评分边界、临床回归、适配器契约测试
 
 ## 已知限制
 
-- 未接真实医院接口，未做真实联调；真实模式只有适配器与契约测试。
+- 未接真实医院接口，未做真实联调；真实模式只有适配器与契约测试，
+  影子对账签字前不得正式启用 `DATA_MODE=real`（见 DEPLOYMENT）。
+- AI 未开通是合法状态：真实模式 AI 功能明确报错不生成模板冒充；
+  旧 Agent 路径仅支持问答，AI 功能草稿须 `AI_*` 大模型。
 - MongoDB 已接入代码与契约测试，但尚无真实 Mongo 实例做连通验证；
   未配置时演示预警落盘本地文件。
 - 趋势图为自定义 SVG，未做缩放/十字线。

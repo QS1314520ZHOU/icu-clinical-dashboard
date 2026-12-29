@@ -61,6 +61,59 @@ export interface NutritionInput {
   glucose: number | null;
 }
 
+/** 再喂养电解质低限（全站统一）：磷 <0.8 偏低、<0.65 高危（ESPEN）；
+ * 钾 <3.5、镁 <0.7 偏低。nutritionChecks/磷趋势/风险分层共用，
+ * 禁止各处自定阈值互相矛盾。 */
+export const ELECTROLYTE_LOW = {
+  phosphate: 0.8, phosphateSevere: 0.65, potassium: 3.5, magnesium: 0.7,
+} as const;
+
+/** 启动前电解质是否偏低：任一低于低限=true；全测且均不低=false；
+ * 有缺失且已测不低=null（未知，不默认正常） */
+export function electrolytesLowFlag(
+  phosphate: number | null, potassium: number | null, magnesium: number | null,
+): boolean | null {
+  const pairs: [number | null, number][] = [
+    [phosphate, ELECTROLYTE_LOW.phosphate],
+    [potassium, ELECTROLYTE_LOW.potassium],
+    [magnesium, ELECTROLYTE_LOW.magnesium],
+  ];
+  if (pairs.some(([v, low]) => pos(v) && v < low)) return true;
+  if (pairs.some(([v]) => !pos(v))) return null;
+  return false;
+}
+
+export interface NutritionAttainmentRates {
+  kcalRate: number | null;
+  proteinRate: number | null;
+  kcalTarget: number | null;
+  proteinTarget: number | null;
+}
+
+/**
+ * 结构化达标率（未舍入 %）：AI/巡查/质控直接取数，
+ * 禁止从核查文案正则反解析（文案改动即错、截断小数）。
+ */
+export function nutritionAttainmentRates(n: NutritionInput): NutritionAttainmentRates {
+  const days = nonNeg(n.icuHours) ? Math.max(1, Math.ceil(n.icuHours / 24)) : null;
+  const t = nutritionTargets(days);
+  const rateOf = (delivered: number | null,
+    perKg: readonly [number, number] | undefined, kg: number | null) => {
+    if (!t || !perKg || !pos(kg) || !nonNeg(delivered)) {
+      return { rate: null, target: null };
+    }
+    const target = ((perKg[0] + perKg[1]) / 2) * kg;
+    return { rate: (delivered / target) * 100, target };
+  };
+  const kcal = rateOf(n.deliveredKcal24, t?.kcal, n.dosingKg ?? n.weightKg);
+  const protein = rateOf(n.deliveredProtein24, t?.protein,
+    n.proteinKg ?? n.dosingKg ?? n.weightKg);
+  return {
+    kcalRate: kcal.rate, proteinRate: protein.rate,
+    kcalTarget: kcal.target, proteinTarget: protein.target,
+  };
+}
+
 export function nutritionChecks(n: NutritionInput): RuleCheck[] {
   const checks: RuleCheck[] = [];
   const days = nonNeg(n.icuHours) ? Math.max(1, Math.ceil(n.icuHours / 24)) : null;
@@ -131,17 +184,22 @@ export function nutritionChecks(n: NutritionInput): RuleCheck[] {
   } else {
     checks.push({
       label: "喂养耐受", level: n.feedingInterrupted ? "danger" : "warn",
-      detail: `不耐受信号：${n.intolerance.join("、")}${n.feedingInterrupted ? "，且喂养已中断，需复核途径与速率" : "，喂养未中断，继续观察"}`,
+      detail: `不耐受信号：${n.intolerance.join("、")}${n.feedingInterrupted === true ? "，且喂养已中断，需复核途径与速率" : n.feedingInterrupted === false ? "，喂养未中断，继续观察" : "，喂养是否中断未知，待核实"}`,
     });
   }
   // 再喂养：电解质缺失 = 未知，不判平稳
   const lows: string[] = [];
-  if (pos(n.phosphate) && n.phosphate < 0.8) lows.push(`磷 ${n.phosphate} mmol/L`);
-  if (pos(n.potassium) && n.potassium < 3.5) lows.push(`钾 ${n.potassium} mmol/L`);
-  if (pos(n.magnesium) && n.magnesium < 0.7) lows.push(`镁 ${n.magnesium} mmol/L`);
+  if (pos(n.phosphate) && n.phosphate < ELECTROLYTE_LOW.phosphate) lows.push(`磷 ${n.phosphate} mmol/L`);
+  if (pos(n.potassium) && n.potassium < ELECTROLYTE_LOW.potassium) lows.push(`钾 ${n.potassium} mmol/L`);
+  if (pos(n.magnesium) && n.magnesium < ELECTROLYTE_LOW.magnesium) lows.push(`镁 ${n.magnesium} mmol/L`);
+  const severePhosphate = pos(n.phosphate)
+    && n.phosphate < ELECTROLYTE_LOW.phosphateSevere;
   const missingLy = [n.phosphate, n.potassium, n.magnesium].filter((v) => !pos(v)).length;
   checks.push(lows.length
-    ? { label: "再喂养风险", level: "danger", detail: `电解质偏低：${lows.join("、")}，核查补充与喂养递增速率` }
+    ? {
+        label: "再喂养风险", level: severePhosphate ? "danger" : "warn",
+        detail: `电解质偏低：${lows.join("、")}${severePhosphate ? "（磷低于 0.65 高危界值）" : ""}，核查补充与喂养递增速率`,
+      }
     : missingLy > 0
       ? { label: "再喂养风险", level: "unknown", detail: "磷/钾/镁不全，无法判定再喂养风险（不默认平稳）" }
       : { label: "再喂养风险", level: "ok", detail: "磷/钾/镁均在低限以上" });
@@ -199,6 +257,8 @@ export interface RespiratoryInput {
   map: number | null;
   rass: number | null;
   onVasopressor: boolean | null;
+  /** 去甲肾上腺素剂量 µg/kg/min（单位已确认时才填）；低剂量 SBT 口径用 */
+  vasopressorDoseUgKgMin?: number | null;
 }
 
 export type SbtStatus = "可进入初筛" | "暂不适合" | "待核实" | "未通气" | "未知";
@@ -223,13 +283,29 @@ export function sbtScreen(r: RespiratoryInput): { status: SbtStatus; checks: Rul
   gate("PEEP", r.peep, (r.peep ?? 999) <= 8, `PEEP ${r.peep} cmH₂O（门槛 ≤8）`, true, nonNeg(r.peep));
   gate("氧合指数", r.pfRatio, (r.pfRatio ?? 0) >= 150, `氧合指数 ${fmtNum(r.pfRatio ?? 0)} mmHg（门槛 ≥150）`, false, pos(r.pfRatio));
   gate("RASS", r.rass, r.rass !== null && r.rass >= -2 && r.rass <= 1, `RASS ${r.rass}（门槛 −2~+1）`, false,
-    fin(r.rass) && r.rass >= -5 && r.rass <= 4);
-  if (r.onVasopressor === null) {
+    fin(r.rass) && Number.isInteger(r.rass) && r.rass >= -5 && r.rass <= 4);
+  // 血管药口径：SBT 要求循环稳定——未用或低剂量去甲肾（≤0.1
+  // µg/kg/min 且单位已确认）可进入初筛；剂量未知按暂不适合不放行，
+  // 与肠内启动低剂量滋养口径（≤0.3）区分并明示。
+  const dose = r.vasopressorDoseUgKgMin;
+  if (r.onVasopressor === null && !nonNeg(dose)) {
     unverified = true;
     checks.push({ label: "循环", level: "unknown", detail: "血管活性药使用未核实" });
+  } else if (nonNeg(dose)) {
+    const lowDose = dose <= 0.1;
+    if (!lowDose) fail = true;
+    checks.push({
+      label: "循环", level: lowDose ? "ok" : "warn",
+      detail: lowDose
+        ? `去甲肾上腺素低剂量 ${dose} µg/kg/min（≤0.1），循环相对稳定`
+        : `去甲肾上腺素 ${dose} µg/kg/min（>0.1），循环未稳定暂不初筛`,
+    });
+  } else if (r.onVasopressor) {
+    // 在用但剂量/单位未知：按暂不适合（不放行），核实低剂量后重评
+    fail = true;
+    checks.push({ label: "循环", level: "warn", detail: "升压药使用中但剂量/单位未核实，暂不初筛（核实去甲肾≤0.1 µg/kg/min 后可重评）" });
   } else {
-    if (r.onVasopressor) fail = true;
-    checks.push({ label: "循环", level: r.onVasopressor ? "warn" : "ok", detail: r.onVasopressor ? "血管活性药使用中" : "未使用血管活性药" });
+    checks.push({ label: "循环", level: "ok", detail: "未使用血管活性药" });
   }
   return { status: fail ? "暂不适合" : unverified ? "待核实" : "可进入初筛", checks };
 }
@@ -275,11 +351,15 @@ export interface NrsResult {
 export function nrs2002(raw: NrsInput): NrsResult {
   // 异常值按缺失处理：BMI/年龄非正、下降/摄入为负、严重程度超出 0–3
   const n: NrsInput = {
-    age: nonNeg(raw.age) ? raw.age : null,
-    bmi: pos(raw.bmi) ? raw.bmi : null,
-    weightLossPct3m: nonNeg(raw.weightLossPct3m) ? raw.weightLossPct3m : null,
-    intakePctNormal: nonNeg(raw.intakePctNormal) ? raw.intakePctNormal : null,
-    diseaseSeverity: fin(raw.diseaseSeverity) && raw.diseaseSeverity >= 0 && raw.diseaseSeverity <= 3
+    age: fin(raw.age) && Number.isInteger(raw.age) && raw.age >= 0 && raw.age <= 130
+      ? raw.age : null,
+    bmi: pos(raw.bmi) && raw.bmi >= 10 && raw.bmi <= 80 ? raw.bmi : null,
+    weightLossPct3m: nonNeg(raw.weightLossPct3m) && raw.weightLossPct3m <= 100
+      ? raw.weightLossPct3m : null,
+    intakePctNormal: nonNeg(raw.intakePctNormal) && raw.intakePctNormal <= 200
+      ? raw.intakePctNormal : null,
+    diseaseSeverity: fin(raw.diseaseSeverity) && Number.isInteger(raw.diseaseSeverity)
+      && raw.diseaseSeverity >= 0 && raw.diseaseSeverity <= 3
       ? raw.diseaseSeverity : null,
   };
   const elements: RuleCheck[] = [];
@@ -299,11 +379,27 @@ export function nrs2002(raw: NrsInput): NrsResult {
       reasons.push(`近3月体重下降 ${n.weightLossPct3m}%`);
     }
     if (n.intakePctNormal !== null) {
-      const s = n.intakePctNormal <= 25 ? 3 : n.intakePctNormal <= 50 ? 2 : n.intakePctNormal <= 75 ? 1 : 0;
+      // NRS2002 原表：摄入 0–25% 计 3、25–60% 计 2、50–75% 计 1
+      // （50–60% 重叠区取高分 2，与原表「取最高」口径一致）
+      const s = n.intakePctNormal <= 25 ? 3 : n.intakePctNormal <= 60 ? 2 : n.intakePctNormal <= 75 ? 1 : 0;
       impairment = Math.max(impairment, s);
       reasons.push(`近1周摄入约正常需求 ${n.intakePctNormal}%`);
     }
-    elements.push({ label: "营养受损", level: impairment >= 2 ? "warn" : "ok", detail: `${reasons.join("；")}，受损评分 ${impairment} 分` });
+    const missingElements = [
+      n.bmi === null ? "BMI" : null,
+      n.weightLossPct3m === null ? "体重下降" : null,
+      n.intakePctNormal === null ? "摄入量" : null,
+    ].filter(Boolean);
+    const bmiBandNote = n.bmi !== null && n.bmi >= 18.5 && n.bmi <= 20.5
+      ? "；BMI 18.5–20.5 伴一般状况差应计 2 分，该要素未接入" : "";
+    elements.push({
+      label: "营养受损",
+      level: impairment >= 2 ? "warn" : missingElements.length && impairment < 3 ? "unknown" : "ok",
+      detail: `${reasons.join("；")}，受损评分${missingElements.length && impairment < 3 ? "至少" : ""} ${impairment} 分`
+        + `${missingElements.length ? `（${missingElements.join("/")}未接入，可能更高）` : ""}${bmiBandNote}`,
+    });
+    // 要素不全且未达满分：总分只能是下限，不给假分（待核实）
+    if (missingElements.length && impairment < 3) impairment = null;
   }
   if (n.diseaseSeverity === null) {
     elements.push({ label: "疾病严重程度", level: "unknown", detail: "疾病严重程度评分未接入（ICU 重症通常 2–3 分，须临床评定）" });
@@ -435,7 +531,9 @@ export function refeedingAssessment(
   const grade = dropPct > 30 ? "重度下降" as const
     : dropPct >= 20 ? "中度下降" as const
     : dropPct >= 10 ? "轻度下降" as const : null;
-  const level: CheckLevel = last < 0.65 || dropPct > 30 ? "danger" : grade ? "warn" : "ok";
+  const level: CheckLevel = last < ELECTROLYTE_LOW.phosphateSevere || dropPct > 30
+    ? "danger"
+    : grade || last < ELECTROLYTE_LOW.phosphate ? "warn" : "ok";
   return { baseline, baselineHour: pts[0].hour, last, lastHour: pts[pts.length - 1].hour,
     dropPct, grade, level };
 }
@@ -450,9 +548,9 @@ export function refeedingCheck(phosphateSeries: { hour: number; value: number }[
     return { label: "磷趋势", level: "danger",
       detail: `血磷 ${a.last} mmol/L，${change}${a.grade ? `（${a.grade}）` : "（低于 ESPEN 0.65 界值）"}，${basis}，核查再喂养综合征与补充` };
   }
-  if (a.grade) {
+  if (a.grade || a.last < ELECTROLYTE_LOW.phosphate) {
     return { label: "磷趋势", level: "warn",
-      detail: `血磷 ${a.last} mmol/L，${change}（${a.grade}），${basis}，复查电解质与递增速率` };
+      detail: `血磷 ${a.last} mmol/L${a.last < ELECTROLYTE_LOW.phosphate ? "（低于 0.8 低限）" : ""}，${change}${a.grade ? `（${a.grade}）` : ""}，${basis}，复查电解质与递增速率` };
   }
   return { label: "磷趋势", level: "ok", detail: `血磷 ${a.last} mmol/L，${change}，${basis}` };
 }
@@ -464,20 +562,34 @@ export interface VentPoint {
   ppeak?: number | null;
   pfRatio: number | null;
 }
+/**
+ * DEMO 通气参数统一派生（工作台/呼吸页/AI 共用同一公式，禁止各处
+ * 自定 Vt/PEEP 互相矛盾）：由氧合指数确定性派生，界面标演示。
+ */
+export function demoVentParams(pfRatio: number | null): {
+  peep: number; vtMl: number; driving: number;
+} {
+  const pf = pfRatio ?? 260;
+  const resp = Math.max(0, Math.min(1, (350 - pf) / 260));
+  return {
+    peep: Math.round(5 + resp * 8),
+    vtMl: Math.round(430 - resp * 70),
+    driving: Math.round(10 + resp * 7),
+  };
+}
+
 /** DEMO 通气参数序列：由氧合序列确定性派生；真实模式不调用（参数未接入）。 */
 export function demoVentSeries(
   patientId: string,
   series: { hour: number; fio2: number | null; pfRatio: number | null }[],
 ): VentPoint[] {
   return series.map((p, i) => {
-    const pf = p.pfRatio ?? 260;
-    const resp = Math.max(0, Math.min(1, (350 - pf) / 260));
-    const peep = Math.round(5 + resp * 8);
-    const driving = Math.round(10 + resp * 7 + hash(patientId + "dp" + i) * 2);
+    const base = demoVentParams(p.pfRatio);
+    const driving = base.driving + Math.round(hash(patientId + "dp" + i) * 2);
     return {
-      hour: p.hour, fio2: p.fio2, peep,
-      vtMl: Math.round(430 - resp * 70),
-      pplat: peep + driving, driving, pfRatio: p.pfRatio,
+      hour: p.hour, fio2: p.fio2, peep: base.peep,
+      vtMl: base.vtMl,
+      pplat: base.peep + driving, driving, pfRatio: p.pfRatio,
     };
   });
 }
@@ -494,13 +606,36 @@ export function sbtFullChecks(r: SbtFullInput): RuleCheck[] {
       ? { label, level: "unknown", detail: `${label}未接入，待床旁核实` }
       : { label, level: ok ? "ok" : "warn", detail });
   };
-  add("意识", fin(r.gcs) && r.gcs >= 3 && r.gcs <= 15 ? r.gcs : null, (r.gcs ?? 0) >= 13, `GCS ${r.gcs}（参考 ≥13，须能配合）`);
+  add("意识", fin(r.gcs) && Number.isInteger(r.gcs) && r.gcs >= 3 && r.gcs <= 15 ? r.gcs : null, (r.gcs ?? 0) >= 13, `GCS ${r.gcs}（参考 ≥13，须能配合）`);
   add("体温", pos(r.temp) ? r.temp : null, (r.temp ?? 99) < 38.5, `体温 ${r.temp}℃（参考 <38.5℃）`);
   add("血红蛋白", pos(r.hgb) ? r.hgb : null, (r.hgb ?? 0) >= 70, `血红蛋白 ${r.hgb} g/L（参考 ≥70）`);
   add("咳嗽反射", r.cough, r.cough === "强", `咳嗽反射${r.cough}`);
   add("气道分泌物", r.secretions, r.secretions === "少", `分泌物${r.secretions}`);
   add("平均动脉压", pos(r.map) ? r.map : null, (r.map ?? 0) >= 65, `MAP ${r.map} mmHg（参考 ≥65）`);
   return checks;
+}
+
+export interface SbtFullAssessment {
+  status: SbtStatus;
+  screenStatus: SbtStatus;
+  checks: RuleCheck[];
+}
+
+/**
+ * SBT 全项结论：初筛门槛 + 全项核查合并判定，计算清单/流程/AI
+ * 共用同一结论，禁止初筛过但全项未过时仍报「可进入初筛」。
+ * 全项任一 warn → 暂不适合；任一 unknown → 待核实。
+ */
+export function sbtFullAssessment(r: SbtFullInput): SbtFullAssessment {
+  const screen = sbtScreen(r);
+  const checks = sbtFullChecks(r);
+  if (screen.status === "未通气" || screen.status === "未知") {
+    return { status: screen.status, screenStatus: screen.status, checks };
+  }
+  const status: SbtStatus = checks.some((c) => c.level === "warn" || c.level === "danger")
+    ? "暂不适合"
+    : checks.some((c) => c.level === "unknown") ? "待核实" : "可进入初筛";
+  return { status, screenStatus: screen.status, checks };
 }
 
 export interface ExtubationInput {
@@ -592,20 +727,26 @@ export function mechanicalPowerEstimate(rr: number | null, vtMl: number | null,
     ? { value, kind: "full", label: "机械功估算" }
     : { value, kind: "elastic-lower-bound", label: "机械功弹性分量下限估算（无峰压，低估）" };
 }
-export function mechanicalPower(rr: number | null, vtMl: number | null,
-  pplat: number | null, driving: number | null, ppeak: number | null = null): number | null {
-  return mechanicalPowerEstimate(rr, vtMl, pplat, driving, ppeak)?.value ?? null;
-}
 /** 俯卧位评估核查（PROSEVA 口径）：只提示核查，不下医嘱。 */
 export function proneCheck(pfRatio: number | null, fio2: number | null, peep: number | null): RuleCheck {
   if (!pos(pfRatio) || !validFio2(fio2)) {
     return { label: "俯卧位评估", level: "unknown", detail: "氧合指数/FiO₂ 缺失或数据异常，无法核查" };
   }
-  if (pfRatio < 150 && fio2 >= 60 && (peep === null || (nonNeg(peep) && peep >= 5))) {
-    return { label: "俯卧位评估", level: "warn",
-      detail: `氧合指数 ${fmtNum(pfRatio)}、FiO₂ ${fmtNum(fio2)}%，达重度 ARDS 俯卧位评估条件（PROSEVA），请医生评估禁忌与时机` };
+  if (peep !== null && !nonNeg(peep)) {
+    return { label: "俯卧位评估", level: "unknown", detail: "PEEP 数据异常（负值），俯卧位条件待核实" };
   }
-  return { label: "俯卧位评估", level: "ok", detail: "未达俯卧位评估条件（氧合指数 <150 且 FiO₂ ≥60%）" };
+  if (pfRatio < 150 && fio2 >= 60) {
+    if (peep === null) {
+      return { label: "俯卧位评估", level: "unknown",
+        detail: `氧合指数 ${fmtNum(pfRatio)}、FiO₂ ${fmtNum(fio2)}% 已达氧合条件，但 PEEP 未知（条件须 PEEP ≥5 cmH₂O），待核实后评估` };
+    }
+    if (peep >= 5) {
+      return { label: "俯卧位评估", level: "warn",
+        detail: `氧合指数 ${fmtNum(pfRatio)}、FiO₂ ${fmtNum(fio2)}%、PEEP ${fmtNum(peep)} cmH₂O，达重度 ARDS 俯卧位评估条件（PROSEVA），请医生评估禁忌与时机` };
+    }
+  }
+  return { label: "俯卧位评估", level: "ok",
+    detail: `未达俯卧位评估条件（氧合指数 <150 且 FiO₂ ≥60% 且 PEEP ≥5 cmH₂O；当前氧合 ${fmtNum(pfRatio)}、FiO₂ ${fmtNum(fio2)}%、PEEP ${peep === null ? "未知" : fmtNum(peep)}）` };
 }
 
 /* ---------- 重症营养完整管理补齐（2026-12-28 指南调研第二轮） ----------
@@ -646,9 +787,9 @@ export function dosingWeight(
       basis: weightKg === null ? "体重缺失，计重体重未知（水肿/液体潴留时用干体重）"
         : "体重数据异常（非正值），计重体重未知，请核实原始数据" };
   }
-  if (!pos(heightCm)) {
+  if (!pos(heightCm) || heightCm < 80 || heightCm > 250 || weightKg > 400) {
     return { bmi: null, idealKg: null, dosingKg: weightKg, proteinKg: weightKg,
-      basis: `身高${heightCm === null ? "缺失" : "数据异常"}，热量与蛋白暂按实际体重 ${fmtNum(weightKg)} kg 计重，待核实身高后按 BMI 分档修正（肥胖时可能高估）` };
+      basis: `身高/体重${heightCm === null ? "缺失" : "数据异常（超出合理范围）"}，热量与蛋白暂按实际体重 ${fmtNum(weightKg)} kg 计重，待核实后按 BMI 分档修正（肥胖时可能高估）` };
   }
   const h = heightCm / 100;
   const bmi = weightKg / (h * h);
@@ -784,29 +925,45 @@ export function intolerancePathwayChecks(
   tolerance: ToleranceRecord[] | null,
   interruptions: { reason: string; hours: number }[] | null,
 ): RuleCheck[] {
-  if (tolerance === null) {
-    return [{ label: "不耐受路径", level: "unknown", detail: "耐受记录未接入，处理路径待核实" }];
+  if (tolerance === null || tolerance.length === 0) {
+    // 空数组=无耐受记录（未记录），不等于记录为无不耐受
+    return [{ label: "不耐受路径", level: "unknown",
+      detail: tolerance === null
+        ? "耐受记录未接入，处理路径待核实"
+        : "无耐受记录（空记录不等于无不耐受），处理路径待核实" }];
   }
+  const grvKnown = tolerance.some((t) => nonNeg(t.gastricResidualMl));
   const maxGrv = Math.max(0, ...tolerance.map((t) => nonNeg(t.gastricResidualMl) ? t.gastricResidualMl : 0));
   const vomiting = tolerance.some((t) => t.vomiting);
   const bloating = tolerance.some((t) => t.bloating);
+  const diarrheaKnown = tolerance.some((t) => nonNeg(t.diarrheaStools));
   const diarrhea = Math.max(0, ...tolerance.map((t) => nonNeg(t.diarrheaStools) ? t.diarrheaStools : 0));
   const interruptedH = interruptions?.reduce((a, x) => a + (nonNeg(x.hours) ? x.hours : 0), 0) ?? null;
   const checks: RuleCheck[] = [];
   checks.push(maxGrv > 500 || vomiting
     ? { label: "胃排空", level: "warn", detail: `胃残余最高 ${maxGrv} mL${vomiting ? "伴呕吐" : ""}，核查促胃肠动力药、镇静镇痛与血糖电解质，持续不耐受评估幽门后喂养` }
-    : { label: "胃排空", level: "ok", detail: `胃残余最高 ${maxGrv} mL（≤500 不单独停喂）` });
+    : !grvKnown && !tolerance.some((t) => t.vomiting === false)
+      ? { label: "胃排空", level: "unknown", detail: "胃残余与呕吐均未记录，胃排空待核实" }
+      : { label: "胃排空", level: "ok", detail: grvKnown ? `胃残余最高 ${maxGrv} mL（≤500 不单独停喂）` : "无呕吐记录，胃残余未记录" });
   checks.push(bloating
     ? { label: "腹胀", level: "warn", detail: "腹胀记录，核查腹腔压力、便秘与喂养速率递增节奏" }
-    : { label: "腹胀", level: "ok", detail: "无腹胀记录" });
+    : tolerance.some((t) => t.bloating === false)
+      ? { label: "腹胀", level: "ok", detail: "记录无腹胀" }
+      : { label: "腹胀", level: "unknown", detail: "腹胀未记录，待核实" });
   checks.push(diarrhea >= 3
     ? { label: "腹泻", level: "warn", detail: `腹泻最多 ${diarrhea} 次/日，核查抗生素、渗透压负荷与艰难梭菌，评估可溶性纤维` }
-    : { label: "腹泻", level: "ok", detail: `腹泻最多 ${diarrhea} 次/日` });
+    : diarrheaKnown
+      ? { label: "腹泻", level: "ok", detail: `腹泻最多 ${diarrhea} 次/日` }
+      : { label: "腹泻", level: "unknown", detail: "腹泻次数未记录，待核实" });
   checks.push({ label: "误吸预防", level: "unknown", detail: "床头抬高 30–45°、管路位置确认无结构化记录，床旁核实" });
-  if (interruptedH !== null) {
+  if (interruptions === null) {
+    checks.push({ label: "中断补偿", level: "unknown", detail: "喂养中断记录未接入，中断时长未知" });
+  } else if (interruptedH !== null) {
     checks.push(interruptedH >= 6
       ? { label: "中断补偿", level: "warn", detail: `近24h中断 ${interruptedH} 小时，核查容量导向补足（不单次大剂量追赶）` }
-      : { label: "中断补偿", level: "ok", detail: `近24h中断 ${interruptedH} 小时` });
+      : { label: "中断补偿", level: "ok",
+          detail: interruptions.length === 0
+            ? "记录无喂养中断" : `近24h中断 ${interruptedH} 小时` });
   }
   return checks;
 }
@@ -871,6 +1028,9 @@ export function specialPopulationChecks(r: SpecialPopulationInput): RuleCheck[] 
 
 export interface NutritionQc {
   total: number; startedWithin48Pct: number | null;
+  /** 48h 启动率分母：已启动且启动时刻已知 + 未启动且入科≥48h（逾期未启动计失败） */
+  startedWithin48Denominator: number;
+  startedWithin48Numerator: number;
   attainment80Pct: number | null; intolerancePct: number | null;
   parenteralPct: number | null;
 }
@@ -879,7 +1039,13 @@ export interface NutritionQc {
  * 调用方须为每人注入 dosingKg/proteinKg（见页面总览），不得只传实际体重。 */
 export function nutritionQcSummary(inputs: NutritionInput[]): NutritionQc {
   const pct = (num: number, den: number) => den ? Math.round((num / den) * 1000) / 10 : null;
-  const startKnown = inputs.filter((n) => n.route !== null && n.route !== "未开始" && nonNeg(n.startHour));
+  // 48h 启动率分母：逾期未启动（入科≥48h 仍未开始）是失败样本必须进
+  // 分母；未满 48h 未启动尚未到期不进；已启动但启动时刻未知不可判定不进
+  const startDenominator = inputs.filter((n) =>
+    (n.route !== null && n.route !== "未开始" && nonNeg(n.startHour))
+    || (n.route === "未开始" && nonNeg(n.icuHours) && n.icuHours >= 48));
+  const startNumerator = startDenominator.filter((n) =>
+    n.route !== "未开始" && (n.startHour ?? 999) <= 48).length;
   const attainKnown = inputs.filter((n) => pos(n.dosingKg ?? n.weightKg)
     && nonNeg(n.deliveredKcal24) && nonNeg(n.icuHours));
   const attain80 = attainKnown.filter((n) => {
@@ -891,7 +1057,9 @@ export function nutritionQcSummary(inputs: NutritionInput[]): NutritionQc {
   const routeKnown = inputs.filter((n) => n.route !== null);
   return {
     total: inputs.length,
-    startedWithin48Pct: pct(startKnown.filter((n) => (n.startHour ?? 999) <= 48).length, startKnown.length),
+    startedWithin48Pct: pct(startNumerator, startDenominator.length),
+    startedWithin48Denominator: startDenominator.length,
+    startedWithin48Numerator: startNumerator,
     attainment80Pct: pct(attain80, attainKnown.length),
     intolerancePct: pct(tolKnown.filter((n) => (n.intolerance?.length ?? 0) > 0).length, tolKnown.length),
     parenteralPct: pct(routeKnown.filter((n) => n.route === "肠外" || n.route === "混合").length, routeKnown.length),
@@ -1086,7 +1254,7 @@ export function nutritionCalcRows(c: NutritionCalcInput): CalcRow[] {
   }
   if (nonNeg(c.nrs.intakePctNormal)) {
     const v = c.nrs.intakePctNormal;
-    impParts.push(`近1周摄入 ${v}%→${v <= 25 ? 3 : v <= 50 ? 2 : v <= 75 ? 1 : 0}分`);
+    impParts.push(`近1周摄入 ${v}%→${v <= 25 ? 3 : v <= 60 ? 2 : v <= 75 ? 1 : 0}分`);
   }
   rows.push({
     item: "NRS2002 评分",
@@ -1114,7 +1282,7 @@ export function nutritionCalcRows(c: NutritionCalcInput): CalcRow[] {
   const a = refeedingAssessment(c.phosphateSeries);
   rows.push({
     item: "再喂养磷下降",
-    formula: "下降% = (序列首值 − 最新血磷) ÷ 首值 × 100%（按时间排序，判定用未舍入值）；下降 10–20% 轻、20–30% 中、>30% 重；血磷 <0.65 mmol/L 亦判高危。无喂养前基线时首值仅作参照，可能低估下降",
+    formula: "下降% = (序列首值 − 最新血磷) ÷ 首值 × 100%（按时间排序，判定用未舍入值）；10%≤下降<20% 轻、20%≤下降≤30% 中、>30% 重；血磷 <0.8 偏低、<0.65 高危。无喂养前基线时首值仅作参照，可能低估下降",
     substitution: a ? `(${a.baseline}−${a.last}) ÷ ${a.baseline} × 100%（首值作参照基线，非喂养前基线）`
       : miss("血磷序列（有效点不足 2 个）"),
     result: !a ? "未知（不默认平稳）"
@@ -1246,11 +1414,11 @@ export function respiratoryCalcRows(c: RespiratoryCalcInput): CalcRow[] {
   const sbtChecks = sbtFullChecks(c.sbt);
   rows.push({
     item: "SBT 脱机初筛标准",
-    formula: "逐项全过才进入 SBT 试验：FiO₂≤50%、PEEP≤8 cmH₂O、氧合指数≥150、RASS −2~+1、未用/低剂量血管活性药、GCS≥13、体温<38.5℃、血红蛋白≥70 g/L、咳嗽强、分泌物少、MAP≥65；缺失=待核实不放行",
+    formula: "逐项全过才进入 SBT 试验：FiO₂≤50%、PEEP≤8 cmH₂O、氧合指数≥150、RASS −2~+1（整数）、未用或低剂量去甲肾（≤0.1 µg/kg/min）、GCS≥13、体温<38.5℃、血红蛋白≥70 g/L、咳嗽强、分泌物少、MAP≥65；缺失=待核实不放行，结论为全项合并判定",
     substitution: c.ventilated === false ? "未通气，不适用"
       : sbtChecks.map((x) => `${x.label}：${x.detail}（${x.level === "ok" ? "过" : x.level === "unknown" ? "待核实" : "不过"}）`).join("；"),
     result: c.ventilated === null ? "通气状态未知" : c.ventilated === false ? "未通气"
-      : sbtScreen(c.sbt).status,
+      : sbtFullAssessment(c.sbt).status,
     source: "ATS/ACCP 脱机指南每日 SBT 筛查；初筛过≠可拔管，须 SBT 试验+医生判断",
   });
 
@@ -1318,7 +1486,7 @@ export function respiratoryProcessSteps(
   const drivingRaw = nonNeg(x.pplat) && nonNeg(r.peep) ? x.pplat - r.peep : null;
   const driving = drivingRaw !== null && drivingRaw >= 0 ? Math.round(drivingRaw * 10) / 10 : null;
   const vtPerKg = pos(x.vtMl) && pbw !== null ? x.vtMl / pbw : null; // 未舍入判定
-  const sbt = sbtScreen(r);
+  const sbt = sbtFullAssessment(r);
   const extub = extubationRiskChecks({
     age: x.age, ventHours: r.ventHours, cough: r.cough, secretions: r.secretions,
     fluidBalance24: x.fluidBalance24, pfRatio: r.pfRatio,
@@ -1375,10 +1543,10 @@ export function respiratoryProcessSteps(
           : x.sedationInterruptionToday ? "ok" : "warn",
         detail: x.sedationInterruptionToday === null ? "每日镇静中断记录未接入，待床旁核实"
           : x.sedationInterruptionToday ? "今日已行镇静中断评估" : "今日未记录镇静中断，核查禁忌后评估" },
-      { label: "RASS", level: !(fin(r.rass) && r.rass >= -5 && r.rass <= 4) ? "unknown" : r.rass >= -2 && r.rass <= 1 ? "ok" : "warn",
-        detail: !(fin(r.rass) && r.rass >= -5 && r.rass <= 4) ? "RASS 未接入或数据异常，镇静深度待核实" : `RASS ${r.rass}（脱机筛查参考 −2~+1）` },
+      { label: "RASS", level: !(fin(r.rass) && Number.isInteger(r.rass) && r.rass >= -5 && r.rass <= 4) ? "unknown" : r.rass >= -2 && r.rass <= 1 ? "ok" : "warn",
+        detail: !(fin(r.rass) && Number.isInteger(r.rass) && r.rass >= -5 && r.rass <= 4) ? "RASS 未接入或数据异常（须 −5~+4 整数），镇静深度待核实" : `RASS ${r.rass}（脱机筛查参考 −2~+1）` },
       { label: "脱机筛查", level: sbt.status === "可进入初筛" ? "ok" : sbt.status === "暂不适合" ? "warn" : "unknown",
-        detail: `筛查结论：${sbt.status}（FiO₂≤50%、PEEP≤8、氧合≥150、循环稳定逐项见计算口径）` },
+        detail: `全项筛查结论：${sbt.status}（初筛 ${sbt.screenStatus}；FiO₂≤50%、PEEP≤8、氧合≥150、RASS/循环/意识/咳嗽分泌物逐项见计算口径）` },
     ]),
     step("SBT 实施与失败标准", [
       { label: "实施条件", level: sbt.status === "可进入初筛" ? "ok" : sbt.status === "暂不适合" ? "warn" : "unknown",

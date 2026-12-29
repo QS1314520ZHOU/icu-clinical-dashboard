@@ -27,6 +27,8 @@ export interface DatasourceStatus {
   detail: string;
   /** 是否配置了后端地址（不回显地址与密钥） */
   backendConfigured: boolean;
+  /** DATA_MODE 未显式配置时的警告（缺省 demo 不是部署声明） */
+  warning?: string;
   checkedAt: string;
   database?: DatabaseStatus;
 }
@@ -35,6 +37,56 @@ export function dataMode(): DataMode | "invalid" {
   const raw = (process.env.DATA_MODE ?? "demo").trim().toLowerCase();
   if (raw === "demo" || raw === "real") return raw;
   return "invalid";
+}
+
+/** DATA_MODE 是否显式配置：缺省按 demo 是开发便利，部署必须显式声明，
+ * 状态层据此警告，避免真实部署漏配时静默跑演示数据。 */
+export function dataModeExplicit(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(env.DATA_MODE?.trim());
+}
+
+export interface ModeConsistency {
+  consistent: boolean;
+  /** 不一致/未声明原因（只含变量名与取值口径，不含密钥） */
+  detail: string;
+}
+
+/**
+ * 模式交叉校验（H1）：DATA_MODE（dashboard）与 DEMO_MODE /
+ * CLINICAL_SOURCE_MODE（Java）必须同为演示或同为真实，禁止
+ * dashboard 演示配 Java 真实源、或 dashboard 真实配 Java 演示源。
+ * Java 变量未注入 dashboard 进程时（单包双向 env 隔离后）只校验
+ * 已可见项；单包启动脚本在隔离前做完整强制校验并拒绝启动。
+ */
+export function modeConsistency(
+  env: Record<string, string | undefined> = process.env,
+): ModeConsistency {
+  const rawMode = (env.DATA_MODE ?? "demo").trim().toLowerCase();
+  if (rawMode !== "demo" && rawMode !== "real") {
+    return { consistent: false, detail: "DATA_MODE 只能是 demo 或 real" };
+  }
+  const demoMode = env.DEMO_MODE?.trim().toLowerCase();
+  const sourceMode = env.CLINICAL_SOURCE_MODE?.trim().toLowerCase();
+  if (demoMode !== undefined && demoMode !== "" && demoMode !== "true" && demoMode !== "false") {
+    return { consistent: false, detail: "DEMO_MODE 只能是 true 或 false" };
+  }
+  if (sourceMode !== undefined && sourceMode !== "" && sourceMode !== "demo" && sourceMode !== "smartcare") {
+    return { consistent: false, detail: "CLINICAL_SOURCE_MODE 只能是 demo 或 smartcare" };
+  }
+  if (rawMode === "demo") {
+    if (demoMode === "false" || sourceMode === "smartcare") {
+      return {
+        consistent: false,
+        detail: "DATA_MODE=demo 须同时 DEMO_MODE=true 且 CLINICAL_SOURCE_MODE=demo，禁止演示前端配真实源",
+      };
+    }
+  } else if (demoMode === "true" || sourceMode === "demo") {
+    return {
+      consistent: false,
+      detail: "DATA_MODE=real 须同时 DEMO_MODE=false 且 CLINICAL_SOURCE_MODE=smartcare，禁止真实前端配演示源",
+    };
+  }
+  return { consistent: true, detail: "模式一致" };
 }
 
 export function backendBaseUrl(): string | null {
@@ -66,10 +118,15 @@ export function datasourceStatus(
     };
   }
   if (mode === "demo") {
+    const explicit = dataModeExplicit();
     return {
       mode, state: "demo", label: "演示数据",
-      detail: "模拟种子数据，非真实患者数据",
-      backendConfigured: backendBaseUrl() !== null, checkedAt,
+      detail: explicit
+        ? "模拟种子数据，非真实患者数据"
+        : "DATA_MODE 未配置，缺省按演示模式运行；部署须显式设置 DATA_MODE，勿把缺省演示当真实部署",
+      backendConfigured: backendBaseUrl() !== null,
+      ...(explicit ? {} : { warning: "DATA_MODE 未显式配置，当前为缺省演示模式" }),
+      checkedAt,
     };
   }
   if (!backendBaseUrl()) {

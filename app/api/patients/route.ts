@@ -61,11 +61,28 @@ export async function GET(request: NextRequest) {
 
     const total = items.length;
     items = items.slice(page * size, page * size + size);
+    // 范围过滤：患者/stay 限定授权不得拿到全科 wardPriority 队列
+    // （含其他患者 id/原因）与全科 dataQuality 聚合；队列只保留
+    // 范围内患者，数据质量聚合对限定授权抑制为 null（未知）。
+    const scopedPatientIds = new Set(
+      overview.items
+        .filter((i) => inPatientScope(guard.context, i.patient.id, i.stay.id))
+        .map((i) => i.patient.id));
+    const wardPriority = overview.wardPriority
+      ? {
+          ...overview.wardPriority,
+          cases: scoped
+            ? overview.wardPriority.cases.filter(
+              (c) => scopedPatientIds.has(c.patientId))
+            : overview.wardPriority.cases,
+        }
+      : overview.wardPriority;
     return NextResponse.json({
       hour: overview.hour, maxHour, time: overview.time, asOf: overview.asOf,
       page, size, total,
-      dataQuality: overview.dataQuality, modelStatus: overview.modelStatus,
-      wardPriority: overview.wardPriority,
+      dataQuality: scoped ? null : overview.dataQuality,
+      modelStatus: overview.modelStatus,
+      wardPriority,
       // 患者限定授权不透出全科聚合计数，按过滤后范围重算
       // 患者限定授权不透全科总床位：未知（null），不以范围内人数充当
       totalBeds: scoped ? null : overview.totalBeds,

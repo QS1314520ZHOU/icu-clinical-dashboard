@@ -291,7 +291,8 @@ function normalizePayload(
     case "NAVIGATE": {
       const path = shortString(payload.path, 512);
       // 只允许站内相对路径，防开放重定向
-      if (!path || !path.startsWith("/") || path.startsWith("//") || path.includes("://")) {
+      if (!path || !path.startsWith("/") || path.startsWith("//") || path.includes("://")
+        || path.includes("\\") || /[\s\u0000-\u001f]/.test(path)) {
         return null;
       }
       return { path };
@@ -428,7 +429,9 @@ export interface ApplyHostMessageResult {
   context: HostAuthorizationContext;
   /** NAVIGATE 的站内路径（已校验），其余为 null */
   navigatePath: string | null;
-  /** HOST_INIT/AUTH_UPDATED 携带的授权令牌（只保内存）；AUTH_EXPIRED 时为 null 表示须清除 */
+  /** HOST_INIT/AUTH_UPDATED 全量替换令牌：未携带即 null 清除旧令牌，
+   * 禁止授权更新后旧令牌继续可用；AUTH_EXPIRED 同样清除；
+   * undefined 仅用于不涉及授权的消息（保持现状） */
   grantToken: string | null | undefined;
 }
 
@@ -444,16 +447,18 @@ export function applyHostMessage(
           state: "authorized", source: "host", demo: false,
           permissions: p.permissions as HostPermission[],
           deptCodes: p.deptCodes as string[],
-          patientId: (p.patientId as string | null) ?? current.patientId,
-          stayId: (p.stayId as string | null) ?? current.stayId,
-          subjectLabel: (p.subjectLabel as string | null) ?? current.subjectLabel,
-          roleLabel: (p.roleLabel as string | null) ?? current.roleLabel,
+          // 全量替换：省略即清除，授权收窄/撤销范围必须立即生效，
+          // 不得回退旧 patient/stay/主体标签
+          patientId: (p.patientId as string | null) ?? null,
+          stayId: (p.stayId as string | null) ?? null,
+          subjectLabel: (p.subjectLabel as string | null) ?? null,
+          roleLabel: (p.roleLabel as string | null) ?? null,
           expiresAt: (p.expiresAt as string | null) ?? null,
           // 宿主声明未经后端验证，payload 里的任何「已验证」标记一律不采信
           verifiedByBackend: false,
         },
         navigatePath: null,
-        grantToken: (p.grantToken as string | null) ?? undefined,
+        grantToken: (p.grantToken as string | null) ?? null,
       };
     case "AUTH_EXPIRED":
       // 会话失效：清本地授权上下文（权限/科室/患者），停受保护操作

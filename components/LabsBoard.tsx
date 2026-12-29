@@ -32,6 +32,8 @@ export const LAB_FILTER_SPEC: FilterSpec = {
   labCat: { defaultValue: "血常规", allowed: LAB_CATEGORIES },
   labAbn: { defaultValue: "all", allowed: ["all", "abnormal", "normal", "missing"] },
   labWin: { defaultValue: "all", allowed: ["all", "6", "24", "72"] },
+  labCode: { defaultValue: "platelets" },
+  labJoint: { defaultValue: "lactate" },
 };
 
 export type LabAbnormalState = "abnormal" | "normal" | "missing";
@@ -83,8 +85,10 @@ export default function LabsBoard({ bundle }: { bundle: SelectedBundle }) {
   const { overview, detail, workspace, mode } = bundle;
   const filters = useFilterParams(LAB_FILTER_SPEC);
   const category = filters.values.labCat as LabCategory;
-  const [code, setCode] = useState<string>("platelets");
-  const [jointCode, setJointCode] = useState<string>("lactate");
+  const code = filters.values.labCode;
+  const jointCode = filters.values.labJoint;
+  const setCode = (v: string) => filters.set("labCode", v);
+  const setJointCode = (v: string) => filters.set("labJoint", v);
   if (!detail || !workspace) {
     return <PatientEmptyState patientNotFound={bundle.patientNotFound} />;
   }
