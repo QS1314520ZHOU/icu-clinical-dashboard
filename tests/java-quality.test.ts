@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapJavaIcu05Summary } from "../lib/quality-adapter";
+import { getQualityAdapter, mapJavaIcu05Summary, qualityConfigured } from "../lib/quality-adapter";
 
 const body = (over: Record<string, unknown> = {}) => ({
   code: "OK",
@@ -42,5 +42,21 @@ describe("Java ICU-05 汇总映射（单服务，无 quality Python）", () => {
     const s = mapJavaIcu05Summary(body({ denominatorComplete: false }));
     expect(s.rate).toBeNull();
     expect(s.rateSuppressed).toBe(true);
+  });
+});
+
+describe("质控后端选择", () => {
+  it("非 sepsis-java 后端不走 Java 内算、不声称已配置", () => {
+    const old = { ...process.env };
+    try {
+      delete process.env.QUALITY_API_BASE_URL;
+      process.env.CLINICAL_API_BASE_URL = "http://127.0.0.1:8081";
+      process.env.CLINICAL_API_KIND = "patient-card";
+      expect(getQualityAdapter()).toBeNull();
+      expect(qualityConfigured()).toBe(false);
+      process.env.CLINICAL_API_KIND = "sepsis-java";
+      expect(getQualityAdapter()).not.toBeNull();
+      expect(qualityConfigured()).toBe(true);
+    } finally { process.env = old; }
   });
 });

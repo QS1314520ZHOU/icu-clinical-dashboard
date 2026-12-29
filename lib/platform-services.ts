@@ -66,6 +66,11 @@ export async function loadQuality(period?: string): Promise<QualityLoadResult> {
   if (mode === "demo") {
     return { mode, summary: await demoQualitySummary(), unavailableReason: null };
   }
+  if (period && !process.env.QUALITY_API_BASE_URL?.trim()) {
+    // Java 内算按近 N 天汇总，不支持月份 period；明示不静默忽略。
+    return { mode, summary: null,
+      unavailableReason: "Java 后端 ICU-05 按近天数汇总，不支持月份周期查询。" };
+  }
   const adapter = getQualityAdapter(period);
   if (!adapter) {
     return {

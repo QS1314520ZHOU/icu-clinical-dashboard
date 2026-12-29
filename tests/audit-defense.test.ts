@@ -387,7 +387,14 @@ describe("部署准备：env 完整性与启动自检", () => {
       if (exampleKeys.has(m[1])) codeKeys.add(m[1]);
     }
     expect([...codeKeys].filter((k) => !exampleKeys.has(k))).toEqual([]);
-    expect([...exampleKeys].filter((k) => !codeKeys.has(k))).toEqual([]);
+    // Java 后端变量随单包同一 .env 注入，dashboard 代码不读取，单独列明
+    const javaKeys = new Set(["DOCTOR_PASSWORD", "NURSE_PASSWORD", "QUALITY_PASSWORD",
+      "SMARTCARE_MONGO_URI", "SMARTCARE_MONGO_USERNAME", "SMARTCARE_MONGO_PASSWORD",
+      "SMARTCARE_MONGO_AUTH_SOURCE", "DATACENTER_MONGO_URI", "DATACENTER_MONGO_USERNAME",
+      "DATACENTER_MONGO_PASSWORD", "DATACENTER_MONGO_AUTH_SOURCE",
+      "SPRING_DATA_MONGODB_URI", "AUTHORIZED_DEPARTMENT", "DEMO_MODE"]);
+    expect([...exampleKeys].filter((k) => !codeKeys.has(k) && !javaKeys.has(k))).toEqual([]);
+    expect([...javaKeys].filter((k) => !exampleKeys.has(k))).toEqual([]);
     expect(example).not.toMatch(/mongodb(\+srv)?:\/\/[^<\s]*:[^<\s@]+@/);
   });
 

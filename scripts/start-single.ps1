@@ -50,6 +50,7 @@ if (-not (Test-Path ".next/standalone")) {
     Write-Error "未找到 .next/standalone，请先构建（去掉 -SkipBuild）"
 }
 New-Item -ItemType Directory -Force ".next/standalone/.next" | Out-Null
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue ".next/standalone/.next/static", ".next/standalone/public"
 Copy-Item -Recurse -Force ".next/static" ".next/standalone/.next/static"
 if (Test-Path "public") {
     Copy-Item -Recurse -Force "public" ".next/standalone/public"

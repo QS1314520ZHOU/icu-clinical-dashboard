@@ -20,7 +20,8 @@
  * 无法静态化塞进 jar；单包单对外端口，Java 仅本机回环被 dashboard 调用。
  */
 import { cpSync, existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { homedir } from "node:os";
 
 const args = process.argv.slice(2);
 const argOf = (name) => {
@@ -42,6 +43,11 @@ for (const p of [".next/standalone/server.js", ".next/static"]) {
   }
 }
 
+// 防误删：输出目录禁止为根目录、家目录、仓库目录或其父目录
+if (out === sep || out === homedir() || root === out || root.startsWith(out + sep)) {
+  console.error(`拒绝使用危险输出目录：${out}`);
+  process.exit(1);
+}
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "dashboard"), { recursive: true });
 cpSync(resolve(jar), join(out, "backend.jar"));
@@ -59,7 +65,7 @@ cd "$(dirname "$0")"
 [ -f .env ] && set -a && . ./.env && set +a
 export CLINICAL_API_BASE_URL="\${CLINICAL_API_BASE_URL:-http://127.0.0.1:8081}"
 export CLINICAL_API_KIND="\${CLINICAL_API_KIND:-sepsis-java}"
-java -jar backend.jar --server.port=8081 &
+( unset MONGODB_URI AI_ENABLED AI_BASE_URL AI_MODEL AI_API_KEY PORT; exec java -jar backend.jar --server.port=8081 --server.address=127.0.0.1 ) &
 JAVA_PID=$!
 trap 'kill $JAVA_PID' EXIT
 PORT="\${PORT:-3000}" HOSTNAME=0.0.0.0 node dashboard/server.js
@@ -74,7 +80,14 @@ if (Test-Path .env) {
 }
 if (-not $env:CLINICAL_API_BASE_URL) { $env:CLINICAL_API_BASE_URL = "http://127.0.0.1:8081" }
 if (-not $env:CLINICAL_API_KIND) { $env:CLINICAL_API_KIND = "sepsis-java" }
-$java = Start-Process java -ArgumentList "-jar","backend.jar","--server.port=8081" -PassThru -NoNewWindow
+# dashboard 同名变量（MONGODB_URI/AI_*/PORT）不得串给 Java 业务库/AI 配置
+$saved = @{}
+foreach ($k in "MONGODB_URI","AI_ENABLED","AI_BASE_URL","AI_MODEL","AI_API_KEY","PORT") {
+  $saved[$k] = [Environment]::GetEnvironmentVariable($k)
+  [Environment]::SetEnvironmentVariable($k, $null)
+}
+$java = Start-Process java -ArgumentList "-jar","backend.jar","--server.port=8081","--server.address=127.0.0.1" -PassThru -NoNewWindow
+foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
 try {
   if (-not $env:PORT) { $env:PORT = "3000" }
   $env:HOSTNAME = "0.0.0.0"

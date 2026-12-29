@@ -26,7 +26,7 @@
 import {
   reconcileIcu05Aggregate, summarizeIcu05Cases,
 } from "./icu05-denominator";
-import { timeoutEnvMs } from "./datasource";
+import { clinicalApiKind, timeoutEnvMs } from "./datasource";
 import { cleanGroupLabel, isDirtyDeptCode } from "./dept-code";
 import { buildBundleReview, type BundleReview } from "./bundle-review";
 
@@ -140,8 +140,11 @@ export const K01_CONFLICT_NOTICE =
 export function qualityConfigured(): boolean {
   // 单服务定版：ICU-05 由 Java 后端内算（/api/v1/quality/icu05-summary），
   // 不再依赖 quality Python；QUALITY_API_BASE_URL 仅旧部署兼容可选。
+  // 仅 sepsis-java 后端有 Java 内算接口；clinical/patient-card 后端
+  // 无此接口，不能因配了临床地址就声称质控已配置。
   return Boolean(process.env.QUALITY_API_BASE_URL?.trim()
-    || process.env.CLINICAL_API_BASE_URL?.trim());
+    || (clinicalApiKind() === "sepsis-java"
+      && process.env.CLINICAL_API_BASE_URL?.trim()));
 }
 
 export class QualityUnavailableError extends Error {
@@ -809,8 +812,9 @@ export class JavaQualityAdapter {
   }) { this.fetchImpl = options.fetchImpl ?? fetch; }
 
   async getIcu05Summary(): Promise<QualitySummary> {
+    const rawDays = Number(process.env.QUALITY_DAYS);
     const days = this.options.days
-      ?? Math.min(31, Math.max(1, Number(process.env.QUALITY_DAYS) || 7));
+      ?? (Number.isInteger(rawDays) && rawDays > 0 ? Math.min(31, rawDays) : 7);
     const controller = new AbortController();
     const timeoutMs = this.options.timeoutMs
       ?? timeoutEnvMs("QUALITY_API_TIMEOUT_MS");
@@ -848,7 +852,7 @@ export function getQualityAdapter(period?: string): QualityAdapter | JavaQuality
   if (!base) {
     // 单服务：质控走 Java 临床后端同址内算，不再依赖 quality Python
     const clinical = process.env.CLINICAL_API_BASE_URL?.trim();
-    if (!clinical) return null;
+    if (!clinical || clinicalApiKind() !== "sepsis-java") return null;
     return new JavaQualityAdapter({
       baseUrl: clinical,
       token: process.env.CLINICAL_API_TOKEN?.trim() || null,

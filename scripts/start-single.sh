@@ -53,6 +53,7 @@ fi
 # standalone 产物需手动带上静态资源与 public（Next 官方要求）
 if [ -d .next/standalone ]; then
   mkdir -p .next/standalone/.next
+  rm -rf .next/standalone/.next/static .next/standalone/public
   cp -r .next/static .next/standalone/.next/static
   [ -d public ] && cp -r public .next/standalone/public
 else
