@@ -272,7 +272,7 @@ export function buildBundleReview(cases: BundleReviewCase[]): BundleReview {
   const notes = [
     "复盘样本只含已确认纳入病例，待人工审核不进复盘分母；识别时刻为疑似感染事件参考口径，非正式判定。",
     "识别前已完成的项目耗时按 0 分钟计；未记录项计入缺失、不编造耗时。",
-    "补液只核启动记录，实际执行量字段未接入。",
+    "补液复盘耗时只核启动时点；量达标以 ICU-05 判定为准（护理静脉入量累计）。",
   ];
   if (unknownEpisode > 0) {
     notes.push(`${unknownEpisode} 例已确认病例识别时刻未知，未进时效聚合。`);

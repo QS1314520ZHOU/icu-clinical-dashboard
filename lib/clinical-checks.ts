@@ -129,7 +129,7 @@ export interface BundleCountdown {
  * Bundle 时效倒计时：以疑似感染事件时点为 T0 参考（非 ICU-05
  * 正式判定，正式口径仍以 quality/Java 规则为准）。
  * 乳酸/血培养/抗生素 1 小时窗，补液启动 3 小时窗；
- * 实际补液量字段不存在，只核启动记录并标注。
+ * 本卡只核启动时点；补液量达标判定在 Java ICU-05（护理静脉入量逐时累计，sepsis 661c1ad）。
  */
 export function bundleCountdown(input: {
   episodeHour: number | null;
@@ -175,7 +175,7 @@ export function bundleCountdown(input: {
     {
       code: "fluid", label: "液体复苏启动", windowHours: 3,
       doneHour: firstAtOrAfter(interventionHours(["fluid"])),
-      note: "实际执行量字段未接入，只核启动记录",
+      note: "本卡只核启动时点，补液量见 ICU-05 判定",
     },
   ];
   const vasoHour = firstAtOrAfter(interventionHours(
