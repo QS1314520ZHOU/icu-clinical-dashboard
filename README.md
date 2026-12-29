@@ -66,12 +66,14 @@ DATA_MODE=demo npm run db:seed-demo -- --confirm-demo  # 显式写演示种子�
 | `/patients/[id]` | 趋势图、SOFA 六子项依据、qSOFA、早期预警趋势信号、干预时间线、预警证据、缺失/过期标注 |
 | `/alerts` | 预警列表、状态筛选、确认/处置/忽略（演示写 Mongo/本地文件，真实回写后端并镜像审计） |
 | `/replay` | 播放/暂停/倍速/拖动，评分按回放时刻重算 |
+| `/nutrition` `/respiratory` | 营养与呼吸治疗（指南流程、计算口径、AI 核查草稿） |
+| `/quality` `/department` `/timeline` | ICU-05 质控（Java 内算）、科室分析、时间轴 |
 
 API：`/api/patients?asOf&page&size`、`/api/patients/[id]?asOf`、
 `.../observations?code&from&to&fromTime&toTime&granularity=hour|2h|6h`、
 `.../scores?asOf`、`/api/alerts?asOf&page&size`、`PATCH /api/alerts/[id]`、
 `/api/replay`、`/api/datasource`、`/api/agent`、`/api/ai/features`
-（AI 十一项：患者摘要/交班/查房/医嘱核查/检验解读/转科小结/家属沟通/预警解释/科室日报周报/自然语言查询/质控归因，
+（AI 嵌入工作流：病情摘要/交班/查房/预警解释/检验解读/自然语言查询及营养呼吸核查，
 草稿待人工审核，数字以系统事实为准、校验失败回退模板）。真实模式全科快照用统一
 绝对时间 `asOf` 截面（未传用当前时刻），演示回放保留相对小时。
 参数非法返回 400，鉴权失败/冲突透传后端 401/403/409，

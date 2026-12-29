@@ -75,9 +75,9 @@ export function handleAdapterError(error: unknown) {
       { error: error.message, code: "database_unavailable" }, { status: 503 },
     );
   }
-  // 未知异常：原始信息只进服务端日志（不含患者数据由调用方保证），
+  // 未知异常：日志只记错误类型与脱敏摘要（连接串/令牌/地址不进日志），
   // 客户端只回通用文案，防文件路径/内部细节直出
-  console.error("[api] unhandled error:", error);
+  console.error("[api] unhandled error:", scrubForLog(error));
   return NextResponse.json(
     { error: "服务内部错误，请稍后重试", code: "internal_error" },
     { status: 500 },
@@ -90,6 +90,15 @@ export function handleAdapterError(error: unknown) {
  * 定位：部署侧写保护，不是用户体系、不是身份认证，不能替代宿主授权验证；
  * 与宿主授权（writeGuard）叠加，两者都须通过。
  */
+/** 日志脱敏：去掉 URL、连接串与疑似令牌，只留错误名与短摘要。 */
+export function scrubForLog(error: unknown): string {
+  const raw = error instanceof Error ? `${error.name}: ${error.message}` : "unknown error";
+  return raw
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "[url]")
+    .replace(/\b(Bearer|token|password|secret|api[-_]?key)\b\s*[:=]?\s*\S+/gi, "$1=[redacted]")
+    .slice(0, 300);
+}
+
 export function mutationGuard(request: Request): NextResponse | null {
   const token = process.env.DASHBOARD_MUTATION_TOKEN?.trim();
   if (!token) return null;

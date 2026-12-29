@@ -2,8 +2,8 @@
  * 部署启动自检（纯函数）：配置完整性检查，只报配置项名与状态，
  * 永不回显地址、令牌或连接串。供 /api/health 与部署验收使用。
  *
- * 口径（单服务拓扑：sepsis Java 后端单包 内嵌前端静态资源、
- * 一个端口对外，ICU-05 并入 Java，不依赖 quality Python 服务）：
+ * 口径（单服务拓扑：sepsis Java jar + dashboard standalone 单包、
+ * 一个对外端口（Java 回环 8081），ICU-05 并入 Java，不依赖 quality Python 服务）：
  * - demo 模式无必填项，自检通过（明确标演示）；
  * - real 模式必填：CLINICAL_API_BASE_URL（合法 http(s)；单包部署
  *   可为本机回环地址）、CLINICAL_API_KIND 合法（单包 部署

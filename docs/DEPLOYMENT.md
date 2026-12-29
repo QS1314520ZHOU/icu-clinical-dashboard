@@ -29,7 +29,7 @@ Java 新接口均须在医院环境实际验证后才可启用真实模式。
   icu-quality-dashboard 服务；dashboard 侧 `QUALITY_*` 仅旧服务
   兼容可选，未配置即走 Java 内算。
 - dashboard 侧 `CLINICAL_API_KIND=sepsis-java`，`CLINICAL_API_BASE_URL`
-  为同源/本机地址（前端与 API 同一个端口）；旧 `clinical` /
+  为本机回环地址（Java 8081，仅 dashboard 服务端调用）；旧 `clinical` /
   `patient-card` 类型仅显式配置时兼容，单包部署不使用。
 - dashboard 单独启动（`scripts/start-single.sh` / `.ps1`、
   `npm run start:single`）仅开发/联调用，不是生产形态。
@@ -84,7 +84,7 @@ Java 新接口均须在医院环境实际验证后才可启用真实模式。
 2. 构建前端并组装单包：`npm ci && npm run build && node scripts/package-single.mjs --jar <jar 路径>`（Node >= 22.24），产物 `../icu-single-package/`。
 3. 在部署机把包内 `env.example` 复制为 `.env` 填真实值（Java 侧源库只读连接同理注入，禁止入仓）。
 4. 启动：包内 `./start.sh`（Windows `.\start.ps1`），一条命令拉起 Java（回环 8081）+ dashboard（对外 3000）；宿主以 iframe 嵌入 3000 端口页面。
-4. 验收：`GET /api/health` 200 且逐项状态符合预期；
+5. 验收：`GET /api/health` 200 且逐项状态符合预期；
    `GET /api/datasource` 逐域联调状态如实（未探活不声称联通）。
 
 开发/联调（dashboard 单独跑，非生产）：
@@ -97,8 +97,10 @@ scripts/start-single.sh            # --skip-install / --skip-build 可选
 
 ## 启动自检与健康检查
 
-- `GET /api/health`：部署配置完整性自检，只报配置项名与状态，
-  不含患者数据、地址与令牌；real 必填缺失返回 503。real 必填为
+- `GET /api/health`：部署配置完整性自检 + 单包两进程状态
+  （dashboard 存活、Java 实际探活），只报配置项名与状态，
+  不含患者数据、地址与令牌；real 必填缺失或 Java 连不上返回 503，
+  demo 不依赖 Java、探活结果只标注不阻断。real 必填为
   `CLINICAL_API_BASE_URL` + 宿主授权两项（及合法
   `CLINICAL_API_KIND`）；`QUALITY_*` 未配置不阻断，detail 明示
   「未配置（ICU-05 由 Java 后端内算）」。
