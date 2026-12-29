@@ -280,6 +280,11 @@ export function detailFromEngine(
         && (a.stayId === stay.id || (!a.stayId && !historical))) ?? null,
     modelStatus: engine.dataset.modelStatus ?? null,
     dataQuality: engine.dataset.dataQuality ?? null,
+    // 支持记录完整性：未接入时「无干预记录」是未知，不是未使用
+    supportKnown: {
+      ventilation: engine.dataset.ventilationKnown,
+      vasopressor: engine.dataset.vasoKnown,
+    },
     // 历史截面不泄漏未来干预/预警；全部按 stay 过滤
     interventions: engine.interventionsOf(stay.id)
       .filter((i) => i.startHour <= hour),

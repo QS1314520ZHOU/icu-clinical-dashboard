@@ -30,7 +30,7 @@ import {
 import { createHash } from "node:crypto";
 import { assertAlertTransition } from "../alert-lifecycle";
 import { probeJavaBackend } from "../backend-probe";
-import { pickCurrentStay, stableHash } from "../identity";
+import { internalPatientId, pickCurrentStay } from "../identity";
 import type { Alert, AlertStatus, BackendAssessment, ModelStatus } from "../types";
 import {
   buildDataQualityReport, type DataQualityReport,
@@ -250,8 +250,8 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
           : response.status === 409
             ? "真实后端状态冲突（409）：版本已变化或幂等键冲突，请刷新后重试"
             : response.status === 404
-              ? `真实后端资源不存在（404）：${path}`
-              : `真实后端 ${path} 返回 ${response.status}，不回退演示数据`;
+              ? "真实后端资源不存在（404），不回退演示数据"
+              : `真实后端返回 ${response.status}，不回退演示数据`;
         throw new DatasourceUnavailableError(
           realDatasourceStatus("unavailable", detail), response.status,
         );
@@ -326,18 +326,26 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       // 患者分页拉全（page 0 起、size≤100、无 totalPages，靠 total 判断），
       // 科室范围由令牌/部署决定，服务端无科室参数。
       const items: { id?: string }[] = [];
-      let total = Infinity;
-      for (let page = 0; page < MAX_PATIENT_PAGES && items.length < total; page++) {
+      // total 缺失/非法时以短页为结束信号继续翻页，禁止首屏满页即
+      // 截断；total 合法时按 total 判断完整性
+      let total: number | null = null;
+      let exhausted = false;
+      for (let page = 0; page < MAX_PATIENT_PAGES; page++) {
         const body = await this.request(
           `/api/v1/patients?page=${page}&size=${PATIENT_PAGE_SIZE}`,
         );
         const data = unwrapEnvelope(body) as { items?: unknown[]; total?: number };
         const pageItems = (data?.items ?? []) as { id?: string }[];
-        total = typeof data?.total === "number" ? data.total : pageItems.length;
+        if (typeof data?.total === "number" && Number.isInteger(data.total)
+          && data.total >= 0) total = data.total;
         items.push(...pageItems);
-        if (!pageItems.length) break;
+        if (pageItems.length < PATIENT_PAGE_SIZE
+          || (total !== null && items.length >= total)) {
+          exhausted = true; break;
+        }
       }
-      if (items.length < total) {
+      if (!exhausted || (total !== null && items.length < total)) {
+        total = total ?? items.length + 1;
         throw new DatasourceUnavailableError(realDatasourceStatus(
           "unavailable",
           `全科患者数 ${total} 超出单次拉取上限 ${MAX_PATIENT_PAGES * PATIENT_PAGE_SIZE}，拒绝截断展示`,
@@ -365,7 +373,7 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       dataset.wardPriority = {
         asOf: ward?.asOf ?? null, ruleVersion: ward?.ruleVersion ?? null,
         cases: (ward?.cases ?? []).map((c) => ({
-          patientId: `ext-${String(c.patientId).replace(/[^A-Za-z0-9_-]/g, "_")}-${stableHash(String(c.patientId))}`,
+          patientId: internalPatientId(String(c.patientId)),
           category: c.category, rank: c.rank,
           reasons: c.reasons ?? [], needsReReview: c.needsReReview === true,
         })),
@@ -374,17 +382,23 @@ export class HttpClinicalAdapter implements ClinicalDataAdapter {
       engine = new ClinicalEngine(dataset);
       // 预警分页拉全
       const alerts: Alert[] = [];
-      let alertTotal = Infinity;
-      for (let page = 0; page < MAX_PATIENT_PAGES && alerts.length < alertTotal; page++) {
+      let alertTotal: number | null = null;
+      let alertsExhausted = false;
+      for (let page = 0; page < MAX_PATIENT_PAGES; page++) {
         const body = await this.request(
           `/api/v1/alerts?scope=department&page=${page}&size=${PATIENT_PAGE_SIZE}`,
         );
         const data = unwrapEnvelope(body) as { items?: unknown[]; total?: number };
-        alertTotal = typeof data?.total === "number" ? data.total : (data?.items?.length ?? 0);
+        if (typeof data?.total === "number" && Number.isInteger(data.total)
+          && data.total >= 0) alertTotal = data.total;
         alerts.push(...mapSepsisJavaAlerts(body));
-        if (!data?.items?.length) break;
+        if ((data?.items?.length ?? 0) < PATIENT_PAGE_SIZE
+          || (alertTotal !== null && alerts.length >= alertTotal)) {
+          alertsExhausted = true; break;
+        }
       }
-      if (alerts.length < alertTotal) {
+      if (!alertsExhausted || (alertTotal !== null && alerts.length < alertTotal)) {
+        alertTotal = alertTotal ?? alerts.length + 1;
         throw new DatasourceUnavailableError(realDatasourceStatus(
           "unavailable",
           `预警数 ${alertTotal} 超出单次拉取上限 ${MAX_PATIENT_PAGES * PATIENT_PAGE_SIZE}，拒绝截断展示`,

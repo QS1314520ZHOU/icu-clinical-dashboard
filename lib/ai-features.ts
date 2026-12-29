@@ -334,7 +334,7 @@ export function normalizeNumericText(text: string): string {
     }
     return Number.isFinite(value) ? value : null;
   };
-  const unitAfter = "(?=%|分|岁|天|日|小时|分钟|秒|次|人|例|床|毫克|毫升|微克|单位|片|粒|mmHg|mmol|mg|mL|kg|cmH|/min|bpm|℃|度|个百分点|[，。；、\\s]|$)";
+  const unitAfter = "(?=%|分|岁|天|日|小时|分钟|秒|次|人|例|床|毫克|毫升|微克|单位|片|粒|mmHg|mmol|mg|mL|kg|cmH|/min|bpm|℃|度|个百分点|左右|上下|余|倍|成|的水平|的程度|[，。；、\\s]|$)";
   return half.replace(
     new RegExp(`[零〇一二两三四五六七八九十百千万亿点半]+${unitAfter}`, "g"),
     (raw) => {
@@ -2317,7 +2317,8 @@ async function respiratoryContext(req: AiFeatureRequest,
     rass: null,
     onVasopressor: detail.interventions.some((i) =>
       ["norepinephrine", "epinephrine", "dopamine"].includes(i.type)
-      && (i.endHour === null || i.endHour >= detail.snapshot.hour)),
+      && (i.endHour === null || i.endHour >= detail.snapshot.hour))
+      ? true : demo || detail.supportKnown.vasopressor ? false : null,
     // 剂量经映射层按单位换算为 µg/kg/min，未知单位为 null（不假设）
     vasopressorDoseUgKgMin: detail.interventions.find((i) =>
       i.type === "norepinephrine"
@@ -2453,7 +2454,7 @@ async function assembleRespiratoryOxygenation(req: AiFeatureRequest,
       + `${seriesLine("呼吸频率", "次每分", r.detail.series.rr ?? [], 0)}。`,
      `血气与循环：${seriesLine("酸碱度", "", labPoints(r.workspace, "ph"), 2)}；`
       + `${seriesLine("二氧化碳分压", "mmHg", labPoints(r.workspace, "paco2"), 0)}；`
-      + `平均动脉压 ${r.input.map === null ? "缺失" : Math.round(r.input.map)}，血管活性药${r.input.onVasopressor ? "使用中" : "未使用"}，`
+      + `平均动脉压 ${r.input.map === null ? "缺失" : Math.round(r.input.map)}，血管活性药${r.input.onVasopressor === null ? "使用未知" : r.input.onVasopressor ? "使用中" : "未使用"}，`
       + `近24h液体平衡 ${r.workspace.fluidTotals.balance24 === null ? "未知" : Math.round(r.workspace.fluidTotals.balance24) + " 毫升"}。`,
      `感染信号：体温 ${r.detail.snapshot.latest.temp ?? "缺失"}，白细胞 ${lastVal(labPoints(r.workspace, "wbc")) ?? "缺失"}，`
       + `降钙素原 ${lastVal(labPoints(r.workspace, "pct")) ?? "缺失"}，痰液${r.airway.sputum ?? "未接入"}；`

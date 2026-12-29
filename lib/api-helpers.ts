@@ -147,15 +147,20 @@ export function parseAsOf(raw: string | null): Date | null | "invalid" {
   if (!ISO_TIME.test(raw)) return "invalid";
   const time = new Date(raw).getTime();
   if (!Number.isFinite(time)) return "invalid";
-  // 拒绝 2026-02-31 这类被 Date 静默进位的非法日期
-  const d = new Date(time);
+  // 拒绝 2026-02-31/24:00 这类被 Date 静默进位的非法日期时间
+  // （含非 Z 时区偏移，逐项校验年月日与时分秒、偏移范围）
   const [y, m, day] = raw.slice(0, 10).split("-").map(Number);
-  const utc = raw.endsWith("Z");
-  const check = utc
-    ? [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]
-    : null;
-  if (check && (check[0] !== y || check[1] !== m || check[2] !== day)) return "invalid";
-  return d;
+  const roundtrip = new Date(Date.UTC(y, m - 1, day));
+  if (roundtrip.getUTCFullYear() !== y || roundtrip.getUTCMonth() + 1 !== m
+    || roundtrip.getUTCDate() !== day) return "invalid";
+  const [hh, mm, ss] = raw.slice(11, 19).split(":").map(Number);
+  if (hh > 23 || mm > 59 || (Number.isFinite(ss) && ss > 59)) return "invalid";
+  const offset = raw.match(/([+-])(\d{2}):?(\d{2})$/);
+  if (offset) {
+    const oh = Number(offset[2]), om = Number(offset[3]);
+    if (om > 59 || oh > 14 || (oh === 14 && om > 0)) return "invalid";
+  }
+  return new Date(time);
 }
 
 export function parsePage(raw: string | null, fallback: number): number | null {
@@ -307,8 +312,18 @@ export function scopeGuard(
   context: HostAuthorizationContext,
   patientId: string,
   stayId?: string | null,
+  opts: { requireStay?: boolean } = {},
 ): NextResponse | null {
   const scope = patientScopeAccess(context, patientId, stayId);
+  // requireStay：资源归属已加载的终检——stay 限定授权下资源 stay
+  // 缺失不得放行（无法证实属于授权住院，防串住院写/解释）；
+  // 预检（尚未加载实际 stay）不设此项，由实际 stay 复核兜底。
+  if (opts.requireStay && context.stayId && !stayId) {
+    return NextResponse.json(
+      { error: "无法确认资源所属住院记录，拒绝访问", code: "host_patient_scope_denied" },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
   if (scope.allowed && (!context.stayId || !stayId || context.stayId === stayId)) {
     return null;
   }

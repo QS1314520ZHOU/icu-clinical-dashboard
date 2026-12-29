@@ -121,7 +121,9 @@ export function nutritionChecks(n: NutritionInput): RuleCheck[] {
   if (n.route === null) {
     checks.push({ label: "营养启动", level: "unknown", detail: "喂养途径未接入，无法判定启动时效" });
   } else if (n.route === "未开始") {
-    checks.push(n.icuHours !== null && n.icuHours >= 48
+    checks.push(!nonNeg(n.icuHours)
+      ? { label: "营养启动", level: "unknown", detail: "尚未开始但入科时长缺失或数据异常，启动时效未知（目标 24–48 小时内启动肠内营养）" }
+      : n.icuHours >= 48
       ? { label: "营养启动", level: "danger", detail: `入科已 ${Math.round(n.icuHours)} 小时仍未开始营养支持（目标 24–48 小时内启动肠内营养）` }
       : { label: "营养启动", level: "warn", detail: "尚未开始，目标入科 24–48 小时内启动肠内营养" });
   } else {
@@ -655,8 +657,8 @@ export function extubationRiskChecks(r: ExtubationInput): RuleCheck[] {
       `已通气 ${r.ventHours === null ? "未知" : fmtNum(r.ventHours) + " 小时"}${(r.ventHours ?? 0) > 168 ? "（>7 天，风险因素）" : ""}`),
     item("咳嗽力量", r.cough === null ? null : r.cough === "弱", `咳嗽反射${r.cough ?? "未知"}`),
     item("分泌物量", r.secretions === null ? null : r.secretions === "多", `分泌物${r.secretions ?? "未知"}`),
-    item("液体正平衡", r.fluidBalance24 === null ? null : r.fluidBalance24 > 1000,
-      `近24h液体平衡 ${r.fluidBalance24 === null ? "未知" : fmtNum(r.fluidBalance24) + " mL"}${(r.fluidBalance24 ?? 0) > 1000 ? "（正平衡明显，核查容量）" : ""}`),
+    item("液体正平衡", !fin(r.fluidBalance24) ? null : r.fluidBalance24 > 1000,
+      `近24h液体平衡 ${!fin(r.fluidBalance24) ? "未知" : fmtNum(r.fluidBalance24) + " mL"}${fin(r.fluidBalance24) && r.fluidBalance24 > 1000 ? "（正平衡明显，核查容量）" : ""}`),
     item("氧合储备", !pos(r.pfRatio) ? null : r.pfRatio < 200,
       `氧合指数 ${!pos(r.pfRatio) ? "未知" : fmtNum(r.pfRatio)}${pos(r.pfRatio) && r.pfRatio < 200 ? "（<200，储备不足）" : ""}`),
   ];
@@ -908,8 +910,17 @@ export function pnDecisionCheck(r: PnDecisionInput): RuleCheck {
     }
     return { label, level: "ok", detail: "优先肠内；肠外时机未到（高风险肠内禁忌 3–7 天、低风险延迟 1 周）" };
   }
-  if ((r.parenteralPct ?? 0) > 0 && attainment !== null && attainment >= 80) {
-    return { label, level: "warn", detail: `肠内已达标 ${fmt1(attainment!)}% 且仍含肠外 ${r.parenteralPct}%，核查逐步减停肠外防过度喂养` };
+  if (r.route === "肠外") {
+    if (attainment === null) {
+      return { label, level: "unknown", detail: "全肠外营养但达标率未知，减停/过渡时机待核实" };
+    }
+    return attainment >= 80
+      ? { label, level: "warn", detail: `全肠外营养给予达标 ${fmt1(attainment)}%，核查肠内恢复条件与逐步减停肠外防过度喂养` }
+      : { label, level: "warn", detail: `全肠外营养给予达标仅 ${fmt1(attainment)}%，核查肠外处方量与肠内恢复条件` };
+  }
+  const pnPct = nonNeg(r.parenteralPct) && r.parenteralPct <= 100 ? r.parenteralPct : null;
+  if (pnPct !== null && pnPct > 0 && attainment !== null && attainment >= 80) {
+    return { label, level: "warn", detail: `肠内已达标 ${fmt1(attainment!)}% 且仍含肠外 ${pnPct}%，核查逐步减停肠外防过度喂养` };
   }
   if (r.icuDays >= 7 && attainment !== null && attainment < 60) {
     return { label, level: "warn", detail: `入科 ${r.icuDays} 天肠内达标仅 ${fmt1(attainment!)}%（<60%），评估补充性肠外` };
@@ -973,10 +984,14 @@ export function refeedingRiskCheck(n: NrsInput, electrolytesLow: boolean | null)
   const label = "再喂养风险分层";
   const factors: string[] = [];
   if (pos(n.bmi) && n.bmi < 16) factors.push(`BMI ${fmt2(n.bmi)} <16`);
-  if (nonNeg(n.weightLossPct3m) && n.weightLossPct3m > 15) factors.push(`体重下降 ${n.weightLossPct3m}%`);
-  if (nonNeg(n.intakePctNormal) && n.intakePctNormal <= 25) factors.push("摄入极少");
+  if (nonNeg(n.weightLossPct3m) && n.weightLossPct3m <= 100 && n.weightLossPct3m > 15) factors.push(`体重下降 ${n.weightLossPct3m}%`);
+  if (nonNeg(n.intakePctNormal) && n.intakePctNormal <= 200 && n.intakePctNormal <= 25) factors.push("摄入极少");
   if (electrolytesLow) factors.push("启动前电解质偏低");
-  const known = [n.bmi, n.weightLossPct3m, n.intakePctNormal].filter((v) => v !== null).length;
+  const known = [
+    pos(n.bmi) && n.bmi >= 10 && n.bmi <= 80,
+    nonNeg(n.weightLossPct3m) && n.weightLossPct3m <= 100,
+    nonNeg(n.intakePctNormal) && n.intakePctNormal <= 200,
+  ].filter(Boolean).length;
   if (factors.length >= 2) {
     return { label, level: "danger", detail: `高危因素：${factors.join("、")}，低热量启动、缓慢递增，核查硫胺素与磷钾镁每日监测（启动后 5 天）` };
   }
@@ -1084,11 +1099,20 @@ export interface MnutricInput {
 export function mnutricScore(m: MnutricInput): {
   score: number | null; parts: { label: string; band: string; value: number | null; points: number | null }[];
 } {
+  // 异常值（超生理/量表范围、小数计数）按缺失处理，不给假分
+  const ranges: Record<string, [number, number]> = {
+    "年龄": [0, 130], "APACHE II": [0, 71], "SOFA": [0, 24],
+    "合并症数": [0, 100], "入ICU前住院天数": [0, 3650],
+  };
   const part = (label: string, band: string, value: number | null,
-    score: (v: number) => number) => ({
-    label, band, value: nonNeg(value) ? value : null,
-    points: nonNeg(value) ? score(value) : null,
-  });
+    score: (v: number) => number) => {
+    const [lo, hi] = ranges[label];
+    const valid = fin(value) && Number.isInteger(value) && value >= lo && value <= hi;
+    return {
+      label, band, value: valid ? value : null,
+      points: valid ? score(value) : null,
+    };
+  };
   const parts = [
     part("年龄", "<50岁0分，50–74岁1分，≥75岁2分", m.age, (v) => v >= 75 ? 2 : v >= 50 ? 1 : 0),
     part("APACHE II", "<15分0分，15–19分1分，20–27分2分，≥28分3分", m.apache2,

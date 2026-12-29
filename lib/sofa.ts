@@ -58,6 +58,12 @@ export interface SofaResult {
   partialOrgans: string[];
 }
 
+/** 异常值（NaN/Infinity/负值/超生理范围）按缺失处理，绝不算出满分或正常分 */
+const validNum = (v: number | null, min: number, exclusiveMin = false): v is number =>
+  v !== null && Number.isFinite(v) && (exclusiveMin ? v > min : v >= min);
+const validGcs = (v: number | null): v is number =>
+  v !== null && Number.isInteger(v) && v >= 3 && v <= 15;
+
 function missing(organ: SubScore["organ"], label: string, what: string): SubScore {
   return {
     organ, label, score: null,
@@ -68,7 +74,7 @@ function missing(organ: SubScore["organ"], label: string, what: string): SubScor
 }
 
 export function respiratoryScore(pfRatio: number | null, support: boolean | null): SubScore {
-  if (pfRatio === null) return missing("respiratory", "呼吸", "PaO₂/FiO₂ ");
+  if (!validNum(pfRatio, 0, true)) return missing("respiratory", "呼吸", pfRatio === null ? "PaO₂/FiO₂ " : "PaO₂/FiO₂ 数据异常，");
   let score: number;
   let threshold: string;
   let partial = false;
@@ -94,7 +100,7 @@ export function respiratoryScore(pfRatio: number | null, support: boolean | null
 }
 
 export function coagulationScore(platelets: number | null): SubScore {
-  if (platelets === null) return missing("coagulation", "凝血", "血小板");
+  if (!validNum(platelets, 0)) return missing("coagulation", "凝血", platelets === null ? "血小板" : "血小板数据异常，");
   let score: number; let threshold: string;
   if (platelets >= 150) { score = 0; threshold = "≥150"; }
   else if (platelets >= 100) { score = 1; threshold = "<150"; }
@@ -108,7 +114,7 @@ export function coagulationScore(platelets: number | null): SubScore {
 }
 
 export function liverScore(bilirubin: number | null): SubScore {
-  if (bilirubin === null) return missing("liver", "肝", "胆红素");
+  if (!validNum(bilirubin, 0)) return missing("liver", "肝", bilirubin === null ? "胆红素" : "胆红素数据异常，");
   let score: number; let threshold: string;
   if (bilirubin < 1.2) { score = 0; threshold = "<1.2"; }
   else if (bilirubin < 2.0) { score = 1; threshold = "1.2–1.9"; }
@@ -135,7 +141,15 @@ export interface VasoDoses {
  * 多巴胺 ≤5（>0）或多巴酚丁胺任意剂量 → 2；MAP <70 → 1；否则 0。
  * 任一药物剂量未知时，得分只是下限（partial），除非已知药物已达 4 分。
  */
-export function cardiovascularScore(map: number | null, doses: VasoDoses): SubScore {
+export function cardiovascularScore(rawMap: number | null, rawDoses: VasoDoses): SubScore {
+  const map = validNum(rawMap, 0, true) ? rawMap : null;
+  const cleanDose = (d: number | null) => validNum(d, 0) ? d : null;
+  const doses: VasoDoses = {
+    norepinephrine: cleanDose(rawDoses.norepinephrine),
+    epinephrine: cleanDose(rawDoses.epinephrine),
+    dopamine: cleanDose(rawDoses.dopamine),
+    dobutamine: cleanDose(rawDoses.dobutamine),
+  };
   const epiLike = [doses.norepinephrine, doses.epinephrine]
     .filter((d): d is number => d !== null);
   const epiMax = epiLike.length ? Math.max(...epiLike) : null;
@@ -184,7 +198,7 @@ export function cardiovascularScore(map: number | null, doses: VasoDoses): SubSc
 }
 
 export function cnsScore(gcs: number | null): SubScore {
-  if (gcs === null) return missing("cns", "中枢", "GCS ");
+  if (!validGcs(gcs)) return missing("cns", "中枢", gcs === null ? "GCS " : "GCS 数据异常（须 3–15 整数），");
   let score: number; let threshold: string;
   if (gcs >= 15) { score = 0; threshold = "15"; }
   else if (gcs >= 13) { score = 1; threshold = "13–14"; }
@@ -204,7 +218,11 @@ export function cnsScore(gcs: number | null): SubScore {
  *   24h 总量只会更高，无法判定是否 <500/<200，尿量项为不确定（partial）；
  * - 肌酐或尿量单缺失：得分只是下限（partial），不宣称完整。
  */
-export function renalScore(creatinine: number | null, urine: UrineWindow | null): SubScore {
+export function renalScore(rawCreatinine: number | null, rawUrine: UrineWindow | null): SubScore {
+  const creatinine = validNum(rawCreatinine, 0) ? rawCreatinine : null;
+  const urine = rawUrine !== null && validNum(rawUrine.totalMl, 0)
+    && validNum(rawUrine.coverageHours, 0) && validNum(rawUrine.expectedHours, 0, true)
+    ? rawUrine : null;
   if (creatinine === null && urine === null) {
     return missing("renal", "肾", "肌酐与尿量");
   }
@@ -303,7 +321,12 @@ export interface QsofaResult {
 }
 
 /** 输入须已做时效过滤（陈旧观测在 repository 层置 null 并标注）。 */
-export function computeQsofa(inputs: QsofaInputs): QsofaResult {
+export function computeQsofa(raw: QsofaInputs): QsofaResult {
+  const inputs: QsofaInputs = {
+    rr: validNum(raw.rr, 0) ? raw.rr : null,
+    sbp: validNum(raw.sbp, 0, true) ? raw.sbp : null,
+    gcs: validGcs(raw.gcs) ? raw.gcs : null,
+  };
   const items: QsofaItem[] = [
     {
       label: "呼吸频率 ≥22 /min",

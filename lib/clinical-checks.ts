@@ -179,7 +179,7 @@ export function bundleCountdown(input: {
     },
   ];
   const vasoHour = firstAtOrAfter(interventionHours(
-    ["norepinephrine", "epinephrine", "dopamine", "dobutamine"]));
+    ["norepinephrine", "epinephrine", "dopamine"]));
   if (vasoHour !== null || (input.mapLatest !== null && input.mapLatest < 65)) {
     definitions.push({
       code: "vasopressor", label: "血管活性药（MAP<65 时）", windowHours: 1,

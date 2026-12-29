@@ -78,6 +78,16 @@ export function ageOf(row: Json, reference: Date): number | null {
 export function validTime(value: unknown): string | null {
   const raw = str(value);
   if (!raw) return null;
+  // ISO 日期逐项校验，拒绝 2026-02-31/24:00 被 Date 静默进位
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (iso) {
+    const [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+    const rt = new Date(Date.UTC(y, m - 1, d));
+    if (rt.getUTCFullYear() !== y || rt.getUTCMonth() + 1 !== m
+      || rt.getUTCDate() !== d) return null;
+    if (iso[4] !== undefined && (Number(iso[4]) > 23 || Number(iso[5]) > 59
+      || (iso[6] !== undefined && Number(iso[6]) > 59))) return null;
+  }
   const time = new Date(raw).getTime();
   // 1970 前后视为占位伪造时间，按未知处理
   if (!Number.isFinite(time) || time < Date.UTC(1980, 0, 1)) return null;

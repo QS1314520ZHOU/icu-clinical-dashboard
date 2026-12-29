@@ -792,6 +792,11 @@ export function mapJavaIcu05Summary(body: unknown): QualitySummary {
     rateStatus = "not_evaluable_zero_denominator";
     rateNote = "严格分母为 0，不可评估，不显 0%；待复核单独统计。";
   } else if (denominatorComplete === true && coherent && denominator !== null
+    && completed !== null && !str(data.ruleVersion)) {
+    // 与透传契约同口径：无规则版本完成率不可追溯，抑制
+    rateStatus = "incomplete_breakdown";
+    rateNote = "完成率暂不展示：Java 后端未返回 ruleVersion，完成率不可追溯；待复核不进分母。";
+  } else if (denominatorComplete === true && coherent && denominator !== null
     && completed !== null) {
     rate = Math.round((completed / denominator) * 1000) / 10;
     rateStatus = "ok";

@@ -17,7 +17,7 @@ import {
   airwayChecks, nrs2002, nutritionChecks, refeedingCheck,
   cumulativeGap, dosingWeight, enReadinessChecks, intolerancePathwayChecks,
   nonNutritionalKcal, nutritionQcSummary, pnDecisionCheck, refeedingRiskCheck,
-  specialPopulationChecks, nutritionCalcRows, respiratoryCalcRows,
+  specialPopulationChecks, nutritionCalcRows, respiratoryCalcRows, electrolytesLowFlag,
   respiratoryProcessSteps, demoHeightCm, demoRespExtras,
   sbtScreen,
   REAL_AIRWAY_MISSING, REAL_NUTRITION_DETAIL,
@@ -298,7 +298,8 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
   const readiness = enReadinessChecks({
     map: latest.map ?? null, lactate: latest.lactate ?? null,
     vasopressorDose: vaso.find((i) => i.type === "norepinephrine")?.dose ?? null,
-    onVasopressor: vaso.length > 0,
+    onVasopressor: vaso.length ? true
+      : demo || detail.supportKnown.vasopressor ? false : null,
   });
   const pnDecision = pnDecisionCheck({
     icuDays, route: input.route, attainmentPct: attainPct,
@@ -306,12 +307,11 @@ export function NutritionBoard({ bundle }: { bundle: SelectedBundle }) {
   });
   const special = specialPopulationChecks({
     age: detail.patient.age, bmi: dosing.bmi, diagnosis: detail.patient.diagnosis,
-    pfRatio: latest.pfRatio ?? null, onRrt: active(["rrt"]).length > 0,
+    pfRatio: latest.pfRatio ?? null, onRrt: active(["rrt"]).length ? true : demo ? false : null,
     creatinineMgDl: latest.creatinine ?? null, bilirubinMgDl: latest.bilirubin ?? null,
   });
-  const electrolytesLow = [input.phosphate, input.potassium, input.magnesium]
-    .some((v) => v !== null && v < 0.8) ? true
-    : [input.phosphate, input.potassium, input.magnesium].every((v) => v !== null) ? false : null;
+  const electrolytesLow = electrolytesLowFlag(
+    input.phosphate, input.potassium, input.magnesium);
   const qc = nutritionQcSummary(overview.items.map((item) =>
     demo ? withDosing(item)!
       : { ...input, route: null, startHour: null, weightKg: null,
@@ -601,7 +601,8 @@ export function RespiratoryBoard({ bundle }: { bundle: SelectedBundle }) {
     rass: null,
     onVasopressor: detail.interventions.some((i) =>
       ["norepinephrine", "epinephrine", "dopamine"].includes(i.type)
-      && (i.endHour === null || i.endHour >= detail.snapshot.hour)),
+      && (i.endHour === null || i.endHour >= detail.snapshot.hour))
+      ? true : demo || detail.supportKnown.vasopressor ? false : null,
   };
   const sbt = sbtScreen(input);
   const airway = demo ? demoAirway(detail.patient.id, Boolean(ventilated)) : REAL_AIRWAY_MISSING;

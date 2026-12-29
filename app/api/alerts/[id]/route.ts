@@ -83,7 +83,7 @@ export async function PATCH(
     // 状态机在适配器层强制（演示/Mongo/Java 同口径）
     const target = (await getAdapter().getAlerts({})).find((a) => a.id === id);
     if (!target) return jsonError("预警不存在", 404, "not_found");
-    const scope = scopeGuard(guard.context, target.patientId, target.stayId);
+    const scope = scopeGuard(guard.context, target.patientId, target.stayId, { requireStay: true });
     if (scope) return scope;
     const alert = await getAdapter().updateAlertStatus(
       id, body.status as AlertStatus,

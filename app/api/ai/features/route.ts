@@ -229,7 +229,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           { error: "预警不存在", code: "alert_not_found" }, { status: 404 });
       }
-      const scope = scopeGuard(context, alert.patientId, alert.stayId);
+      const scope = scopeGuard(context, alert.patientId, alert.stayId, { requireStay: true });
       if (scope) return scope;
       // 已验证 stay：授权限定/请求已与预警归属互斥校验；无限定取预警归属
       const verifiedStayId = context.stayId ?? parsed.stayId;
