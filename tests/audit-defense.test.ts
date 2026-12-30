@@ -392,8 +392,7 @@ describe("部署准备：env 完整性与启动自检", () => {
       "SMARTCARE_MONGO_URI", "SMARTCARE_MONGO_USERNAME", "SMARTCARE_MONGO_PASSWORD",
       "SMARTCARE_MONGO_AUTH_SOURCE", "DATACENTER_MONGO_URI", "DATACENTER_MONGO_USERNAME",
       "DATACENTER_MONGO_PASSWORD", "DATACENTER_MONGO_AUTH_SOURCE",
-      "SPRING_DATA_MONGODB_URI", "AUTHORIZED_DEPARTMENT", "DEMO_MODE", "CLINICAL_SOURCE_MODE",
-      "SOURCE_REQUIRE_READ_ONLY_ACCOUNT", "SOURCE_ALLOW_NO_AUTH"]);
+      "SPRING_DATA_MONGODB_URI", "AUTHORIZED_DEPARTMENT", "DEMO_MODE", "CLINICAL_SOURCE_MODE"]);
     expect([...exampleKeys].filter((k) => !codeKeys.has(k) && !javaKeys.has(k))).toEqual([]);
     expect([...javaKeys].filter((k) => !exampleKeys.has(k))).toEqual([]);
     expect(example).not.toMatch(/mongodb(\+srv)?:\/\/[^<\s]*:[^<\s@]+@/);

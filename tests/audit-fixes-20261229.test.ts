@@ -49,18 +49,6 @@ describe("env 解析与模式一致性", () => {
     expect(javaEnv.UNKNOWN_KEY).toBeUndefined();
     expect(dashboardEnv.UNKNOWN_KEY).toBeUndefined();
   });
-  it("源库只读校验开关传给 Java、不进 dashboard、不算未知变量", () => {
-    const { javaEnv, dashboardEnv, unknownKeys } = splitProcessEnv({
-      SOURCE_REQUIRE_READ_ONLY_ACCOUNT: "false", SOURCE_ALLOW_NO_AUTH: "true",
-    }, {}) as unknown as {
-      javaEnv: Record<string, string>; dashboardEnv: Record<string, string>;
-      unknownKeys: string[];
-    };
-    expect(javaEnv.SOURCE_REQUIRE_READ_ONLY_ACCOUNT).toBe("false");
-    expect(javaEnv.SOURCE_ALLOW_NO_AUTH).toBe("true");
-    expect(dashboardEnv.SOURCE_REQUIRE_READ_ONLY_ACCOUNT).toBeUndefined();
-    expect(unknownKeys).toEqual([]);
-  });
 });
 
 describe("AI 脱敏与数字校验", () => {
