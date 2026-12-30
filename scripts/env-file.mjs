@@ -119,6 +119,9 @@ export const JAVA_ENV_KEYS = [
   "DATACENTER_MONGO_PASSWORD", "DATACENTER_MONGO_AUTH_SOURCE",
   "SPRING_DATA_MONGODB_URI", "AUTHORIZED_DEPARTMENT",
   "DEMO_MODE", "CLINICAL_SOURCE_MODE",
+  // 源库只读账号启动校验开关（默认 true 校验；false 显式放行
+  // 带写权限账号，Java 启动打警告）与免密放行开关。
+  "SOURCE_REQUIRE_READ_ONLY_ACCOUNT", "SOURCE_ALLOW_NO_AUTH",
 ];
 
 export const DASHBOARD_ENV_KEYS = [
