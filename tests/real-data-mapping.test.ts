@@ -235,7 +235,8 @@ describe("quality 新透传契约（fixture，非联调）", () => {
     trend: [],
   });
   const complete = {
-    strictDenominator: 10, formalCompleted: 7, formalIncomplete: 3,
+    strictDenominator: 10, formalCompleted: 7, formalIncomplete: 2,
+    unknownCompletion: 1,
     pendingReview: 4, notEvaluable: 2, dataMissing: 1,
     rawDenominator: 17, denominatorComplete: true,
     ruleVersion: "candidate-1.1.0+bundle-v3",
@@ -245,7 +246,8 @@ describe("quality 新透传契约（fixture，非联调）", () => {
     const s = passthrough(complete);
     expect(s.denominator).toBe(10);
     expect(s.completed).toBe(7);
-    expect(s.incomplete).toBe(3);
+    expect(s.incomplete).toBe(2);
+    expect(s.unknownCompletion).toBe(1);
     expect(s.pendingReview).toBe(4);
     expect(s.notEvaluable).toBe(2);
     expect(s.missingData).toBe(1);
@@ -259,7 +261,7 @@ describe("quality 新透传契约（fixture，非联调）", () => {
   it("分母 0 不可评估，不显示 0%/100%", () => {
     const s = passthrough({
       ...complete, strictDenominator: 0, formalCompleted: 0,
-      formalIncomplete: 0, rawDenominator: 7,
+      formalIncomplete: 0, unknownCompletion: 0, rawDenominator: 7,
     });
     expect(s.denominator).toBe(0);
     expect(s.rate).toBeNull();
@@ -283,7 +285,12 @@ describe("quality 新透传契约（fixture，非联调）", () => {
     const inconsistent = passthrough({ ...complete, formalIncomplete: 5 });
     expect(inconsistent.rate).toBeNull();
     expect(inconsistent.rateSuppressed).toBe(true);
-    expect(inconsistent.missingFields.some((f) => f.includes("不一致"))).toBe(true);
+    expect(inconsistent.missingFields.some((f) =>
+      f.includes("正式完成＋正式未完成＋完成状态未知不等于正式分母"))).toBe(true);
+    // 未知完成数未返回属分项不全，抑制完成率（不按 0 冒充）
+    const noUnknown = passthrough({ ...complete, unknownCompletion: undefined });
+    expect(noUnknown.rate).toBeNull();
+    expect(noUnknown.rateSuppressed).toBe(true);
   });
 
   it("quality 服务不可用明确抛错，不回退演示", async () => {

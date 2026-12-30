@@ -254,6 +254,7 @@ export function humanizeGeneratedText(text: string): string {
     [/strictDenominator/g, "正式分母"],
     [/formalCompleted/g, "正式完成数"],
     [/formalIncomplete/g, "正式未完成数"],
+    [/unknownCompletion/g, "完成状态未知数"],
     [/rawDenominator/g, "原始分母"],
     [/formal_\*/g, "正式分项"],
     [/dept_code/g, "科室编码"],
@@ -865,7 +866,7 @@ async function assembleDeptReport(
     templateDraft: [`【${title}草稿】`, ...factLines, REVIEW_LINE].join("\n"),
     citations: unique([
       demo ? "演示种子聚合（DEMO）" : "真实截面聚合（适配层）",
-      "ICU-05 严格口径（pending_review 不进分母）",
+      "ICU-05 严格口径（待复核不进分母；完成状态未知进分母、不计完成、单列）",
       department.qualityTrendLabel,
     ]),
     missing,
@@ -907,7 +908,7 @@ function qualityFacts(summary: QualitySummary): {
   const lines = [
     `ICU-05 质控汇总（${summary.source === "demo" ? "DEMO 派生，非正式统计" : "规则源正式统计"}），`
       + `周期 ${summary.periodLabel}，规则版本${summary.ruleVersion ? "已记录" : "未返回"}。`,
-    `严格口径：pending_review 不进正式分母、单独统计。${summary.denominatorBasis}。`,
+    `严格口径：待复核不进正式分母、单独统计；完成状态未知进分母、不计完成、单列。${summary.denominatorBasis}。`,
     `${count("正式分母", summary.denominator)}，${count("完成", summary.completed)}，`
       + `${count("未完成", summary.incomplete)}，完成率 `
       + `${summary.rate === null ? "暂不展示/不可评估" : `${fmt(summary.rate, 1)}%`}。${summary.rateNote}。`,
@@ -929,7 +930,7 @@ function qualityFacts(summary: QualitySummary): {
       : summary.bundleItems.length
         ? "Bundle 分项均已完成或无可评估分项。"
         : "Bundle 分项未返回，无法定位低完成项。",
-    `${count("待复核 pending_review（不进分母）", summary.pendingReview)}，`
+    `${count("待复核（不进分母）", summary.pendingReview)}，`
       + `${count("不可评估", summary.notEvaluable)}，`
       + `${count("数据缺失", summary.missingData)}，`
       + `${count("完成状态未知", summary.unknownCompletion)}，`
@@ -972,7 +973,7 @@ async function assembleQualityAttribution(
     citations: unique([
       result.summary.source === "demo"
         ? "演示质控派生（DEMO，非正式统计）" : "icu-quality-dashboard 规则源",
-      "严格口径：pending_review 不进正式分母、单独统计",
+      "严格口径：待复核不进正式分母、单独统计；完成状态未知进分母、不计完成、单列",
       "规则版本已记录",
     ]),
     missing,
@@ -1188,7 +1189,7 @@ async function executeNlIntent(
         notes: [
           summary.rate === null
             ? `ICU-05 完成率暂不展示/不可评估。${summary.rateNote}`
-            : `ICU-05 完成率 ${fmt(summary.rate, 1)}%（严格口径，pending_review 不进分母）。`,
+            : `ICU-05 完成率 ${fmt(summary.rate, 1)}%（严格口径，待复核不进分母；完成状态未知进分母、不计完成、单列）。`,
           `正式分母 ${summary.denominator ?? "未返回"}，完成 ${summary.completed ?? "未返回"}，`
             + `待复核 ${summary.pendingReview ?? "未返回"}（单独统计）。`,
         ],

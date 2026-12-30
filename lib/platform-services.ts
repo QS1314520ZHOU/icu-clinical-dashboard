@@ -109,7 +109,7 @@ export async function loadDepartment(): Promise<DepartmentLoadResult> {
     qualityTrend = summary.trend;
     qualityTrendLabel = "演示数据，非正式统计（DEMO 模拟趋势）";
     qualityNote = `演示 ICU-05 完成率 ${summary.rate ?? "未知"}%（演示，非正式）；`
-      + "正式统计按严格口径（待人工审核不进分母），见质控页。";
+      + "正式统计按严格口径（待人工审核不进分母；完成状态未知进分母、不计完成、单列），见质控页。";
   } else {
     const quality = await loadQuality();
     if (quality.summary) {

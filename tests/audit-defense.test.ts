@@ -80,7 +80,7 @@ describe("M3 quality 防御：脏行/零分母/无 formal_*/无 ruleVersion", ()
   it("严格分项齐全但无 ruleVersion：完成率不可追溯抑制", () => {
     const s = quality({
       strictDenominator: 10, formalCompleted: 7, formalIncomplete: 3,
-      pendingReview: 4, notEvaluable: 2, dataMissing: 1,
+      unknownCompletion: 0, pendingReview: 4, notEvaluable: 2, dataMissing: 1,
       rawDenominator: 17, denominatorComplete: true,
     });
     expect(s.rate).toBeNull();
@@ -93,7 +93,7 @@ describe("M3 quality 防御：脏行/零分母/无 formal_*/无 ruleVersion", ()
   it("严格分项齐全且有 ruleVersion：rateStatus ok，原始/正式分母分开", () => {
     const s = quality({
       strictDenominator: 10, formalCompleted: 7, formalIncomplete: 3,
-      pendingReview: 4, notEvaluable: 2, dataMissing: 1,
+      unknownCompletion: 0, pendingReview: 4, notEvaluable: 2, dataMissing: 1,
       rawDenominator: 17, denominatorComplete: true,
       ruleVersion: "TEST-v1",
     });

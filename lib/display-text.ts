@@ -107,6 +107,7 @@ const IDENTIFIER_LABEL: Record<string, string> = {
   rawDenominator: "原始分母",
   formalCompleted: "正式完成数",
   formalIncomplete: "正式未完成数",
+  unknownCompletion: "完成状态未知数",
   formal_included_count: "正式纳入数",
   notEvaluable: "不可评估数",
   dataMissing: "数据缺失数",

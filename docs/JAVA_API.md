@@ -46,7 +46,8 @@ denominatorComplete/ruleVersion/days/cases[]/windows[]`。
 dashboard 只认 `strictDenominator` 为正式分母，禁止回退通用
 `denominator`；分项不自洽（完成+未完成+未知≠分母）或
 `denominatorComplete≠true` 时抑制完成率；pending_review 单独
-统计不进分母；分母 0 不可评估不显 0%。无副作用（只读汇总）。
+统计不进分母；完成状态未知进分母、不计完成、单列（文献口径）；
+分母 0 不可评估不显 0%。无副作用（只读汇总）。
 `system/health` 无副作用；dashboard 启动就绪与 `/api/health`
 探活均验身份结构，防其他服务占端口假健康。
 

@@ -139,7 +139,8 @@ ml（小时尿量，上游 HourlyUrineAssessment 按小时桶）→mL/h、
   `strictDenominator/formalCompleted/formalIncomplete/pendingReview/
   notEvaluable/dataMissing/rawDenominator/denominatorComplete/ruleVersion`。
   dashboard 对齐：`denominatorComplete=true` 且分项齐全自洽
-  （formalCompleted+formalIncomplete=strictDenominator）时展示严格完成率，
+  （formalCompleted+formalIncomplete+unknownCompletion=strictDenominator；
+  完成状态未知进分母、不计完成、单列，待复核不进分母）时展示严格完成率，
   pending 单列；分母 0 不可评估；分项不全/缺失/不一致抑制并说明，
   不对上游二次计算临床判定。旧响应无透传字段时回退分项区隔逻辑
   （candidate_mode 等），不足同样抑制。trend 仅 months/values 比率时

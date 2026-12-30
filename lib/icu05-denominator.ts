@@ -106,7 +106,7 @@ function rateOf(completed: number | null, denominator: number | null): {
   return {
     rate: Number.isFinite(rate) ? rate : null,
     suppressed: !Number.isFinite(rate),
-    note: "严格口径：pending_review 不进正式分母、单独统计",
+    note: "严格口径：待复核不进正式分母、单独统计；完成状态未知进分母、不计完成、单列",
   };
 }
 
@@ -132,7 +132,7 @@ export function summarizeIcu05Cases(cases: Icu05CaseInput[]): Icu05DenominatorSu
     excluded: counts.excluded,
     unknownStatus: counts.unknown_status,
     rate, rateSuppressed: suppressed, rateNote: note,
-    basis: "病例明细按严格口径分类汇总（pending_review 单独统计）",
+    basis: "病例明细按严格口径分类汇总（待复核单独统计不进分母；完成状态未知进分母、不计完成、单列）",
     missingFields: [],
   };
 }
@@ -188,10 +188,10 @@ export function reconcileIcu05Aggregate(
   let basis = "";
   if (confirmed !== null) {
     denominator = confirmed;
-    basis = "规则源返回 confirmed 数即严格口径正式分母（pending_review 单独统计）";
+    basis = "规则源返回已确认纳入数即严格口径正式分母（待复核单独统计不进分母；完成状态未知进分母、不计完成、单列）";
   } else if (sourceDenominator !== null && input.denominatorIncludesPending === false) {
     denominator = sourceDenominator;
-    basis = "规则源分母已是严格口径（不含 pending_review）";
+    basis = "规则源分母已是严格口径（不含待复核；完成状态未知进分母、不计完成、单列）";
   } else if (sourceDenominator !== null && input.denominatorIncludesPending === true) {
     if (pendingReview === null) {
       missingFields.push("pending_review 待复核数（规则源分母含 pending，无此分项无法区隔严格分母）");

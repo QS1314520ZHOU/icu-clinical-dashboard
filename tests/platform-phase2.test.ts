@@ -102,7 +102,8 @@ describe("ICU-05 质控适配层：严格口径 pending 不进分母", () => {
     expect(summary.excluded).toBe(30);
     expect(summary.rate).toBeCloseTo(66.7);
     expect(summary.rateSuppressed).toBe(false);
-    expect(summary.rateNote).toContain("pending_review 不进正式分母");
+    expect(summary.rateNote).toContain("待复核不进正式分母");
+    expect(summary.rateNote).toContain("完成状态未知进分母、不计完成、单列");
     expect(summary.ruleVersion).toContain("candidate-1.1.0");
     // 趋势比率口径未知，严格口径下抑制比率只展示计数
     expect(summary.trend[0].rate).toBeNull();

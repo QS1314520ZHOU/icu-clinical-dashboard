@@ -301,7 +301,8 @@ describe("五项模板生成（DEMO 未配置 LLM）", () => {
 
     const quality = await runAiFeature(
       { feature: "quality-attribution" }, demoDeps);
-    expect(quality.draft).toContain("待人工审核 不进正式分母");
+    expect(quality.draft).toContain("待复核不进正式分母");
+    expect(quality.draft).toContain("完成状态未知进分母、不计完成、单列");
     expect(quality.draft).toContain("待复核");
   });
 

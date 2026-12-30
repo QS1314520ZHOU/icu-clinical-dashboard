@@ -138,7 +138,7 @@ export interface QualitySummary {
 }
 
 export const K01_CONFLICT_NOTICE =
-  "待人工审核不进分母；分项不全不展示完成率。";
+  "待人工审核不进分母；完成状态未知进分母、不计完成、单列；分项不全不展示完成率。";
 
 export function qualityConfigured(): boolean {
   // 单服务定版：ICU-05 由 Java 后端内算（/api/v1/quality/icu05-summary），
@@ -421,7 +421,7 @@ export function mapQualitySummary(args: {
     unknownCompletion: unknownCompletionRaw,
   });
   // 新透传严格口径解析：只展示上游分项，不二次计算临床判定；
-  // 仅做自洽性校验（完成+未完成=严格分母），不一致抑制比率。
+  // 仅做自洽性校验（完成+未完成+完成状态未知=严格分母），不一致抑制比率。
   interface StrictResult {
     denominator: number | null; completed: number | null;
     incomplete: number | null; pendingReview: number | null;
@@ -436,6 +436,7 @@ export function mapQualitySummary(args: {
       ["strictDenominator", strictDenominator],
       ["formalCompleted", formalCompleted],
       ["formalIncomplete", formalIncomplete],
+      ["unknownCompletion", unknownCompletionRaw],
       ["pendingReview", pendingReview],
       ["notEvaluable", notEvaluable],
       ["dataMissing", missingData],
@@ -444,7 +445,7 @@ export function mapQualitySummary(args: {
     const invalid = counts.filter(([, v]) =>
       v !== null && (!Number.isInteger(v) || v < 0)).map(([k]) => k);
     const absent = counts.filter(([, v]) => v === null).map(([k]) => k);
-    const basis = "规则源新透传严格口径（人工排除后）：pending_review 单独统计不进分母";
+    const basis = "规则源新透传严格口径（人工排除后）：待复核单独统计不进分母；完成状态未知进分母、不计完成、单列";
     if (denominatorComplete !== true) {
       missingFields.push(
         "严格口径分项不全（denominatorComplete 未为 true"
@@ -474,7 +475,7 @@ export function mapQualitySummary(args: {
     } else if (formalCompleted! + formalIncomplete!
       + (count(unknownCompletionRaw) ?? 0) !== strictDenominator) {
       missingFields.push(
-        "透传分项不一致：formalCompleted+formalIncomplete≠strictDenominator，抑制完成率",
+        "分项计数不一致：正式完成＋正式未完成＋完成状态未知不等于正式分母，抑制完成率",
       );
       strict = {
         denominator: strictDenominator, completed: formalCompleted,
@@ -500,7 +501,7 @@ export function mapQualitySummary(args: {
         unknownCompletion: count(unknownCompletionRaw),
         rate: Math.round((formalCompleted! / strictDenominator!) * 1000) / 10,
         rateSuppressed: false,
-        rateNote: "严格口径：pending_review 不进正式分母、单独统计（规则源透传分项）",
+        rateNote: "严格口径：待复核不进正式分母、单独统计；完成状态未知进分母、不计完成、单列（规则源透传分项）",
         basis,
       };
     }
@@ -800,7 +801,7 @@ export function mapJavaIcu05Summary(body: unknown): QualitySummary {
     && completed !== null) {
     rate = Math.round((completed / denominator) * 1000) / 10;
     rateStatus = "ok";
-    rateNote = "严格口径：待复核不进分母；完成状态未知单列、不计完成。";
+    rateNote = "严格口径：待复核不进分母；完成状态未知进分母、不计完成、单列。";
   }
   const cases = pickArray(data, ["cases"]);
   const patients: QualityPatientRow[] = cases.map((c) => {
@@ -852,7 +853,7 @@ export function mapJavaIcu05Summary(body: unknown): QualitySummary {
     candidateMode: null,
     rawDenominator: count(data.rawDenominator) ?? count(data.screened),
     denominatorComplete,
-    denominatorBasis: "Java 后端严格口径：确认纳入进分母，待复核单独统计不进分母",
+    denominatorBasis: "Java 后端严格口径：确认纳入进分母，待复核单独统计不进分母；完成状态未知进分母、不计完成、单列",
     excluded: count(data.excluded),
     rate,
     rateSuppressed: rate === null,
@@ -1118,11 +1119,11 @@ export function buildDemoQuality(
     candidateMode: null,
     rawDenominator: denominator + pendingReview + excluded,
     denominatorComplete: true,
-    denominatorBasis: "DEMO 派生按严格口径演示：confirmed 进分母，pending_review 单独统计",
+    denominatorBasis: "演示派生按严格口径演示：已确认纳入进分母，待复核单独统计不进分母；完成状态未知进分母、不计完成、单列",
     excluded,
     rate: currentRate,
     rateSuppressed: false,
-    rateNote: "演示数据，非正式统计；pending_review 不进分母",
+    rateNote: "演示数据，非正式统计；待复核不进分母；完成状态未知进分母、不计完成、单列",
     rateStatus: "demo",
     dataQualityIssues: [],
     patients,
