@@ -40,14 +40,14 @@ if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 24)) {
   fail(`Node 版本过低：v${process.versions.node}，需要 >= 22.24`);
 }
 const javaVersion = spawnSync("java", ["-version"], { encoding: "utf8" });
-if (javaVersion.error) fail("未找到 java，请先安装 JDK 17+");
+if (javaVersion.error) fail("未找到 java，请先安装 JDK 15+");
 const javaLine = `${javaVersion.stderr ?? ""}${javaVersion.stdout ?? ""}`
   .split(/\r?\n/)[0] ?? "";
 const javaMatch = javaLine.match(/version "(\d+)(?:\.(\d+))?/);
 let javaMajor = javaMatch ? Number(javaMatch[1]) : null;
 if (javaMajor === 1 && javaMatch[2]) javaMajor = Number(javaMatch[2]);
 if (javaMajor === null) fail(`无法识别 Java 版本：${javaLine}`);
-if (javaMajor < 17) fail(`Java 版本过低：${javaLine}，需要 JDK 17+`);
+if (javaMajor < 15) fail(`Java 版本过低：${javaLine}，需要 JDK 15+`);
 if (!existsSync(join(root, "backend.jar"))) fail("缺少 backend.jar，部署包不完整");
 if (!existsSync(join(root, "dashboard/server.js"))) {
   fail("缺少 dashboard/server.js，部署包不完整");

@@ -84,7 +84,7 @@ Java 新接口均须在医院环境实际验证后才可启用真实模式。
 
 生产（单包）：
 
-1. 构建 Java：`cd icu-sepsis-intelligence/backend && mvn -Dfrontend.skip=true package`（JDK 17+）。
+1. 构建 Java：`cd icu-sepsis-intelligence/backend && mvn -Dfrontend.skip=true package`（构建机 JDK 17+；jar 按 release 15 编译，部署机 JDK 15+ 即可运行）。
 2. 构建前端并组装单包：`npm ci && npm run build && node scripts/package-single.mjs --jar <jar 路径>`（Node >= 22.24），产物 `../icu-single-package/`。
 3. 在部署机把包内 `env.example` 复制为 `.env` 填真实值（UTF-8
    编码，UTF-16 拒绝启动；行内注释与单/双引号由统一解析器处理，

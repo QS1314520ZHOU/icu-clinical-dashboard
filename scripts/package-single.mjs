@@ -258,7 +258,7 @@ SmartCare/DataCenter 只读）+ dashboard 前端（Next.js）。
 不依赖 quality Python 服务。浏览器只访问 dashboard 端口（默认 3000），
 Java 仅本机回环 8081 被 dashboard 服务端调用，不对外开放。
 
-前置：JDK 17+、Node 22.24+、源库连接账号、宿主授权配置。
+前置：JDK 15+、Node 22.24+、源库连接账号、宿主授权配置。
 配置：复制 env.example 为 .env 填真实值（禁止把 .env 入仓/外发；
 .env 须 UTF-8 编码，UTF-16 启动拒绝）。
 模式三项必须一致：演示 DATA_MODE=demo + DEMO_MODE=true +
